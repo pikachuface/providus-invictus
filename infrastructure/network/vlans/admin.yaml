@@ -1,0 +1,18 @@
+vlan_id: 90
+subnet: 10.10.90.0/24
+gateway: 10.10.90.1
+
+# .1  - .9    Network       (9)
+# .10 - .19   Workstations  (10)
+# .20 - .254  Reserved      (235)
+
+devices:
+  # -- Network      [ .1  - .9  ] --
+  # N/A
+
+  # -- Workstations [ .10 - .19 ] --
+  personal-workstation:
+    description: Personal workstation
+    ip_address: 10.10.90.10
+    mac_address: "XX:XX:XX:XX:XX:XX"
+    address_assignment: dhcp

@@ -1,0 +1,32 @@
+# Local files
+/old/
+/local/
+/docs/revamp-checklist.md
+/.envrc
+.venv/
+__pycache__/
+
+# Secrets
+.env
+.env.*
+*.key
+credentials.json
+secrets.yml
+secrets.yaml
+**/secrets/*
+!/secrets/infrastructure/
+/secrets/infrastructure/**
+!/secrets/infrastructure/**/
+!/secrets/infrastructure/**/*.enc.yaml
+
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+tfplan
+tfplan-*
+*.tfplan
+crash.log
+crash.*.log

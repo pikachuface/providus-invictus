@@ -1,0 +1,67 @@
+vlan_id: 30
+subnet: 10.10.30.0/24
+gateway: 10.10.30.1
+
+# .1   - .9    Network       (9)
+# .10  - .14   Servers       (5)
+# .15  - .29   Cameras       (15)
+# .30  - .59   Sensors       (30)
+# .60  - .69   Inputs        (10)
+# .70  - .99   Lights        (30)
+# .100 - .119  Plugs         (20)
+# .120 - .139  Appliances    (20)
+# .140 - .159  Heating       (20)
+# .160 - .169  Other         (10)
+# .170 - .199  Reserved      (30)
+# .200 - .254  Dynamic DHCP  (55)
+
+dhcp_range:
+  start: 10.10.30.200
+  end: 10.10.30.254
+
+devices:
+  # -- Network    [ .1   - .9   ] --
+  # N/A
+
+  # -- Servers    [ .10  - .14  ] --
+  home-assistant:
+    description: Home Assistant OS
+    ip_address: 10.10.30.10
+    mac_address: "XX:XX:XX:XX:XX:XX"
+    address_assignment: dhcp
+
+  # -- Cameras    [ .15  - .29  ] --
+  # N/A
+
+  # -- Sensors    [ .30  - .59  ] --
+  # N/A
+
+  # -- Inputs     [ .60  - .69  ] --
+  # N/A
+
+  # -- Lights     [ .70  - .99  ] --
+  living-room-led-strip:
+    description: TP-Link Tapo L920
+    ip_address: 10.10.30.70
+    mac_address: "XX:XX:XX:XX:XX:XX"
+    address_assignment: dhcp
+
+  # -- Plugs      [ .100 - .119 ] --
+  living-room-smart-plug:
+    description: TP-Link Tapo P100
+    ip_address: 10.10.30.100
+    mac_address: "XX:XX:XX:XX:XX:XX"
+    address_assignment: dhcp
+
+  # -- Appliances [ .120 - .139 ] --
+  # N/A
+
+  # -- Heating    [ .140 - .159 ] --
+  # N/A
+
+  # -- Other      [ .160 - .169 ] --
+  3d-printer:
+    description: 3D printer
+    ip_address: 10.10.30.160
+    mac_address: "XX:XX:XX:XX:XX:XX"
+    address_assignment: dhcp
