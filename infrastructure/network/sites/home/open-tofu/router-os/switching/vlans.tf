@@ -38,7 +38,10 @@ locals {
     (var.vlan_ids.trusted) = [local.bridge]
 
     # Management
-    (var.vlan_ids.management) = [local.bridge]
+    (var.vlan_ids.management) = [
+      local.bridge,
+      local.access_point,
+    ]
   }
 }
 
