@@ -1,7 +1,7 @@
 resource "routeros_ip_address" "vlan_gateway" {
   for_each = routeros_interface_vlan.lan
 
-  address   = "10.10.${each.value.vlan_id}.1/24"
+  address   = var.vlan_gateway_cidrs[each.key]
   interface = each.value.name
 }
 

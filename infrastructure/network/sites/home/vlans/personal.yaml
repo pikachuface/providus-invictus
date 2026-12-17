@@ -1,0 +1,22 @@
+# Purpose:
+#   Provide everyday devices with access to selected services.
+#   For example: phones, tablets, laptops, smart TVs.
+
+vlan_id: 10
+subnet: 10.10.10.0/24
+gateway: 10.10.10.1
+
+# .1   - .9    Network       (9)
+# .10  - .19   Computers     (10)
+# .20  - .39   Mobile        (20)
+# .40  - .59   Entertainment (20)
+# .60  - .69   Printers      (10)
+# .70  - .99   Other         (30)
+# .100 - .199  Reserved      (100)
+# .200 - .254  Dynamic DHCP  (55)
+
+dynamic_dhcp_enabled: true
+
+dhcp_range:
+  start: 10.10.10.200
+  end: 10.10.10.254

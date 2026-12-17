@@ -1,0 +1,17 @@
+# Purpose:
+#   Provide work devices with internet access only.
+#   For example: company laptops, company phones.
+
+vlan_id: 50
+subnet: 10.10.50.0/24
+gateway: 10.10.50.1
+
+# .1   - .9    Network       (9)
+# .10  - .99   Reserved      (90)
+# .100 - .254  Dynamic DHCP  (155)
+
+dynamic_dhcp_enabled: true
+
+dhcp_range:
+  start: 10.10.50.100
+  end: 10.10.50.254

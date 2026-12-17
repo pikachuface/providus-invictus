@@ -1,6 +1,8 @@
 # Local files
 /old/
 /local/
+/.local/
+/.cache/
 /docs/revamp-checklist.md
 /.envrc
 .venv/

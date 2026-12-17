@@ -1,10 +1,13 @@
+# Purpose:
+#   Isolate IoT devices from other networks.
+#   For example: cameras, sensors, lights, plugs, 3D printers.
+
 vlan_id: 30
 subnet: 10.10.30.0/24
 gateway: 10.10.30.1
 
 # .1   - .9    Network       (9)
-# .10  - .14   Servers       (5)
-# .15  - .29   Cameras       (15)
+# .10  - .29   Cameras       (20)
 # .30  - .59   Sensors       (30)
 # .60  - .69   Inputs        (10)
 # .70  - .99   Lights        (30)
@@ -15,6 +18,8 @@ gateway: 10.10.30.1
 # .170 - .199  Reserved      (30)
 # .200 - .254  Dynamic DHCP  (55)
 
+dynamic_dhcp_enabled: true
+
 dhcp_range:
   start: 10.10.30.200
   end: 10.10.30.254
@@ -23,14 +28,7 @@ devices:
   # -- Network    [ .1   - .9   ] --
   # N/A
 
-  # -- Servers    [ .10  - .14  ] --
-  home-assistant:
-    description: Home Assistant OS
-    ip_address: 10.10.30.10
-    mac_address: "XX:XX:XX:XX:XX:XX"
-    address_assignment: dhcp
-
-  # -- Cameras    [ .15  - .29  ] --
+  # -- Cameras    [ .10  - .29  ] --
   # N/A
 
   # -- Sensors    [ .30  - .59  ] --
@@ -40,14 +38,14 @@ devices:
   # N/A
 
   # -- Lights     [ .70  - .99  ] --
-  living-room-led-strip:
+  led-strip-bedroom:
     description: TP-Link Tapo L920
     ip_address: 10.10.30.70
     mac_address: "XX:XX:XX:XX:XX:XX"
     address_assignment: dhcp
 
   # -- Plugs      [ .100 - .119 ] --
-  living-room-smart-plug:
+  smart-plug-monitors:
     description: TP-Link Tapo P100
     ip_address: 10.10.30.100
     mac_address: "XX:XX:XX:XX:XX:XX"

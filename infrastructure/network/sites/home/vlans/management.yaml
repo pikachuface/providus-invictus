@@ -1,0 +1,31 @@
+# Purpose:
+#   Isolate infrastructure management interfaces.
+#   For example: routers, access points, switches, hypervisors.
+
+vlan_id: 99
+subnet: 10.10.99.0/24
+gateway: 10.10.99.1
+
+# .1  - .9    Network      (9)
+# .10 - .19   Hypervisors  (10)
+# .20 - .254  Reserved     (235)
+
+dynamic_dhcp_enabled: false
+
+# dhcp_range:
+#   start:
+#   end:
+
+devices:
+  # -- Network     [ .1  - .9  ] --
+  access-point:
+    description: UniFi UAP-AC-Lite
+    ip_address: 10.10.99.2
+    mac_address: "XX:XX:XX:XX:XX:XX"
+    address_assignment: dhcp
+
+  # -- Hypervisors [ .10 - .19 ] --
+  proxmox-server:
+    description: Proxmox VE server
+    ip_address: 10.10.99.10
+    address_assignment: static

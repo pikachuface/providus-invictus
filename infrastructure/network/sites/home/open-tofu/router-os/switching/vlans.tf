@@ -7,35 +7,38 @@ locals {
 
   tagged_ports_by_vlan = {
     # Personal
-    (var.vlans.personal) = [local.bridge]
+    (var.vlan_ids.personal) = [local.bridge]
 
     # Guest
-    (var.vlans.guests) = [
+    (var.vlan_ids.guests) = [
       local.bridge,
       local.access_point,
     ]
 
     # Home automation
-    (var.vlans.home-automation) = [
+    (var.vlan_ids.home-automation) = [
       local.bridge,
       local.access_point,
       local.proxmox,
     ]
 
     # Infrastructure
-    (var.vlans.servers) = [
+    (var.vlan_ids.servers) = [
       local.bridge,
       local.proxmox,
     ]
 
     # Work
-    (var.vlans.work) = [
+    (var.vlan_ids.work) = [
       local.bridge,
       local.access_point,
     ]
 
+    # Trusted
+    (var.vlan_ids.trusted) = [local.bridge]
+
     # Management
-    (var.vlans.management) = [local.bridge]
+    (var.vlan_ids.management) = [local.bridge]
   }
 }
 

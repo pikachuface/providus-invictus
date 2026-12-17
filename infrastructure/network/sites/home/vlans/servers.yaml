@@ -1,0 +1,54 @@
+# Purpose:
+#   Host servers and self-hosted services.
+#   For example: Kubernetes nodes, backup servers, databases.
+
+vlan_id: 40
+subnet: 10.10.40.0/24
+gateway: 10.10.40.1
+
+# .1  - .9    Network           (9)
+# .10 - .19   Virtual machines  (10)
+# .20 - .29   Kubernetes nodes  (10)
+# .30 - .49   Load balancers    (20)
+# .50 - .254  Reserved          (205)
+
+dynamic_dhcp_enabled: false
+
+# dhcp_range:
+#   start:
+#   end:
+
+devices:
+  # -- Network          [ .1  - .9  ] --
+  # N/A
+
+  # -- Virtual machines [ .10 - .19 ] --
+  vm-identity:
+    description: Identity server
+    ip_address: 10.10.40.10
+    address_assignment: static
+
+  vm-proxmox-backup-server:
+    description: Proxmox Backup Server
+    ip_address: 10.10.40.11
+    address_assignment: static
+
+  vm-home-assistant:
+    description: Home Assistant OS
+    ip_address: 10.10.40.12
+    mac_address: "XX:XX:XX:XX:XX:XX"
+    address_assignment: dhcp
+
+  # -- Kubernetes nodes [ .20 - .29 ] --
+  vm-k3s-management:
+    description: K3s control plane
+    ip_address: 10.10.40.20
+    address_assignment: static
+
+  vm-k3s-worker-1:
+    description: K3s worker node
+    ip_address: 10.10.40.21
+    address_assignment: static
+
+  # -- Load balancers   [ .30 - .49 ] --
+  # N/A

@@ -1,3 +1,7 @@
+# Purpose:
+#   Provide fully trusted devices with administrative access.
+#   For example: personal workstation, administration laptop.
+
 vlan_id: 90
 subnet: 10.10.90.0/24
 gateway: 10.10.90.1
@@ -5,6 +9,12 @@ gateway: 10.10.90.1
 # .1  - .9    Network       (9)
 # .10 - .19   Workstations  (10)
 # .20 - .254  Reserved      (235)
+
+dynamic_dhcp_enabled: false
+
+# dhcp_range:
+#   start:
+#   end:
 
 devices:
   # -- Network      [ .1  - .9  ] --
