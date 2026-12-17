@@ -4,7 +4,7 @@ audience: [architect, librarian, reviewer]
 
 # Repository layout
 
-Use this **target layout** to decide where a change belongs.
+Find the files you can change today and see where future work fits.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -19,58 +19,45 @@ Use this **target layout** to decide where a change belongs.
 
 ## Repository root
 
-Choose where to start based on what you need to do.
+These paths exist in the repository. **Planned** examples below
+show where future files would go.
 
-> [!NOTE]
-> Some paths are planned. Create them when they have files to hold.
-
-```text
-magnum-opus/
-├── .config/
-├── .github/
-├── docs/
-├── infrastructure/
-├── projects/
-├── secrets/
-├── tools/
-├── .gitignore
-├── .sops.yaml
-├── justfile
-└── README.md
-```
-
-| Reader | Start here | Purpose |
-| --- | --- | --- |
-| Visitor | `README.md` | Explore the portfolio. |
-| Maintainer | [Documentation](../../README.md) | Find a task. |
-| Agent | [Agent guides](../../.agents/README.md) | Find the rules for a role. |
+| What do you need? | Start here |
+| --- | --- |
+| The story behind Magnum Opus | [README.md][story] |
+| Guides, decisions and work items | [docs/][docs] |
+| The home network configuration | [infrastructure/][infra] |
+| Encrypted settings | [secrets/][secrets] |
+| Tool versions | [.config/mise.toml][tools] |
 
 ## Infrastructure
 
-Organise by **system**, then tool.
+Start with the system and site. The [home network][home] keeps
+its VLAN definitions alongside the tools that use them.
 
 ```text
-infrastructure/
-├── network/
-│   └── sites/
-│       └── home/
-│           ├── open-tofu/
-│           │   └── router-os/
-│           └── vlans/
-├── proxmox-server/
-│   ├── ansible/
-│   └── open-tofu/
-└── personal-workstation/
-    ├── nixos/
-    └── home-manager/
+infrastructure/network/sites/home/
+├── open-tofu/
+│   └── router-os/
+└── vlans/
 ```
 
-Keep systems independently deployable. Desktop changes shouldn’t
-affect routers or servers.
+- [VLAN manifests][vlans] describe the networks and their devices.
+- [RouterOS configuration][router] selects the manifests to use.
+
+**Planned systems** follow the same [placement principles][layout].
+Keep them independently deployable.
+
+| Directory under `infrastructure/` | Configuration |
+| --- | --- |
+| `proxmox-server/` | Ansible and OpenTofu |
+| `personal-workstation/` | NixOS and Home Manager |
 
 ## Projects
 
-Keep tests alongside code.
+Keep an application’s code, configuration and tests together.
+For an application developed elsewhere, keep only the hosting
+configuration here.
 
 **Planned AI project**
 
@@ -90,37 +77,38 @@ projects/ai/
 
 - **Application tests** — individual components
 - **Project tests** — component interactions
-- **External applications** — hosting configuration here,
-  source elsewhere
 
 ## Secrets
 
-Mirror a component’s path only when it needs secrets.
+Follow the [SOPS encryption rules][sops] and keep decryption
+keys outside Git. Ordinary settings stay with the component.
 
-```text
-secrets/
-├── infrastructure/
-│   └── network/
-│       └── isp.enc.yaml
-└── projects/
-    └── ai/
-        └── applications/
-            └── orchestrator/
-                └── credentials.enc.yaml
-```
-
-- Encrypt with **SOPS**.
-- Keep decryption keys outside Git.
-- Leave ordinary settings with components.
+Mirror the component’s path only where it needs secrets.
+The ISP file is `secrets/infrastructure/network/isp.enc.yaml`.
+Check the [ignore rules][ignore] before adding another location.
 
 ## Development tools
 
-Share tools when projects share tasks.
+Use [mise][tools] for the tools shared across the repository.
+Projects own their dependencies and build instructions.
 
-- `.config/` — settings and version pins
+**Planned locations**
+
 - `tools/` — reusable utilities
 - `justfile` — common commands
 - `.github/` — automation
 
-Projects own dependencies and build instructions. Keep runtime
-data and backups outside the repository.
+Keep runtime data and backups outside Git.
+
+[story]: ../../../README.md
+[docs]: ../../README.md
+[infra]: ../../../infrastructure/
+[secrets]: ../../../secrets/
+[tools]: ../../../.config/mise.toml
+[home]: ../../../infrastructure/network/sites/home/
+[vlans]: ../../../infrastructure/network/sites/home/vlans/
+[router]:
+  ../../../infrastructure/network/sites/home/open-tofu/router-os/
+[layout]: ../../conventions/architecture/project-organisation.md
+[sops]: ../../../.sops.yaml
+[ignore]: ../../../.gitignore
