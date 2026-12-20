@@ -1,0 +1,95 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from runner.selection import select_tests
+
+# Purpose:
+#   Exercise discovery without importing any files it finds.
+
+
+class ProjectSelectionTests(unittest.TestCase):
+    def setUp(self):
+        project = tempfile.TemporaryDirectory()
+        self.addCleanup(project.cleanup)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(project.name)
+
+        self.network = Path("tests/home/open-tofu/test_ports.py")
+        self.docs = Path("tests/docs/test_links.py")
+        self.create_file(self.network)
+        self.create_file(self.docs)
+        self.create_file(Path("tests/test-runner/test_runner.py"))
+        self.create_file(Path("tests/test-runner/sub/test_cli.py"))
+
+    def create_file(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    def test_default_finds_nested_project_tests_only(self):
+        self.create_file(Path("tests/home/notes.py"))
+        self.create_file(Path("tests/home/expected/test_copy.py"))
+        self.create_file(Path("tests/simulation/test_trap.py"))
+        self.create_file(Path("tests/results/test_output.py"))
+
+        selected = select_tests([])
+
+        self.assertEqual([self.docs, self.network], selected)
+
+    def test_overlapping_directories_run_once_in_path_order(self):
+        requested = [
+            "tests/home/open-tofu",
+            "tests/docs",
+            "tests/home",
+            "tests/docs",
+        ]
+
+        selected = select_tests(requested)
+
+        self.assertEqual([self.docs, self.network], selected)
+
+    def test_explicit_self_test_paths_stay_excluded(self):
+        requested = [
+            "tests/test-runner",
+            "tests/docs/../test-runner/sub",
+            "tests/home",
+        ]
+
+        selected = select_tests(requested)
+
+        self.assertEqual([self.network], selected)
+
+    def test_explicit_fixture_descendant_stays_excluded(self):
+        self.create_file(Path("tests/home/simulation/a/test_x.py"))
+
+        selected = select_tests(["tests/home/simulation/a"])
+
+        self.assertEqual([], selected)
+
+    def test_report_all_invalid_paths_at_once(self):
+        requested = [
+            "tests/home",
+            "tests/missing",
+            "tests/..",
+            "tests/docs/test_links.py",
+        ]
+
+        with self.assertRaises(ValueError) as failure:
+            select_tests(requested)
+
+        message = str(failure.exception)
+        self.assertIn("tests/missing", message)
+        self.assertIn("tests/..", message)
+        self.assertIn("tests/docs/test_links.py", message)
+
+    def test_directory_link_cannot_select_self_tests(self):
+        alias = Path("tests/home/alias")
+        target = Path("tests/test-runner").resolve()
+        try:
+            alias.symlink_to(target, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(str(error))
+
+        self.assertEqual([self.network], select_tests(["tests/home"]))
+        self.assertEqual([], select_tests([str(alias)]))
