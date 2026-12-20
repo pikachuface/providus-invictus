@@ -2,7 +2,7 @@ import inspect
 import sys
 import unittest
 from importlib import import_module
-from importlib.machinery import ModuleSpec
+from importlib.machinery import PathFinder
 from importlib.util import module_from_spec
 from pathlib import Path
 
@@ -15,9 +15,10 @@ from discovery.paths import REPOSITORY, TESTS, module_name
 
 # Keep test imports local even if a dependency ships a tests package.
 def use_local_tests() -> None:
-    package = ModuleSpec(TESTS.name, loader=None, is_package=True)
-    package.submodule_search_locations = [str(REPOSITORY / TESTS)]
-    sys.modules[TESTS.name] = module_from_spec(package)
+    spec = PathFinder.find_spec(TESTS.name, [str(REPOSITORY)])
+    # Leave regular packages to Python so their setup still runs.
+    if spec is not None and spec.loader is None:
+        sys.modules[TESTS.name] = module_from_spec(spec)
 
 
 class SuiteLoader(unittest.TestLoader):

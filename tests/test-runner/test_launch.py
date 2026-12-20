@@ -102,6 +102,37 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(0, runner.returncode, runner.stderr)
             self.assertRegex(runner.stderr, r"Total: +1\n")
 
+    def test_local_package_setup_runs_during_import(self):
+        """Local package setup - Reports import failures"""
+        self.write("tests/__init__.py", IMPORT_TRAP)
+        self.write("tests/home/test_router.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Simulated import failure", run.stdout)
+        self.assertNotIn("test_router.py  PASS", run.stdout)
+
+    def test_local_suites_can_read_fixtures(self):
+        """Package resources - Loads the local fixture"""
+        # Python 3.9 needs a regular package for resource loading.
+        if sys.version_info < (3, 10):
+            self.write("tests/__init__.py", "")
+        self.write("tests/expected/port.txt", "22")
+        source = """\
+from importlib.resources import files
+
+port = files("tests").joinpath("expected").joinpath("port.txt")
+if port.read_text(encoding="utf-8") != "22":
+    raise ValueError("Wrong port")
+"""
+        self.write("tests/test_ports.py", source + PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("test_ports.py  PASS", run.stdout)
+
     def test_explicit_self_test_directory_is_skipped(self):
         """Self-test directory - Stays out of project runs"""
         self.write("tests/docs/test_notes.py", PASSING_TEST)
