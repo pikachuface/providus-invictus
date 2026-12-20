@@ -12,12 +12,18 @@ from .result_tree import UNSUCCESSFUL, ResultItem
 
 def describe_error(error) -> str:
     exception_type, exception, trace = error
-    message = f"{exception_type.__name__}: {exception}"
+    try:
+        message = f"{exception_type.__name__}: {exception}"
+    except Exception:
+        message = f"{exception_type.__name__}: message unavailable"
+
     if isinstance(exception, SyntaxError) and exception.filename:
         path = Path(exception.filename)
         if path.is_relative_to(REPOSITORY):
             path = path.relative_to(REPOSITORY)
-        return f"{path}:{exception.lineno}\n{message}"
+        if exception.lineno and exception.lineno > 0:
+            return f"{path}:{exception.lineno}\n{message}"
+        return f"{path}\n{message}"
 
     for frame in reversed(traceback.extract_tb(trace)):
         path = Path(frame.filename)

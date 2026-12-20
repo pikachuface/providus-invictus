@@ -53,6 +53,9 @@ class ResultItem:
 
 
 def build_tree(files: dict[Path, ResultItem]) -> ResultItem:
+    if TESTS in files:
+        return files[TESTS]
+
     root = ResultItem(label=TESTS.name + "/")
     folders = {TESTS: root}
 

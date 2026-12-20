@@ -64,11 +64,11 @@ def main() -> int:
     from runner.selection import select_tests
 
     try:
-        files = select_tests(args.directories)
+        selection = select_tests(args.directories)
     except (OSError, ValueError) as error:
         parser.error(f"No tests ran.\n{error}")
 
-    return run_project(files)
+    return run_project(selection)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import REPORT_DIRECTORY, SELF_TESTS, TESTS
@@ -13,7 +14,13 @@ EXCLUDED = {
 }
 
 
-def select_tests(directories: list[str]) -> list[Path]:
+@dataclass
+class Selection:
+    files: list[Path] = field(default_factory=list)
+    errors: dict[Path, str] = field(default_factory=dict)
+
+
+def select_tests(directories: list[str]) -> Selection:
     root = Path.cwd()
     selected = set()
     errors = []
@@ -34,15 +41,21 @@ def select_tests(directories: list[str]) -> list[Path]:
         raise ValueError("\n".join(errors))
 
     runner_folder = SELF_TESTS.resolve()
-    files = set()
+    selection = Selection()
     for directory in sorted(selected):
         if any(parent in selected for parent in directory.parents):
             continue
-        files.update(find_tests(directory, runner_folder))
-    return sorted(files)
+        find_tests(directory, runner_folder, selection)
+
+    selection.files.sort()
+    return selection
 
 
-def find_tests(directory: Path, runner_folder: Path):
+def find_tests(
+    directory: Path,
+    runner_folder: Path,
+    selection: Selection,
+):
     if directory.absolute().is_relative_to(runner_folder):
         return
     if directory.is_relative_to(REPORT_DIRECTORY):
@@ -50,16 +63,22 @@ def find_tests(directory: Path, runner_folder: Path):
     if any(part.casefold() in EXCLUDED for part in directory.parts):
         return
 
-    for path in directory.iterdir():
+    try:
+        paths = list(directory.iterdir())
+    except OSError as error:
+        selection.errors[directory] = str(error)
+        return
+
+    for path in paths:
         # A link could lead back into self-tests or out of tests/.
         if path.is_symlink() or path.resolve() != path.absolute():
             continue
 
         if path.is_dir():
-            yield from find_tests(path, runner_folder)
+            find_tests(path, runner_folder, selection)
         elif path.match("test_*.py") and path.is_file():
             if not links_to_self_test(path):
-                yield path
+                selection.files.append(path)
 
 
 def links_to_self_test(path: Path) -> bool:

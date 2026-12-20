@@ -268,3 +268,44 @@ def load_tests(loader, tests, pattern):
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertEqual(1, run.stdout.count("ProjectTests.test_"))
         self.assertEqual(1, run.stdout.count("VpnTests.test_"))
+
+    def test_unreadable_directory_does_not_hide_siblings(self):
+        self.write("tests/denied/test_trap.py", IMPORT_TRAP)
+        self.write("tests/home/test_ready.py", PASSING_TEST)
+        denied = self.project / "tests/denied"
+        self.addCleanup(denied.chmod, 0o700)
+        denied.chmod(0)
+        if os.access(denied, os.R_OK):
+            self.skipTest("Process can read restricted directories")
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertIn("denied/", output)
+            self.assertIn("ERROR", output)
+            self.assertIn("test_project", output)
+            self.assertNotIn("Simulated import failure", output)
+
+    def test_unprintable_exception_cannot_abort_reporting(self):
+        broken = """
+class Broken(Exception):
+    def __str__(self):
+        raise RuntimeError("Simulated formatting error")
+
+raise Broken()
+"""
+        self.write("tests/test_broken.py", broken)
+        message = r'raise ValueError("\udcff")'
+        self.write("tests/test_message.py", message)
+        self.write("tests/test_ready.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertIn("Broken", output)
+            self.assertIn(r"\udcff", output)
+            self.assertIn("test_project", output)

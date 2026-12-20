@@ -15,6 +15,9 @@ class TreeLine:
 
 
 def wrap_text(text: str, width: int) -> list[str]:
+    # A filesystem error may contain bytes outside UTF-8.
+    text = text.encode("utf-8", "backslashreplace").decode("utf-8")
+
     # Keep quoted parameter values intact.
     if "'" in text or '"' in text:
         return [text]

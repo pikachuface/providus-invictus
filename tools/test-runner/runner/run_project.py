@@ -10,6 +10,7 @@ from . import REPORT, REPOSITORY, SELF_TESTS
 from .markdown_report import write_report
 from .python_results import PythonResults, describe_error
 from .result_tree import UNSUCCESSFUL, ResultItem, build_tree
+from .selection import Selection
 from .terminal_tree import render_tree
 
 # Purpose:
@@ -37,10 +38,17 @@ def load_suite(path: Path) -> unittest.TestSuite:
     return suite
 
 
-def run_project(files: list[Path]) -> int:
+def run_project(selection: Selection) -> int:
     results = {}
+    for directory, message in selection.errors.items():
+        results[directory] = ResultItem(
+            label=directory.name + "/",
+            status="ERROR",
+            messages=[message],
+        )
+
     tests_started = 0
-    for path in files:
+    for path in selection.files:
         outcomes = PythonResults()
         result = ResultItem(label=path.name, children=outcomes.items)
         try:

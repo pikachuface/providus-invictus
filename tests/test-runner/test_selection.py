@@ -35,7 +35,7 @@ class ProjectSelectionTests(unittest.TestCase):
 
         selected = select_tests([])
 
-        self.assertEqual([self.docs, self.network], selected)
+        self.assertEqual([self.docs, self.network], selected.files)
 
     def test_overlapping_directories_run_once_in_path_order(self):
         requested = [
@@ -47,7 +47,7 @@ class ProjectSelectionTests(unittest.TestCase):
 
         selected = select_tests(requested)
 
-        self.assertEqual([self.docs, self.network], selected)
+        self.assertEqual([self.docs, self.network], selected.files)
 
     def test_explicit_self_test_paths_stay_excluded(self):
         requested = [
@@ -58,14 +58,14 @@ class ProjectSelectionTests(unittest.TestCase):
 
         selected = select_tests(requested)
 
-        self.assertEqual([self.network], selected)
+        self.assertEqual([self.network], selected.files)
 
     def test_explicit_fixture_descendant_stays_excluded(self):
         self.create_file(Path("tests/home/simulation/a/test_x.py"))
 
         selected = select_tests(["tests/home/simulation/a"])
 
-        self.assertEqual([], selected)
+        self.assertEqual([], selected.files)
 
     def test_only_the_generated_results_folder_is_reserved(self):
         test = Path("tests/docs/results/test_links.py")
@@ -75,7 +75,7 @@ class ProjectSelectionTests(unittest.TestCase):
         requested = ["tests/docs/results", "tests/results"]
         selected = select_tests(requested)
 
-        self.assertEqual([test], selected)
+        self.assertEqual([test], selected.files)
 
     def test_report_all_invalid_paths_at_once(self):
         requested = [
@@ -101,8 +101,11 @@ class ProjectSelectionTests(unittest.TestCase):
         except OSError as error:
             self.skipTest(str(error))
 
-        self.assertEqual([self.network], select_tests(["tests/home"]))
-        self.assertEqual([], select_tests([str(alias)]))
+        selected = select_tests(["tests/home"])
+        self.assertEqual([self.network], selected.files)
+
+        linked = select_tests([str(alias)])
+        self.assertEqual([], linked.files)
 
     def test_linked_runner_folder_reserves_its_real_location(self):
         runner = Path("tests/test-runner")
@@ -112,8 +115,11 @@ class ProjectSelectionTests(unittest.TestCase):
         except OSError as error:
             self.skipTest(str(error))
 
-        self.assertEqual([self.docs, self.network], select_tests([]))
-        self.assertEqual([], select_tests(["tests/test-runner"]))
+        selected = select_tests([])
+        self.assertEqual([self.docs, self.network], selected.files)
+
+        explicit = select_tests(["tests/test-runner"])
+        self.assertEqual([], explicit.files)
 
     def test_hard_link_to_self_test_stays_excluded(self):
         alias = Path("tests/home/test_alias.py")
@@ -122,4 +128,5 @@ class ProjectSelectionTests(unittest.TestCase):
         except OSError as error:
             self.skipTest(str(error))
 
-        self.assertEqual([self.network], select_tests(["tests/home"]))
+        selected = select_tests(["tests/home"])
+        self.assertEqual([self.network], selected.files)
