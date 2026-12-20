@@ -10,6 +10,7 @@ Run all project tests or select directories from either shell.
 <summary><strong>Contents</strong></summary>
 
 - [Choose what to run](#choose-what-to-run)
+- [Use shell shortcuts](#use-shell-shortcuts)
 - [Follow a test](#follow-a-test)
 - [Name the steps](#name-the-steps)
 - [Find the right folder](#find-the-right-folder)
@@ -32,8 +33,8 @@ under `tests/` using paths from the repository root.
 | `-h` or `--help` | Show commands and exit codes |
 
 **Project runs** discover `unittest` cases in `test_*.py` files.
-Skip `expected/`, `simulation/`, `__pycache__/` and `tests/results/`.
-Read the latest report in `tests/results/overview.md`.
+Skip `expected/`, `simulation/` and `__pycache__/`.
+Read the latest report in `.cache/test-runner/overview.md`.
 
 **Self-tests** live in `tests/test-runner/`. Run them with
 `--self-test` alone. This preserves the project report.
@@ -48,7 +49,27 @@ An empty project selection prints **ZERO TESTS** and exits with
 status 1. The help examples use the launcher you called.
 Invalid arguments exit with status 2 before any tests run.
 
-Read the shell manual with `man ./tests/run-tests.1`.
+## Use shell shortcuts
+
+Enable **Tab completion** for this session. From the repository
+root, run the line for your shell.
+
+**Zsh**
+
+```zsh
+source ./tools/test-runner/shell/completions/run-tests.zsh
+```
+
+**Bash**
+
+```bash
+source ./tools/test-runner/shell/completions/run-tests.bash
+```
+
+Type `./tests/run-tests.sh --mo` and press **Tab** to complete
+`--mock-test`. Use `tests/` to browse project directories.
+
+Read the manual with `man ./tools/test-runner/shell/run-tests.1`.
 
 ## Follow a test
 
@@ -81,7 +102,7 @@ steps up front so the display can show which ones were blocked.
 ```python
 import json
 
-from model.steps import Scenario
+from execution.steps import Scenario
 
 
 class ReportTests(Scenario):
@@ -104,11 +125,20 @@ under `tests/test-runner/`.
 
 | Folder | Responsibility |
 | --- | --- |
-| `model/` | Select tests, load suites and resolve outcomes. |
-| `view/` | Read arguments and render help, progress and reports. |
-| `presenter/` | Coordinate runs, previews and updates to the view. |
+| `discovery/` | Select files and load test suites. |
+| `execution/` | Run suites, track steps and coordinate progress. |
+| `results/` | Record outcomes and calculate totals. |
+| `reporting/` | Render live progress, result trees and Markdown. |
+| `shell/` | Parse arguments and provide help and completion. |
 
-`__main__.py` selects the mode. Launcher tests cover all three.
+`__main__.py` selects the mode. `test_launch.py` covers all three.
+
+After changing command options, regenerate the manual and both
+completion scripts from the same definitions in `shell/cli.py`.
+
+```sh
+PYTHONPATH=tools/test-runner python3 -B -m shell.cli
+```
 
 ## Verify the runner
 
@@ -120,7 +150,8 @@ Use local examples to reproduce a missing test or a broken suite.
 - [x] Match the terminal and Markdown reports.
 - [x] Return a failing status when no project tests run.
 - [x] Preview outcomes without running tests or changing reports.
-- [x] Keep the local manual in sync with command help.
+- [x] Keep the manual and both completions in sync with help.
+- [x] Load local suites even if a dependency ships `tests/`.
 - [x] Preserve step diagnostics through skipped cleanup.
 
 **Deferred** — Run OpenTofu when the first infrastructure suite
