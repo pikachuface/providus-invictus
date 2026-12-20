@@ -42,3 +42,23 @@ class ResultTreeTests(unittest.TestCase):
         )
 
         self.assertEqual("FAIL", test.summary())
+
+    def test_passing_subtest_cannot_hide_the_parent_outcome(self):
+        passing = ResultItem(label="Gateway", status="PASS")
+        for outcome in ("SKIP", "EXPECTED FAILURE"):
+            with self.subTest(outcome=outcome):
+                test = ResultItem(
+                    label="Settings",
+                    status=outcome,
+                    children=[passing],
+                )
+
+                self.assertEqual(outcome, test.summary())
+
+    def test_invalid_outcome_cannot_turn_into_success(self):
+        unknown = ResultItem(label="Ports", status="FAILED")
+        passing = ResultItem(label="VLANs", status="PASS")
+        suite = ResultItem(label="Site", children=[unknown, passing])
+
+        with self.assertRaisesRegex(ValueError, "FAILED"):
+            suite.summary()

@@ -12,6 +12,13 @@ UNSUCCESSFUL = (
     "FAIL",
     "UNEXPECTED SUCCESS",
 )
+OUTCOMES = (
+    "PASS",
+    "SKIP",
+    "EXPECTED FAILURE",
+    "NO TESTS",
+    *UNSUCCESSFUL,
+)
 
 
 @dataclass
@@ -22,6 +29,8 @@ class ResultItem:
     children: list["ResultItem"] = field(default_factory=list)
 
     def summary(self) -> str:
+        if self.status and self.status not in OUTCOMES:
+            raise ValueError(f"{self.label}: unknown {self.status!r}")
         if not self.children:
             return self.status or "NO TESTS"
 
@@ -32,6 +41,8 @@ class ResultItem:
         for failure in UNSUCCESSFUL:
             if failure in statuses:
                 return failure
+        if self.status:
+            return self.status
 
         statuses.discard("NO TESTS")
         if not statuses:
