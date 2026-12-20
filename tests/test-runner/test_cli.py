@@ -1,0 +1,147 @@
+import os
+import sys
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+from runner import REPOSITORY
+from runner import cli
+
+
+class ArgumentTests(unittest.TestCase):
+    def parse(self, *arguments):
+        argv = ["tools/test-runner", *arguments]
+        with patch.object(sys, "argv", argv):
+            return cli.parse_arguments()
+
+    def test_project_keeps_original_directory_arguments(self):
+        self.assertEqual([], self.parse().directories)
+        paths = ["tests/home site", "tests/lab/open-tofu"]
+
+        args = self.parse(*paths)
+
+        self.assertEqual(paths, args.directories)
+        self.assertIs(args.self_test, False)
+        self.assertIs(args.mock_test, False)
+
+    def test_standalone_modes(self):
+        own = self.parse("--self-test")
+        self.assertIs(own.self_test, True)
+        self.assertIs(own.mock_test, False)
+        self.assertEqual([], own.directories)
+
+        preview = self.parse("--mock-test")
+        self.assertIs(preview.self_test, False)
+        self.assertIs(preview.mock_test, True)
+        self.assertEqual([], preview.directories)
+
+    def usage_error(self, *arguments):
+        errors = StringIO()
+        with redirect_stderr(errors):
+            with self.assertRaises(SystemExit) as stopped:
+                self.parse(*arguments)
+        self.assertEqual(2, stopped.exception.code)
+        return errors.getvalue()
+
+    def test_modes_must_stand_alone(self):
+        extra_arguments = [
+            "--self-test",
+            "--mock-test",
+            "--help",
+        ]
+        for mode in ("--self-test", "--mock-test"):
+            for other in extra_arguments:
+                with self.subTest(mode=mode, other=other):
+                    error = self.usage_error(mode, other)
+                    self.assertIn(mode, error)
+
+    def test_directory_conflict_names_the_mode(self):
+        for mode in ("--self-test", "--mock-test"):
+            message = f"{mode} cannot take directories."
+            self.assertIn(message, self.usage_error(mode, "tests"))
+            self.assertIn(message, self.usage_error("tests", mode))
+
+    def test_help_names_the_invoked_launcher_and_modes(self):
+        launcher = "../home lab/tests/run-tests.sh"
+        output = StringIO()
+        with patch.dict(os.environ, TEST_RUNNER_LAUNCHER=launcher):
+            with redirect_stdout(output):
+                with self.assertRaises(SystemExit) as exit:
+                    self.parse("--help")
+
+        self.assertEqual(0, exit.exception.code)
+        help_text = output.getvalue()
+        self.assertIn(f"'{launcher}'", help_text)
+        self.assertIn("--mock-test", help_text)
+        self.assertIn("--self-test", help_text)
+        self.assertIn("tests/results/overview.md", help_text)
+
+
+class EmptySelectionTests(unittest.TestCase):
+    def message(self, launcher, *directories):
+        output = StringIO()
+        with patch.dict(os.environ, TEST_RUNNER_LAUNCHER=launcher):
+            with redirect_stdout(output):
+                cli.print_empty_selection(list(directories))
+        return output.getvalue()
+
+    def test_default_root_and_relative_shell_commands(self):
+        launcher = "./home lab/tests/run-tests.sh"
+        with patch.object(Path, "home", return_value=REPOSITORY):
+            message = self.message(launcher)
+
+        self.assertIn("ZERO TESTS were found under:", message)
+        self.assertIn("~/tests/", message)
+        self.assertIn("Help", message)
+        self.assertIn(f"'{launcher}' -h", message)
+        self.assertIn(f"'{launcher}' --help", message)
+        self.assertIn(f"'{launcher}' --self-test", message)
+        self.assertIn("man './home lab/tests/run-tests.1'", message)
+        self.assertNotIn(f"man '{launcher}'", message)
+
+    def test_shell_launched_from_tests_directory(self):
+        message = self.message("run-tests.sh")
+
+        self.assertIn("./run-tests.sh --help", message)
+        self.assertIn("man ./run-tests.1", message)
+
+    def test_relative_powershell_command_keeps_its_prefix(self):
+        launcher = r"..\tests\run-tests.ps1"
+        message = self.message(launcher)
+
+        self.assertIn(f"{launcher} --help", message)
+        self.assertNotIn("man ", message)
+
+    def test_absolute_roots_and_powershell_quoting(self):
+        first = REPOSITORY / "tests/home lab"
+        second = REPOSITORY / "tests/remote"
+        launcher = r"C:\Pat's lab\tests\run-tests.ps1"
+        paths = ["tests/home lab", str(second)]
+        with patch.object(Path, "home", return_value=first):
+            message = self.message(launcher, *paths)
+
+        self.assertIn("~/", message)
+        self.assertIn(second.as_posix(), message)
+        command = r"& 'C:\Pat''s lab\tests\run-tests.ps1'"
+        self.assertIn(f"{command} -h", message)
+        self.assertIn(f"{command} --help", message)
+        self.assertNotIn("man ", message)
+
+    def test_direct_python_has_no_manual_command(self):
+        with patch.object(sys, "argv", ["../tools/test-runner"]):
+            message = self.message("")
+
+        self.assertIn("../tools/test-runner --help", message)
+        self.assertNotIn("man ", message)
+
+
+class ManualTests(unittest.TestCase):
+    def test_checked_in_page_matches_command_help(self):
+        page = REPOSITORY / "tests/run-tests.1"
+        self.assertEqual(
+            cli.render_man_page(),
+            page.read_text(encoding="utf-8"),
+            "Regenerate the manual with the command in its header.",
+        )

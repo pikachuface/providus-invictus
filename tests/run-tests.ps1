@@ -26,8 +26,19 @@ foreach ($python in $candidates) {
         continue
     }
 
-    & $python.Source @options $runner @args
-    exit $LASTEXITCODE
+    $previous = $env:TEST_RUNNER_LAUNCHER
+    try {
+        $launcher = $MyInvocation.InvocationName
+        # The call operator can hide the spelling of the path.
+        if ($launcher -notlike '*.ps1') {
+            $launcher = $PSCommandPath
+        }
+        $env:TEST_RUNNER_LAUNCHER = $launcher
+        & $python.Source @options $runner @args
+        exit $LASTEXITCODE
+    } finally {
+        $env:TEST_RUNNER_LAUNCHER = $previous
+    }
 }
 
 [Console]::Error.WriteLine('Install Python 3.9 or later.')
