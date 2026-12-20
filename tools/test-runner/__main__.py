@@ -1,11 +1,10 @@
-import argparse
 import os
 import sys
 import unittest
 from tempfile import TemporaryDirectory
 
-from runner import REPORT, REPORT_DIRECTORY, REPOSITORY, SELF_TESTS
-from runner import self_test_files
+from runner import REPOSITORY, SELF_TESTS, self_test_files
+from runner.cli import parse_arguments
 from runner.suites import load_suite
 
 # Purpose:
@@ -22,6 +21,9 @@ def failed_import(path, error):
 
 
 def run_self_tests() -> int:
+    from runner.progress import Progress
+    from runner.python_results import PythonResults
+
     if not SELF_TESTS.is_dir():
         print(f"Restore the missing {SELF_TESTS}/", file=sys.stderr)
         return 1
@@ -41,45 +43,30 @@ def run_self_tests() -> int:
         finally:
             os.chdir(REPOSITORY)
 
-    if not suite.countTestCases():
+    total = suite.countTestCases()
+    if not total:
         print(f"No tests found in {SELF_TESTS}/", file=sys.stderr)
         return 1
 
-    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    progress = Progress("Runner self-tests", total)
+    result = PythonResults(progress)
+    suite.run(result)
+    progress.finish()
     return 0 if result.wasSuccessful() else 1
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="run-tests",
-        description="Run test_*.py files with Python 3.9 or later.",
-        epilog=(
-            "Paths start at the repository root. Skip expected, "
-            "simulation and __pycache__ folders, "
-            f"{REPORT_DIRECTORY}/ and {SELF_TESTS}/. "
-            f"Project runs write {REPORT}. "
-            "An empty selection exits with status 1."
-        ),
-        allow_abbrev=False,
-    )
-    parser.add_argument(
-        "directories",
-        nargs="*",
-        help="Directories under tests/. Default: all project tests.",
-    )
-    parser.add_argument(
-        "--self-test",
-        action="store_true",
-        help=f"Run only {SELF_TESTS}/. Use without directories.",
-    )
-    args = parser.parse_args()
+    args = parse_arguments()
 
     os.chdir(REPOSITORY)
     sys.path.insert(1, str(REPOSITORY))
 
+    if args.mock_test:
+        from runner.preview import show_preview
+
+        show_preview()
+        return 0
     if args.self_test:
-        if args.directories:
-            parser.error("--self-test cannot take directories.")
         return run_self_tests()
 
     # Keep self-tests available if the project runner cannot import.
@@ -89,9 +76,10 @@ def main() -> int:
     try:
         selection = select_tests(args.directories)
     except (OSError, ValueError) as error:
-        parser.error(f"No tests ran.\n{error}")
+        print(f"No tests ran.\n{error}", file=sys.stderr)
+        return 2
 
-    return run_project(selection)
+    return run_project(selection, args.directories)
 
 
 if __name__ == "__main__":

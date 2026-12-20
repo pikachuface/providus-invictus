@@ -95,9 +95,72 @@ class LauncherTests(unittest.TestCase):
         run = self.run_tests()
 
         self.assertNotEqual(0, run.returncode)
-        self.assertIn("NO TESTS", run.stdout)
+        self.assertIn("ZERO TESTS were found under:", run.stdout)
         self.assertIn("--self-test", run.stdout)
         self.assertNotIn("test_self.py", run.stdout)
+
+    def test_preview_uses_no_suites_or_reports(self):
+        """Mock mode - Preserves the last project report"""
+        self.write("tests/home/test_trap.py", IMPORT_TRAP)
+        self.write(
+            "tools/test-runner/runner/run_project.py", IMPORT_TRAP
+        )
+        previous = b"Last project report\n"
+        self.report.parent.mkdir()
+        self.report.write_bytes(previous)
+
+        run = self.run_tests("--mock-test")
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(previous, self.report.read_bytes())
+        self.assertNotIn("Simulated import failure", run.stdout)
+        self.assertIn("MOCK", run.stdout)
+        self.assertIn("ZERO TESTS", run.stdout)
+        self.assertIn("TEST RESULTS", run.stdout)
+        self.assertNotIn("\033", run.stdout)
+        for status in ("OK", "FAIL", "ERROR", "BLOCKED", "SKIP"):
+            self.assertIn(f"[{status}]", run.stdout)
+
+    def test_project_counts_cases_once_before_running(self):
+        """Two files - Counts test cases across both suites"""
+        source = """\
+from runner.steps import Scenario
+
+class ReportTests(Scenario):
+    def test_report(self):
+        '''Missing report - Identifies the file'''
+        with self.step("Read the expected path"):
+            self.assertTrue(True)
+
+    def test_error(self):
+        read = self.step("Open saved report")
+        verify = self.step("Verify report contents")
+        with read:
+            raise PermissionError("Cannot open saved report")
+        with verify:
+            self.fail("Unreachable")
+"""
+        self.write("tests/my-project/test_report.py", source)
+        self.write("tests/second/test_access.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertNotIn("\033", run.stderr)
+        for count in ("1/3", "2/3", "3/3"):
+            self.assertEqual(1, run.stderr.count(count), run.stderr)
+        title = "My Project - Missing report - Identifies the file"
+        self.assertIn(title, run.stderr)
+        step = r"Read the expected path +\[OK\]"
+        self.assertRegex(run.stderr, step)
+        self.assertIn("TEST RESULTS", run.stderr)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stderr, report):
+            self.assertIn("Open saved report", output)
+            self.assertIn("PermissionError", output)
+            self.assertIn("Verify report contents", output)
+            self.assertIn("BLOCKED", output)
+            self.assertNotIn("Unreachable", output)
 
     def test_self_tests_bypass_broken_project_runner(self):
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
@@ -110,7 +173,7 @@ class LauncherTests(unittest.TestCase):
         run = self.run_tests("--self-test")
 
         self.assertEqual(0, run.returncode, run.stderr)
-        self.assertIn("Ran 1 test", run.stderr)
+        self.assertRegex(run.stderr, r"Total: +1\n")
         self.assertFalse(self.report.exists())
 
     def test_self_test_rejects_directory_arguments(self):
@@ -143,7 +206,7 @@ class LauncherTests(unittest.TestCase):
 
         self.assertEqual(1, run.returncode)
         self.assertIn("Simulated gateway failure", run.stderr)
-        self.assertIn("Ran 2 tests", run.stderr)
+        self.assertRegex(run.stderr, r"Total: +2\n")
 
     def test_self_test_import_exit_cannot_hide_later_failures(self):
         self.write(

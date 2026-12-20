@@ -1,10 +1,13 @@
 import os
 import sys
 import unittest
+from contextlib import contextmanager
 from shutil import get_terminal_size
 
 from . import REPORT, REPOSITORY, SELF_TESTS
+from .cli import print_empty_selection
 from .markdown_report import write_report
+from .progress import Progress
 from .python_results import PythonResults, describe_error
 from .python_results import safe_message
 from .result_tree import UNSUCCESSFUL, ResultItem, build_tree
@@ -17,7 +20,23 @@ from .terminal_tree import render_tree
 #   before returning the combined exit status to the shell.
 
 
-def run_project(selection: Selection) -> int:
+@contextmanager
+def capture_errors(path, result):
+    try:
+        yield
+    except unittest.SkipTest as reason:
+        result.status = "SKIP"
+        result.messages.append(safe_message(reason))
+    except (Exception, SystemExit):
+        # A broken suite must not prevent the next one running.
+        result.status = "ERROR"
+        error = describe_error(sys.exc_info(), source=path)
+        result.messages.append(error)
+    finally:
+        os.chdir(REPOSITORY)
+
+
+def run_project(selection: Selection, directories: list[str]) -> int:
     results = {}
     for path, message in selection.errors.items():
         results[path] = ResultItem(
@@ -26,41 +45,57 @@ def run_project(selection: Selection) -> int:
             messages=[message],
         )
 
-    tests_started = 0
+    # Count before execution. Import each selected module only once.
+    suites = {}
+    total = 0
     for path in selection.files:
-        outcomes = PythonResults()
-        result = ResultItem(label=path.name, children=outcomes.items)
-        try:
-            suite = load_suite(path)
-            suite.run(result=outcomes)
-        except unittest.SkipTest as reason:
-            result.status = "SKIP"
-            result.messages.append(safe_message(reason))
-        except (Exception, SystemExit):
-            # A broken suite must not prevent the next one running.
-            result.status = "ERROR"
-            error = describe_error(sys.exc_info(), source=path)
-            result.messages.append(error)
-        finally:
-            os.chdir(REPOSITORY)
-
-        tests_started += outcomes.testsRun
+        result = ResultItem(label=path.name)
         results[path] = result
+        with capture_errors(path, result):
+            suite = load_suite(path)
+            total += suite.countTestCases()
+            suites[path] = suite
+
+    progress = Progress("Infrastructure tests", total)
+    for path, result in results.items():
+        if result.status:
+            message = "\n".join(result.messages)
+            progress.issue(str(path), result.status, message)
+
+    tests_started = 0
+    for path, suite in suites.items():
+        outcomes = PythonResults(progress)
+        result = results[path]
+        result.children = outcomes.items
+        with capture_errors(path, result):
+            suite.run(result=outcomes)
+        if result.status:
+            message = "\n".join(result.messages)
+            progress.issue(str(path), result.status, message)
+        tests_started += outcomes.testsRun
 
     tree = build_tree(results)
+    empty = not tests_started and tree.summary() == "NO TESTS"
     if not tests_started and tree.summary() not in UNSUCCESSFUL:
         tree.status = "NO TESTS"
-        tree.messages.append("No project tests found.")
+        tree.messages.append("No project tests ran.")
         tree.messages.append(f"Use --self-test for {SELF_TESTS}/.")
 
-    width = get_terminal_size().columns
-    print(render_tree(tree, width=width))
+    if empty:
+        print_empty_selection(directories)
+    elif not sys.stdout.isatty() or not tests_started:
+        width = get_terminal_size().columns
+        print(render_tree(tree, width=width))
 
     try:
         write_report(tree, destination=REPOSITORY / REPORT)
     except OSError as error:
-        print(f"Cannot write {REPORT}: {error}", file=sys.stderr)
+        progress.issue(f"Cannot write {REPORT}", "ERROR", str(error))
+        progress.finish()
         return 1
+
+    if not empty:
+        progress.finish(str(REPORT))
 
     status = tree.summary()
     if status == "NO TESTS" or status in UNSUCCESSFUL:
