@@ -43,6 +43,7 @@ class LauncherTests(unittest.TestCase):
         )
 
         self.report = self.project / "tests/results/overview.md"
+        self.write("tests/__init__.py", "")
         self.write("tests/test-runner/test_self.py", IMPORT_TRAP)
 
     def write(self, name, source):
@@ -202,3 +203,68 @@ class LauncherTests(unittest.TestCase):
         self.assertIn(f"{file}:2", run.stdout)
         self.assertIn(f"{file}:2", self.report.read_text("utf-8"))
         self.assertIn("test_valid.py  PASS", run.stdout)
+
+    def test_late_skip_keeps_earlier_failure(self):
+        skip_later = """
+class RemoteTests(unittest.TestSuite):
+    def run(self, result, debug=False):
+        raise unittest.SkipTest("VPN disabled")
+
+def load_tests(loader, tests, pattern):
+    tests.addTest(RemoteTests())
+    return tests
+"""
+        self.write("tests/a/test_site.py", FAILING_TEST + skip_later)
+        self.write("tests/b/test_vlan.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertIn("Simulated gateway failure", output)
+            self.assertIn("VPN disabled", output)
+            self.assertIn("test_project", output)
+
+    def test_skipped_module_with_no_test_cases_cannot_pass(self):
+        self.write(
+            "tests/test_home.py",
+            'import unittest\nraise unittest.SkipTest("No router")',
+        )
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("NO TESTS", run.stdout)
+        self.assertIn("No router", run.stdout)
+
+    def test_failed_import_leaves_no_partial_module(self):
+        self.write(
+            "tests/a/test_router.py",
+            'import unittest\nport = 22\n'
+            'raise unittest.SkipTest("No router")',
+        )
+        self.write(
+            "tests/b/test_vpn.py",
+            "from tests.a.test_router import port\n" + PASSING_TEST,
+        )
+
+        run = self.run_tests()
+
+        self.assertIn("test_vpn.py  SKIP", run.stdout)
+        self.assertNotIn("test_project", run.stdout)
+
+    def test_imported_cases_run_only_under_their_own_module(self):
+        self.write("tests/a/test_router.py", PASSING_TEST)
+        self.write(
+            "tests/b/test_vpn.py",
+            "from tests.a.test_router import ProjectTests\n"
+            "class VpnTests(ProjectTests):\n"
+            "    pass\n",
+        )
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(1, run.stdout.count("ProjectTests.test_"))
+        self.assertEqual(1, run.stdout.count("VpnTests.test_"))

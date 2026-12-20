@@ -1,7 +1,8 @@
-import importlib.util
+import inspect
 import os
 import sys
 import unittest
+from importlib import import_module
 from pathlib import Path
 from shutil import get_terminal_size
 
@@ -16,40 +17,51 @@ from .terminal_tree import render_tree
 #   before returning the combined exit status to the shell.
 
 
-def run_file(path: Path) -> ResultItem:
+def load_suite(path: Path) -> unittest.TestSuite:
     # Separate modules can share a filename across sites.
     name = ".".join(path.with_suffix("").parts)
-    source = REPOSITORY / path
-    spec = importlib.util.spec_from_file_location(name, source)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
+    module = import_module(name)
+    if Path(module.__file__) != REPOSITORY / path:
+        raise ImportError(f"Expected {path}, got {module.__file__}")
 
-    suite = unittest.TestLoader().loadTestsFromModule(module)
-    results = PythonResults()
-    suite.run(result=results)
-    return ResultItem(label=path.name, children=results.items)
+    loader = unittest.TestLoader()
+    if hasattr(module, "load_tests"):
+        return loader.loadTestsFromModule(module)
+
+    suite = unittest.TestSuite()
+    for name, case in inspect.getmembers(module, inspect.isclass):
+        if case.__module__ != module.__name__:
+            continue
+        if issubclass(case, unittest.TestCase):
+            suite.addTests(loader.loadTestsFromTestCase(case))
+    return suite
 
 
 def run_project(files: list[Path]) -> int:
     results = {}
+    tests_started = 0
     for path in files:
+        outcomes = PythonResults()
+        result = ResultItem(label=path.name, children=outcomes.items)
         try:
-            result = run_file(path)
+            suite = load_suite(path)
+            suite.run(result=outcomes)
         except unittest.SkipTest as reason:
-            result = ResultItem(label=path.name, status="SKIP")
+            result.status = "SKIP"
             result.messages.append(str(reason))
         except (Exception, SystemExit):
             # A broken suite must not prevent the next one running.
-            result = ResultItem(label=path.name, status="ERROR")
+            result.status = "ERROR"
             result.messages.append(describe_error(sys.exc_info()))
         finally:
             os.chdir(REPOSITORY)
+
+        tests_started += outcomes.testsRun
         results[path] = result
 
     tree = build_tree(results)
-    status = tree.summary()
-    if status == "NO TESTS":
+    if not tests_started and tree.summary() not in UNSUCCESSFUL:
+        tree.status = "NO TESTS"
         tree.messages.append("No project tests found.")
         tree.messages.append(f"Use --self-test for {SELF_TESTS}/.")
 
@@ -62,6 +74,7 @@ def run_project(files: list[Path]) -> int:
         print(f"Cannot write {REPORT}: {error}", file=sys.stderr)
         return 1
 
+    status = tree.summary()
     if status == "NO TESTS" or status in UNSUCCESSFUL:
         return 1
     return 0

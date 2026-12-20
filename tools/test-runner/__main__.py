@@ -32,8 +32,9 @@ def main() -> int:
         description="Run test_*.py files with Python 3.9 or later.",
         epilog=(
             "Paths start at the repository root. Skip expected, "
-            f"simulation and __pycache__ folders, {REPORT_DIRECTORY}/ "
-            f"and {SELF_TESTS}/. Project runs write {REPORT}. "
+            "simulation and __pycache__ folders, "
+            f"{REPORT_DIRECTORY}/ and {SELF_TESTS}/. "
+            f"Project runs write {REPORT}. "
             "An empty selection exits with status 1."
         ),
         allow_abbrev=False,
