@@ -36,6 +36,11 @@ relative to that root.
 Skip `expected/`, `simulation/` and `__pycache__/`.
 Read the latest report in `.cache/test-runner/overview.md`.
 
+The launcher sets `PYTHONPYCACHEPREFIX` to this checkout's
+`.cache/python/` for the runner and its children. Each run uses
+a fresh subdirectory for test imports. Your shell keeps its
+original setting even if a test fails.
+
 **Self-tests** live in `tests/test-runner/`. Run them with
 `--self-test` alone. This preserves the project report.
 Project runs skip this directory even when named explicitly.

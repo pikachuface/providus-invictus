@@ -37,6 +37,7 @@ class LauncherTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.outside = Path(temporary.name)
         self.project = self.outside / "test project"
+        self.other_cache = self.outside / "other project"
         repository = Path(__file__).resolve().parents[2]
         self.runner = self.project / "tools/test-runner"
         shutil.copytree(
@@ -68,6 +69,61 @@ class LauncherTests(unittest.TestCase):
             capture_output=True,
             encoding="utf-8",
         )
+
+    def run_shell(self, *arguments):
+        source = Path(__file__).resolve().parents[1] / "run-tests.sh"
+        launcher = self.project / "tests/run-tests.sh"
+        shutil.copy(source, launcher)
+
+        environment = os.environ.copy()
+        environment.pop("PYTHONDONTWRITEBYTECODE", None)
+        environment["PYTHONPYCACHEPREFIX"] = str(self.other_cache)
+
+        return subprocess.run(
+            [launcher, *arguments],
+            cwd=self.outside,
+            env=environment,
+            capture_output=True,
+            encoding="utf-8",
+        )
+
+    def test_shell_scopes_bytecode_to_this_checkout(self):
+        """Shell launcher - Keeps bytecode in this checkout"""
+        probe = """\
+import os
+import sys
+from pathlib import Path
+
+Path("cache-root").write_text(os.environ["PYTHONPYCACHEPREFIX"])
+Path("test-cache").write_text(sys.pycache_prefix)
+"""
+        self.write("tests/test_cache.py", probe + PASSING_TEST)
+
+        run = self.run_shell()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        root = self.project / ".cache/python"
+        observed = (self.project / "cache-root").read_text()
+        self.assertEqual(str(root), observed)
+        self.assertTrue(any(root.rglob("*.pyc")))
+        self.assertFalse(self.other_cache.exists())
+
+        temporary = Path((self.project / "test-cache").read_text())
+        self.assertEqual(root, temporary.parent)
+        self.assertFalse(temporary.exists())
+        self.assertFalse(any(self.project.rglob("__pycache__")))
+
+    def test_self_tests_run_without_a_writable_cache(self):
+        """Blocked cache - Runs self-tests without bytecode writes"""
+        self.write(".cache", "Occupied")
+        self.write("tests/test-runner/test_self.py", PASSING_TEST)
+
+        run = self.run_shell("--self-test")
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertRegex(run.stderr, r"Total: +1\n")
+        self.assertFalse(self.other_cache.exists())
+        self.assertFalse(any(self.project.rglob("*.pyc")))
 
     def test_default_skips_runner_and_fixtures(self):
         """Default run - Skips self-tests and fixtures"""

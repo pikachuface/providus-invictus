@@ -22,6 +22,20 @@ def main() -> int:
         show_preview()
         return 0
 
+    # -B prevents writes but Python can still read stale bytecode.
+    try:
+        cache = TemporaryDirectory(dir=sys.pycache_prefix)
+    except OSError:
+        # A read-only checkout can still run the self-tests.
+        sys.dont_write_bytecode = True
+        cache = TemporaryDirectory()
+
+    with cache as directory:
+        sys.pycache_prefix = directory
+        return run_suites(args)
+
+
+def run_suites(args) -> int:
     from discovery.suites import use_local_tests
 
     use_local_tests()
@@ -37,13 +51,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    # -B prevents writes but Python can still read stale bytecode.
-    with TemporaryDirectory() as cache:
-        sys.pycache_prefix = cache
-        try:
-            sys.exit(main())
-        except BrokenPipeError:
-            # A pager can close the preview before the final row.
-            with open(os.devnull, "w") as sink:
-                os.dup2(sink.fileno(), sys.stdout.fileno())
-            sys.exit(1)
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        # A pager can close the preview before the final row.
+        with open(os.devnull, "w") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        sys.exit(1)

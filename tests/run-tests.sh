@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 
-runner="$(dirname "$0")/../tools/test-runner"
+CDPATH= cd -- "$(dirname -- "$0")/.."
 export TEST_RUNNER_LAUNCHER="$0"
-exec python3 -B -X utf8 "$runner" "$@"
+export PYTHONPYCACHEPREFIX="$PWD/.cache/python"
+
+exec python3 -X utf8 tools/test-runner "$@"
