@@ -78,9 +78,9 @@ class PythonResults(unittest.TestResult):
 
     def stopTest(self, test):
         super().stopTest(test)
+        self.finish_caught_step()
         self.active_test = None
         self.active_step = None
-        self.interrupted_step = None
         if self.progress:
             item = self.items[-1]
             for step in item.children:
@@ -97,6 +97,7 @@ class PythonResults(unittest.TestResult):
 
     @contextmanager
     def run_step(self, item):
+        self.finish_caught_step()
         if self.active_step:
             raise RuntimeError("Run one step at a time")
         self.active_step = item
@@ -105,61 +106,77 @@ class PythonResults(unittest.TestResult):
             self.progress.start_step(item.label)
         try:
             yield
-        except BaseException:
+        except BaseException as error:
             # unittest classifies the exception in record().
-            self.interrupted_step = item
+            self.interrupted_step = (item, error)
             raise
         finally:
             self.active_step = None
 
-        if not item.children:
+        self.finish_step(item)
+
+    def finish_caught_step(self):
+        # assertRaises can consume the exception outside the step.
+        if self.interrupted_step:
+            item, _ = self.interrupted_step
+            self.interrupted_step = None
+            self.finish_step(item)
+
+    def finish_step(self, item):
+        if not item.status and not item.children:
             item.status = "PASS"
-        if self.progress:
-            status = item.summary()
-            outcome = "OK" if status == "PASS" else status
-            messages = []
-            for check in item.children:
-                for message in check.messages:
-                    messages.append(f"{check.label}\n{message}")
-            self.progress.finish_step(
-                item.label, outcome, "\n".join(messages)
-            )
+        if not self.progress:
+            return
+
+        messages = item.messages.copy()
+        for check in item.children:
+            for message in check.messages:
+                messages.append(f"{check.label}\n{message}")
+        self.progress.finish_step(
+            item.label, item.summary(), "\n".join(messages)
+        )
 
     def test_label(self, test):
         module = type(test).__module__
         return test.id().removeprefix(module + ".")
 
-    def record(self, test, status, message=""):
+    def subtest_label(self, test):
+        label = test.id().removeprefix(self.active_test.id())
+        return label.strip() or "Subtest"
+
+    def record(self, test, status, message="", error=None):
         if self.active_test is None:
             # A class setup error can arrive before any test starts.
             item = ResultItem(label=test.id())
+            item.record(status, message)
             self.items.append(item)
             if self.progress:
                 self.progress.issue(item.label, status, message)
-        elif self.interrupted_step:
-            item = self.interrupted_step
-            self.interrupted_step = None
-            if test is self.active_test:
-                self.items[-1].status = status
-            if self.progress:
-                self.progress.finish_step(item.label, status, message)
-        elif test is self.active_test:
-            item = self.items[-1]
-        else:
-            label = test.id().removeprefix(self.active_test.id())
-            item = ResultItem(label=label.strip() or "Subtest")
-            parent = self.active_step or self.items[-1]
-            parent.children.append(item)
-            if self.progress and not self.active_step:
-                outcome = "OK" if status == "PASS" else status
-                self.progress.finish_step(
-                    item.label, outcome, message
-                )
+            return
 
-        if status == "ERROR" or item.status not in UNSUCCESSFUL:
-            item.status = status
-        if message:
-            item.messages.append(message)
+        if self.interrupted_step:
+            item, interrupted = self.interrupted_step
+            if error is interrupted or status == "SKIP":
+                self.interrupted_step = None
+                if test is self.active_test:
+                    self.items[-1].record(status)
+                else:
+                    message = f"{self.subtest_label(test)}\n{message}"
+                item.record(status, message)
+                self.finish_step(item)
+                return
+            self.finish_caught_step()
+
+        if test is self.active_test:
+            self.items[-1].record(status, message)
+            return
+
+        item = ResultItem(label=self.subtest_label(test))
+        item.record(status, message)
+        parent = self.active_step or self.items[-1]
+        parent.children.append(item)
+        if self.progress and not self.active_step:
+            self.progress.finish_step(item.label, status, message)
 
     def addSuccess(self, test):
         for step in self.items[-1].children:
@@ -173,11 +190,11 @@ class PythonResults(unittest.TestResult):
 
     def addFailure(self, test, err):
         super().addFailure(test, err)
-        self.record(test, "FAIL", describe_error(err))
+        self.record(test, "FAIL", describe_error(err), err[1])
 
     def addError(self, test, err):
         super().addError(test, err)
-        self.record(test, "ERROR", describe_error(err))
+        self.record(test, "ERROR", describe_error(err), err[1])
 
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
@@ -186,7 +203,9 @@ class PythonResults(unittest.TestResult):
 
     def addExpectedFailure(self, test, err):
         super().addExpectedFailure(test, err)
-        self.record(test, "EXPECTED FAILURE", describe_error(err))
+        self.record(
+            test, "EXPECTED FAILURE", describe_error(err), err[1]
+        )
 
     def addUnexpectedSuccess(self, test):
         super().addUnexpectedSuccess(test)
@@ -202,4 +221,4 @@ class PythonResults(unittest.TestResult):
         exception_type, exception, trace = err
         failure = issubclass(exception_type, test.failureException)
         status = "FAIL" if failure else "ERROR"
-        self.record(subtest, status, describe_error(err))
+        self.record(subtest, status, describe_error(err), exception)

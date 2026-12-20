@@ -149,6 +149,8 @@ class Progress:
             self._write(self.step_prefix, end="")
 
     def finish_step(self, label: str, status: str, message=""):
+        if status == "PASS":
+            status = "OK"
         elapsed = 0
         if self.step_started is None:
             self.step_prefix = self._step_prefix(label)

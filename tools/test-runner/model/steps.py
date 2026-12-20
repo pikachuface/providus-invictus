@@ -13,6 +13,8 @@ class Scenario(unittest.TestCase):
             self._plan_step = None
 
     def step(self, label: str):
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("A step label must be non-empty text")
         if self._plan_step is None:
             return nullcontext()
         return self._plan_step(label)

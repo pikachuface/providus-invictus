@@ -63,6 +63,7 @@ def run_project(selection: Selection, directories: list[str]) -> int:
             progress.issue(str(path), result.status, message)
 
     tests_started = 0
+    unsuccessful = False
     for path, suite in suites.items():
         outcomes = PythonResults(progress)
         result = results[path]
@@ -73,6 +74,8 @@ def run_project(selection: Selection, directories: list[str]) -> int:
             message = "\n".join(result.messages)
             progress.issue(str(path), result.status, message)
         tests_started += outcomes.testsRun
+        if not outcomes.wasSuccessful():
+            unsuccessful = True
 
     tree = build_tree(results)
     empty = not tests_started and tree.summary() == "NO TESTS"
@@ -98,6 +101,6 @@ def run_project(selection: Selection, directories: list[str]) -> int:
         progress.finish(str(REPORT))
 
     status = tree.summary()
-    if status == "NO TESTS" or status in UNSUCCESSFUL:
+    if unsuccessful or status == "NO TESTS" or status in UNSUCCESSFUL:
         return 1
     return 0

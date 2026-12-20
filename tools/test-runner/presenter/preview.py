@@ -84,8 +84,6 @@ def show_preview() -> None:
                 if progress.interactive:
                     slow = status == "ERROR"
                     sleep(SLOW_STEP_SECONDS if slow else STEP_SECONDS)
-            if status == "PASS":
-                status = "OK"
             message = "\n".join(step.messages)
             progress.finish_step(step.label, status, message)
         progress.finish_test(case.summary())

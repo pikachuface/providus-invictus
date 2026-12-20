@@ -29,6 +29,13 @@ class ResultItem:
     messages: list[str] = field(default_factory=list)
     children: list["ResultItem"] = field(default_factory=list)
 
+    def record(self, status: str, message: str = "") -> None:
+        # A cleanup skip must never replace a failed assertion.
+        if status == "ERROR" or self.status not in UNSUCCESSFUL:
+            self.status = status
+        if message:
+            self.messages.append(message)
+
     def summary(self) -> str:
         if self.status and self.status not in OUTCOMES:
             raise ValueError(f"{self.label}: unknown {self.status!r}")
@@ -45,6 +52,8 @@ class ResultItem:
         if self.status:
             return self.status
 
+        if "BLOCKED" in statuses and "SKIP" in statuses:
+            return "SKIP"
         statuses.discard("NO TESTS")
         if not statuses:
             return "NO TESTS"
