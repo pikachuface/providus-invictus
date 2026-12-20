@@ -1,8 +1,8 @@
 import json
-import unittest
 from pathlib import Path
 
 from runner.result_tree import build_tree
+from runner.steps import Scenario
 from runner.terraform_results import read_report
 
 # Purpose:
@@ -12,8 +12,9 @@ from runner.terraform_results import read_report
 PORTS = Path("tests/home/ports.tofutest.hcl")
 
 
-class OpenTofuResultTests(unittest.TestCase):
+class OpenTofuResultTests(Scenario):
     def test_diagnostic_stays_with_failed_run(self):
+        """Failed run - Keeps the error with the affected check"""
         events = [
             {
                 "type": "test_file",
@@ -48,27 +49,43 @@ class OpenTofuResultTests(unittest.TestCase):
         ]
         output = "\n".join(json.dumps(event) for event in events)
 
-        results = read_report(output, [PORTS])
+        with self.step("Read the simulated test results"):
+            results = read_report(output, [PORTS])
 
-        self.assertEqual("FAIL", build_tree(results).summary())
-        failed, skipped = results[PORTS].children
-        self.assertEqual("access_point", failed.label)
-        self.assertEqual("FAIL", failed.summary())
-        self.assertIn("Simulated port mismatch", failed.messages)
-        self.assertEqual("SKIP", skipped.summary())
-        self.assertEqual([], skipped.messages)
+        with self.step("Check the failed access point test"):
+            self.assertEqual("FAIL", build_tree(results).summary())
+            failed, skipped = results[PORTS].children
+            self.assertEqual("access_point", failed.label)
+            self.assertEqual("FAIL", failed.summary())
+            self.assertIn("Simulated port mismatch", failed.messages)
 
-    def test_missing_file_result_cannot_pass(self):
-        results = read_report("", [PORTS])
+        with self.step("Check the skipped workstation test"):
+            self.assertEqual("SKIP", skipped.summary())
+            self.assertEqual([], skipped.messages)
 
-        self.assertEqual("ERROR", results[PORTS].summary())
-        self.assertIn("Missing OpenTofu", results[PORTS].messages[0])
+    def test_missing_file_result_reports_error(self):
+        """Missing file result - Reports an error"""
+        read = self.step("Read incomplete test results")
+        verify_status = self.step("Check the file status")
+        verify_reason = self.step("Check the diagnostic")
+
+        with read:
+            results = read_report("", [PORTS])
+
+        with verify_status:
+            self.assertEqual("ERROR", results[PORTS].summary())
+
+        with verify_reason:
+            message = results[PORTS].messages[0]
+            self.assertIn("Missing OpenTofu", message)
 
     def test_unknown_status_cannot_pass(self):
+        """Unknown status - Rejects the result"""
         event = {
             "type": "test_file",
             "test_file": {"path": str(PORTS), "status": "unknown"},
         }
 
-        with self.assertRaisesRegex(ValueError, "unknown"):
-            read_report(json.dumps(event), [PORTS])
+        with self.step("Verify the error names the invalid status"):
+            with self.assertRaisesRegex(ValueError, "unknown"):
+                read_report(json.dumps(event), [PORTS])

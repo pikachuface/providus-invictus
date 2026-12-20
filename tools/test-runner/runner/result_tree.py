@@ -15,6 +15,7 @@ UNSUCCESSFUL = (
 OUTCOMES = (
     "PASS",
     "SKIP",
+    "BLOCKED",
     "EXPECTED FAILURE",
     "NO TESTS",
     *UNSUCCESSFUL,
