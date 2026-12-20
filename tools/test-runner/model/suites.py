@@ -42,11 +42,53 @@ class SuiteLoader(unittest.TestLoader):
 
 
 def load_suite(path: Path) -> unittest.TestSuite:
-    # Separate modules can share a filename across sites.
-    module = import_module(module_name(path))
-    if Path(module.__file__) != REPOSITORY / path:
-        raise ImportError(f"Expected {path}, got {module.__file__}")
+    # unittest can run its global cleanups but cannot detach them.
+    # Keep entries opaque. Loading and execution must stay serial.
+    stack = getattr(unittest.case, "_module_cleanups", None)
+    if not isinstance(stack, list):
+        raise RuntimeError("Unsupported unittest cleanup stack")
 
+    previous = stack.copy()
+    stack.clear()
+    try:
+        # Separate modules can share a filename across sites.
+        module = import_module(module_name(path))
+        if Path(module.__file__) != REPOSITORY / path:
+            message = f"Expected {path}, got {module.__file__}"
+            raise ImportError(message)
+
+        suite = collect_tests(module)
+        if stack and suite.countTestCases():
+            defer_module_cleanups(module, stack)
+        return suite
+    finally:
+        # Failed imports and empty modules get no module teardown.
+        try:
+            if stack:
+                unittest.case.doModuleCleanups()
+        finally:
+            stack[:] = previous
+
+
+def defer_module_cleanups(module, stack) -> None:
+    # In a combined suite the previous module's teardown runs
+    # inside the next suite. Only setUpModule is late enough.
+    pending = stack.copy()
+    setup = getattr(module, "setUpModule", None)
+
+    def start_module():
+        stack.extend(pending)
+        if setup is None:
+            del module.setUpModule
+        else:
+            module.setUpModule = setup
+            setup()
+
+    module.setUpModule = start_module
+    stack.clear()
+
+
+def collect_tests(module) -> unittest.TestSuite:
     loader = SuiteLoader()
     suite = unittest.TestSuite()
     loaded = set()
