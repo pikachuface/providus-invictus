@@ -4,16 +4,16 @@ import unittest
 from contextlib import contextmanager
 from shutil import get_terminal_size
 
-from . import REPORT, REPOSITORY, SELF_TESTS
-from .cli import print_empty_selection
-from .markdown_report import write_report
-from .progress import Progress
-from .python_results import PythonResults, describe_error
-from .python_results import safe_message
-from .result_tree import UNSUCCESSFUL, ResultItem, build_tree
-from .selection import Selection
-from .suites import load_suite
-from .terminal_tree import render_tree
+from model.paths import REPORT, REPOSITORY, SELF_TESTS
+from view.cli import print_empty_selection
+from view.markdown_report import write_report
+from view.progress import Progress
+from presenter.python_results import PythonResults, describe_error
+from presenter.python_results import safe_message
+from model.result_tree import UNSUCCESSFUL, ResultItem, build_tree
+from model.selection import Selection
+from model.suites import load_suite
+from view.terminal_tree import render_tree
 
 # Purpose:
 #   Run project suites independently and publish their results

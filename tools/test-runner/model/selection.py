@@ -1,8 +1,8 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import REPORT_DIRECTORY, SELF_TESTS, TESTS
-from . import is_fixture, self_test_files
+from model.paths import REPORT_DIRECTORY, SELF_TESTS, TESTS
+from model.paths import is_fixture, self_test_files
 
 # Purpose:
 #   Find each project test once, including suites whose directory

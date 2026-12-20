@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 from textwrap import fill
 
-from . import FIXTURE_FOLDERS, REPORT, REPORT_DIRECTORY
-from . import REPOSITORY, SELF_TESTS, TESTS
+from model.paths import FIXTURE_FOLDERS, REPORT, REPORT_DIRECTORY
+from model.paths import REPOSITORY, SELF_TESTS, TESTS
 
 DESCRIPTION = "Run test_*.py files with Python 3.9 or later."
 DIRECTORIES = (
@@ -148,7 +148,7 @@ def man_text(text: str) -> str:
 def render_man_page() -> str:
     lines = [
         r'.\" Regenerate from the repository root with',
-        r'.\" PYTHONPATH=tools/test-runner python3 -B -m runner.cli',
+        r'.\" PYTHONPATH=tools/test-runner python3 -B -m view.cli',
         ".TH RUN-TESTS 1",
         ".nh",
         ".ad l",

@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from runner.progress import Progress
+from view.progress import Progress
 
 
 class Output(io.StringIO):
@@ -28,7 +28,7 @@ class ProgressTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         os.environ.pop("NO_COLOR", None)
 
-        clock = patch("runner.progress.monotonic", return_value=0)
+        clock = patch("view.progress.monotonic", return_value=0)
         self.now = clock.start()
         self.addCleanup(clock.stop)
 

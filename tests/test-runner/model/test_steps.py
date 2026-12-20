@@ -1,8 +1,8 @@
 import unittest
 from unittest.mock import Mock
 
-from runner.python_results import PythonResults
-from runner.steps import Scenario
+from presenter.python_results import PythonResults
+from model.steps import Scenario
 
 
 class StepTests(unittest.TestCase):

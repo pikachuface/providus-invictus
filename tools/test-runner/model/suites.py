@@ -3,7 +3,7 @@ import unittest
 from importlib import import_module
 from pathlib import Path
 
-from . import REPOSITORY, module_name
+from model.paths import REPOSITORY, module_name
 
 # Purpose:
 #   Load the cases owned by one file in either test mode.

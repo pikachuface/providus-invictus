@@ -3,9 +3,9 @@ import sys
 import unittest
 from tempfile import TemporaryDirectory
 
-from runner import REPOSITORY, SELF_TESTS, self_test_files
-from runner.cli import parse_arguments
-from runner.suites import load_suite
+from model.paths import REPOSITORY, SELF_TESTS, self_test_files
+from view.cli import parse_arguments
+from model.suites import load_suite
 
 # Purpose:
 #   Give both launchers the same arguments and exit status.
@@ -21,8 +21,8 @@ def failed_import(path, error):
 
 
 def run_self_tests() -> int:
-    from runner.progress import Progress
-    from runner.python_results import PythonResults
+    from view.progress import Progress
+    from presenter.python_results import PythonResults
 
     if not SELF_TESTS.is_dir():
         print(f"Restore the missing {SELF_TESTS}/", file=sys.stderr)
@@ -62,7 +62,7 @@ def main() -> int:
     sys.path.insert(1, str(REPOSITORY))
 
     if args.mock_test:
-        from runner.preview import show_preview
+        from presenter.preview import show_preview
 
         show_preview()
         return 0
@@ -70,8 +70,8 @@ def main() -> int:
         return run_self_tests()
 
     # Keep self-tests available if the project runner cannot import.
-    from runner.run_project import run_project
-    from runner.selection import select_tests
+    from presenter.project import run_project
+    from model.selection import select_tests
 
     try:
         selection = select_tests(args.directories)

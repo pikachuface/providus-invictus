@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-from runner.result_tree import build_tree
-from runner.steps import Scenario
-from runner.terraform_results import read_report
+from model.result_tree import build_tree
+from model.steps import Scenario
+from model.terraform_results import read_report
 
 # Purpose:
 #   Simulate OpenTofu results without starting a provider or

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import TESTS
+from model.paths import TESTS
 
 # Purpose:
 #   Keep each failure with its test and show its outcome on every

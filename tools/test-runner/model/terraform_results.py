@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from .result_tree import ResultItem
+from model.result_tree import ResultItem
 
 # Purpose:
 #   Read simulated OpenTofu events without invoking OpenTofu.

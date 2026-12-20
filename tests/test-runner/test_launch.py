@@ -106,7 +106,7 @@ class LauncherTests(unittest.TestCase):
         """Mock mode - Preserves the last project report"""
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
         self.write(
-            "tools/test-runner/runner/run_project.py", IMPORT_TRAP
+            "tools/test-runner/presenter/project.py", IMPORT_TRAP
         )
         previous = b"Last project report\n"
         self.report.parent.mkdir()
@@ -127,7 +127,7 @@ class LauncherTests(unittest.TestCase):
     def test_project_counts_cases_once_before_running(self):
         """Two files - Counts test cases across both suites"""
         source = """\
-from runner.steps import Scenario
+from model.steps import Scenario
 
 class ReportTests(Scenario):
     def test_report(self):
@@ -170,7 +170,7 @@ class ReportTests(Scenario):
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
         self.write("tests/test-runner/test_self.py", PASSING_TEST)
         self.write(
-            "tools/test-runner/runner/run_project.py",
+            "tools/test-runner/presenter/project.py",
             IMPORT_TRAP,
         )
 
@@ -323,7 +323,7 @@ class DirectoryTests(unittest.TestCase):
 
         self.assertEqual(1, run.returncode)
         self.assertIn(str(source), run.stdout)
-        self.assertNotIn("run_project.py", run.stdout)
+        self.assertNotIn("project.py", run.stdout)
 
     def test_late_skip_keeps_earlier_failure(self):
         """Late skip - Preserves earlier failures"""

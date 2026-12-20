@@ -1,9 +1,9 @@
 import sys
 from time import sleep
 
-from .cli import print_empty_selection
-from .progress import Progress
-from .result_tree import ResultItem
+from view.cli import print_empty_selection
+from view.progress import Progress
+from model.result_tree import ResultItem
 
 # Purpose:
 #   Exercise the real display without loading a test or publishing

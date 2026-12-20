@@ -3,8 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from runner.markdown_report import render_markdown, write_report
-from runner.result_tree import ResultItem
+from view.markdown_report import render_markdown, write_report
+from model.result_tree import ResultItem
 
 
 class MarkdownReportTests(unittest.TestCase):

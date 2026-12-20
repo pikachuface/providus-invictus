@@ -3,8 +3,8 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import REPOSITORY
-from .result_tree import UNSUCCESSFUL, ResultItem
+from model.paths import REPOSITORY
+from model.result_tree import UNSUCCESSFUL, ResultItem
 
 # Purpose:
 #   Record each named Python subtest's outcome so the runner can

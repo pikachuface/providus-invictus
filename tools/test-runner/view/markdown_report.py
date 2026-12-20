@@ -2,8 +2,8 @@ from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .result_tree import UNSUCCESSFUL, ResultItem
-from .terminal_tree import MAX_WIDTH, tree_lines
+from model.result_tree import UNSUCCESSFUL, ResultItem
+from view.terminal_tree import MAX_WIDTH, tree_lines
 
 
 def widest_status(item: ResultItem) -> int:

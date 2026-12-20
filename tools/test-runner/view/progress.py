@@ -5,7 +5,7 @@ from collections import Counter
 from time import monotonic
 from unicodedata import combining, east_asian_width
 
-from .terminal_tree import STATUS_GAP, wrap_text
+from view.terminal_tree import STATUS_GAP, wrap_text
 
 RUNNING = "[RUNNING]"
 STATUS_WIDTH = len(RUNNING)

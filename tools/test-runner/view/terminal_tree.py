@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from textwrap import wrap
 
-from .result_tree import ResultItem
+from model.result_tree import ResultItem
 
 # Both reports keep each explanation directly below its test.
 MAX_WIDTH = 70

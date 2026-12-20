@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 
-from runner.result_tree import ResultItem, build_tree
+from model.result_tree import ResultItem, build_tree
 
 
 class ResultTreeTests(unittest.TestCase):

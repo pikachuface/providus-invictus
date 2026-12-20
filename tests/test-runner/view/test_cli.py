@@ -6,8 +6,8 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from runner import REPOSITORY
-from runner import cli
+from model.paths import REPOSITORY
+from view import cli
 
 
 class ArgumentTests(unittest.TestCase):

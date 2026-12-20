@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from runner.selection import select_tests
+from model.selection import select_tests
 
 # Purpose:
 #   Exercise discovery without importing any files it finds.

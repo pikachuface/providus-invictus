@@ -1,7 +1,7 @@
 import unittest
 
-from runner.result_tree import ResultItem
-from runner.terminal_tree import render_tree
+from model.result_tree import ResultItem
+from view.terminal_tree import render_tree
 
 
 class TerminalTreeTests(unittest.TestCase):

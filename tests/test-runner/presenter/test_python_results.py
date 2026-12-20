@@ -1,6 +1,6 @@
 import unittest
 
-from runner.python_results import PythonResults
+from presenter.python_results import PythonResults
 
 # Purpose:
 #   Verify the reported outcomes of deliberate failures without
