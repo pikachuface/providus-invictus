@@ -8,6 +8,7 @@ from . import is_fixture, self_test_files
 #   Find each project test once, including suites whose directory
 #   names cannot be used in a Python import statement.
 
+
 @dataclass
 class Selection:
     files: list[Path] = field(default_factory=list)
@@ -70,15 +71,18 @@ def find_tests(
 
         if path.is_dir():
             find_tests(path, runner_folder, selection)
-        elif path.match("test_*.py") and path.is_file():
-            try:
-                if links_to_self_test(path):
-                    continue
-                check_package_files(path)
-            except OSError as error:
-                selection.errors[path] = str(error)
+            continue
+        if not path.match("test_*.py") or not path.is_file():
+            continue
+
+        try:
+            if links_to_self_test(path):
                 continue
-            selection.files.append(path)
+            check_package_files(path)
+        except OSError as error:
+            selection.errors[path] = str(error)
+            continue
+        selection.files.append(path)
 
 
 def check_package_files(path: Path) -> None:

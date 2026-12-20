@@ -16,7 +16,12 @@ class SuiteLoader(unittest.TestLoader):
         if not names and hasattr(case, "runTest"):
             names = ["runTest"]
 
-        hooks = ("setUp", "tearDown", "setUpClass", "tearDownClass")
+        hooks = (
+            "setUp",
+            "tearDown",
+            "setUpClass",
+            "tearDownClass",
+        )
         for name in (*hooks, *names):
             method = getattr(case, name)
             if (
@@ -45,7 +50,7 @@ def load_suite(path: Path) -> unittest.TestSuite:
     loader = SuiteLoader()
     suite = unittest.TestSuite()
     loaded = set()
-    for name, case in inspect.getmembers(module, inspect.isclass):
+    for _, case in inspect.getmembers(module, inspect.isclass):
         if case.__module__ != module.__name__ or case in loaded:
             continue
         if issubclass(case, unittest.TestCase):
