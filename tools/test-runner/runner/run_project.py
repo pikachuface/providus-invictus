@@ -60,9 +60,9 @@ def load_suite(path: Path) -> unittest.TestSuite:
 
 def run_project(selection: Selection) -> int:
     results = {}
-    for directory, message in selection.errors.items():
-        results[directory] = ResultItem(
-            label=directory.name + "/",
+    for path, message in selection.errors.items():
+        results[path] = ResultItem(
+            label=path.name + ("/" if path.is_dir() else ""),
             status="ERROR",
             messages=[message],
         )

@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import REPORT_DIRECTORY, SELF_TESTS, TESTS, is_fixture
+from . import REPORT_DIRECTORY, SELF_TESTS, TESTS
+from . import is_fixture, self_test_files
 
 # Purpose:
 #   Find each project test once, including suites whose directory
@@ -70,15 +71,30 @@ def find_tests(
         if path.is_dir():
             find_tests(path, runner_folder, selection)
         elif path.match("test_*.py") and path.is_file():
-            if not links_to_self_test(path):
-                selection.files.append(path)
+            try:
+                if links_to_self_test(path):
+                    continue
+                check_package_files(path)
+            except OSError as error:
+                selection.errors[path] = str(error)
+                continue
+            selection.files.append(path)
+
+
+def check_package_files(path: Path) -> None:
+    # Python imports each parent package before the test module.
+    for folder in path.parents:
+        if folder == Path("."):
+            break
+        package = folder / "__init__.py"
+        if not package.is_file():
+            continue
+        if package.is_symlink() or links_to_self_test(package):
+            raise OSError(f"{package}: use a local package file")
 
 
 def links_to_self_test(path: Path) -> bool:
     if path.stat().st_nlink == 1:
         return False
 
-    return any(
-        path.samefile(test)
-        for test in SELF_TESTS.rglob("test_*.py")
-    )
+    return any(path.samefile(test) for test in self_test_files())

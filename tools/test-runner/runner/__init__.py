@@ -20,6 +20,17 @@ def is_fixture(path: Path) -> bool:
     return False
 
 
+def self_test_files(directory: Path = SELF_TESTS):
+    # iterdir reports inaccessible folders instead of hiding them.
+    for path in sorted(directory.iterdir()):
+        if path.is_symlink() or is_fixture(path):
+            continue
+        if path.is_dir():
+            yield from self_test_files(path)
+        elif path.match("test_*.py") and path.is_file():
+            yield path
+
+
 def module_name(path: Path) -> str:
     parts = path.with_suffix("").parts
     if any("." in part for part in parts):

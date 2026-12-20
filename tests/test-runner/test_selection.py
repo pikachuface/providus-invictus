@@ -130,3 +130,32 @@ class ProjectSelectionTests(unittest.TestCase):
 
         selected = select_tests(["tests/home"])
         self.assertEqual([self.network], selected.files)
+
+    def test_unreadable_runner_cannot_release_a_hard_link(self):
+        runner = Path("tests/test-runner")
+        alias = Path("tests/home/test_alias.py")
+        try:
+            os.link(runner / "test_runner.py", alias)
+        except OSError as error:
+            self.skipTest(str(error))
+
+        self.addCleanup(runner.chmod, 0o700)
+        runner.chmod(0)
+        if os.access(runner, os.R_OK):
+            self.skipTest("Process can read restricted directories")
+
+        selected = select_tests(["tests/home"])
+        self.assertEqual([self.network], selected.files)
+        self.assertIn(alias, selected.errors)
+
+    def test_package_cannot_import_a_linked_self_test(self):
+        alias = Path("tests/home/__init__.py")
+        target = Path("tests/test-runner/test_runner.py")
+        try:
+            alias.symlink_to(target.resolve())
+        except OSError as error:
+            self.skipTest(str(error))
+
+        selected = select_tests(["tests/home/open-tofu"])
+        self.assertEqual([], selected.files)
+        self.assertTrue(selected.errors)
