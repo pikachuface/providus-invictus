@@ -9,7 +9,7 @@ if ($args -contains '' -or $args -contains $null) {
 
 $candidates = Get-Command -Name py, python, python3 -All `
     -CommandType Application -ErrorAction Ignore
-$checkVersion = 'import sys; print(sys.version_info >= (3, 9))'
+$probe = 'import sys; print(sys.version_info >= (3, 9))'
 
 foreach ($python in $candidates) {
     $options = @('-B', '-X', 'utf8')
@@ -18,7 +18,7 @@ foreach ($python in $candidates) {
     }
 
     try {
-        $supported = & $python.Source @options -c $checkVersion 2>$null
+        $supported = & $python.Source @options -c $probe 2>$null
     } catch {
         continue
     }
