@@ -16,6 +16,19 @@ class PythonResultsTests(unittest.TestCase):
 
         return results.items
 
+    def test_named_case_keeps_its_label_without_live_progress(self):
+        """Named case - Keeps its title in the saved result"""
+        class NetworkTests(unittest.TestCase):
+            def test_settings(self):
+                """Valid port - Accepts the setting"""
+                pass
+
+        NetworkTests.__module__ = "tests.home_network.test_ports"
+        result, = self.collect(NetworkTests)
+
+        expected = "Home Network - Valid port - Accepts the setting"
+        self.assertEqual(expected, result.label)
+
     def test_subtests_keep_their_own_diagnostics(self):
         """Subtests - Keep separate diagnostics"""
         class NetworkTests(unittest.TestCase):

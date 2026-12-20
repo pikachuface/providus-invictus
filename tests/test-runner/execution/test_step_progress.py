@@ -1,16 +1,39 @@
 import unittest
 from unittest.mock import Mock
 
-from results.python_results import PythonResults
+from execution.progress import LiveResults
 from execution.steps import Scenario
 
 
-class StepTests(unittest.TestCase):
+class StepProgressTests(unittest.TestCase):
     def run_case(self, case):
         progress = Mock()
-        result = PythonResults(progress)
+        result = LiveResults(progress)
         case("test_report").run(result)
         return result, progress
+
+    def test_setup_error_reports_one_issue_without_a_test(self):
+        """Setup failure - Reports the error before the first case"""
+        class Report(Scenario):
+            @classmethod
+            def setUpClass(cls):
+                raise RuntimeError("Missing report")
+
+            def test_report(self):
+                self.fail("Setup failed")
+
+        suite = unittest.TestSuite([Report("test_report")])
+        progress = Mock()
+        result = LiveResults(progress)
+        suite.run(result)
+
+        issue, = result.items
+        self.assertEqual("ERROR", issue.status)
+        self.assertIn("Missing report", issue.messages[0])
+        progress.issue.assert_called_once_with(
+            issue.label, issue.status, issue.messages[0]
+        )
+        progress.start_test.assert_not_called()
 
     def test_assertion_failure_identifies_the_step(self):
         """Failed check - Names the step and keeps the reason"""

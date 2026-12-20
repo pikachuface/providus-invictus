@@ -46,7 +46,7 @@ def describe_error(error, source=None) -> str:
     return message
 
 
-def display_name(test, description) -> str:
+def test_title(test, description) -> str:
     parts = type(test).__module__.split(".")
     if len(parts) > 2 and parts[0] == "tests":
         project = parts[1]
@@ -60,11 +60,11 @@ def display_name(test, description) -> str:
 
 
 class PythonResults(unittest.TestResult):
-    def __init__(self, progress=None):
+    def __init__(self):
         super().__init__()
-        self.progress = progress
         self.items: list[ResultItem] = []
         self.active_test = None
+        self.active_title = None
         self.active_step = None
         self.interrupted_steps = []
         self.subtest_errors = []
@@ -73,11 +73,11 @@ class PythonResults(unittest.TestResult):
         super().startTest(test)
         self.active_test = test
         description = test.shortDescription()
-        title = display_name(test, description)
-        label = title if description else self.test_label(test)
+        self.active_title = test_title(test, description)
+        label = self.active_title
+        if not description:
+            label = self.test_label(test)
         self.items.append(ResultItem(label=label))
-        if self.progress:
-            self.progress.start_test(title)
 
     def stopTest(self, test):
         super().stopTest(test)
@@ -87,14 +87,8 @@ class PythonResults(unittest.TestResult):
         self.interrupted_steps.clear()
         self.subtest_errors.clear()
         self.active_test = None
+        self.active_title = None
         self.active_step = None
-        if self.progress:
-            item = self.items[-1]
-            for step in item.children:
-                if step.status == "BLOCKED":
-                    self.progress.finish_step(step.label, "BLOCKED")
-            message = "\n".join(item.messages)
-            self.progress.finish_test(item.summary(), message)
 
     def plan_step(self, label):
         # A step declared ahead of time can be blocked by an error.
@@ -102,14 +96,15 @@ class PythonResults(unittest.TestResult):
         self.items[-1].children.append(item)
         return self.run_step(item)
 
-    @contextmanager
-    def run_step(self, item):
+    def start_step(self, item):
         if self.active_step:
             raise RuntimeError("Run one step at a time")
         self.active_step = item
         item.status = ""
-        if self.progress:
-            self.progress.start_step(item.label)
+
+    @contextmanager
+    def run_step(self, item):
+        self.start_step(item)
         try:
             yield
         except BaseException as error:
@@ -136,21 +131,12 @@ class PythonResults(unittest.TestResult):
                 return item
         return None
 
-    def finish_step(self, item):
+    def finish_step(self, item) -> bool:
         if any(step is item for step, _ in self.subtest_errors):
-            return
+            return False
         if not item.status and not item.children:
             item.status = "PASS"
-        if not self.progress:
-            return
-
-        messages = item.messages.copy()
-        for check in item.children:
-            for message in check.messages:
-                messages.append(f"{check.label}\n{message}")
-        self.progress.finish_step(
-            item.label, item.summary(), "\n".join(messages)
-        )
+        return True
 
     def test_label(self, test):
         module = type(test).__module__
@@ -160,14 +146,15 @@ class PythonResults(unittest.TestResult):
         label = test.id().removeprefix(self.active_test.id())
         return label.strip() or "Subtest"
 
+    def record_issue(self, label, status, message):
+        item = ResultItem(label=label)
+        item.record(status, message)
+        self.items.append(item)
+
     def record(self, test, status, message="", error=None):
         if self.active_test is None:
             # A class setup error can arrive before any test starts.
-            item = ResultItem(label=test.id())
-            item.record(status, message)
-            self.items.append(item)
-            if self.progress:
-                self.progress.issue(item.label, status, message)
+            self.record_issue(test.id(), status, message)
             return
 
         item = self.take_step(self.interrupted_steps, error, status)
@@ -191,8 +178,8 @@ class PythonResults(unittest.TestResult):
         parent.children.append(item)
         if step and step is not self.active_step:
             self.finish_step(step)
-        elif self.progress and not self.active_step:
-            self.progress.finish_step(item.label, status, message)
+        elif not self.active_step:
+            self.finish_step(item)
 
     def addSuccess(self, test):
         for step in self.items[-1].children:

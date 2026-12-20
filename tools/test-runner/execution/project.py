@@ -4,16 +4,15 @@ import unittest
 from contextlib import contextmanager
 
 from discovery.paths import REPORT, REPOSITORY, SELF_TESTS
-from results.result_tree import UNSUCCESSFUL, ResultItem, build_tree
 from discovery.selection import select_tests
 from discovery.suites import load_suite
-from execution.progress import Progress
-from results.python_results import PythonResults, describe_error
-from results.python_results import safe_message
-from shell.cli import print_empty_selection, print_problem
+from execution.progress import LiveResults, Progress
 from reporting.live_display import LiveDisplay
 from reporting.markdown_report import write_report
 from reporting.terminal_tree import show_tree
+from results.python_results import describe_error, safe_message
+from results.result_tree import UNSUCCESSFUL, ResultItem, build_tree
+from shell.cli import print_empty_selection, print_problem
 
 # Purpose:
 #   Run project suites independently and publish their results
@@ -109,7 +108,7 @@ def report_issue(progress, path, result):
 def execute(suites, results, progress):
     successful = True
     for path, suite in suites.items():
-        outcomes = PythonResults(progress)
+        outcomes = LiveResults(progress)
         result = results[path]
         result.children = outcomes.items
         with capture_errors(path, result):

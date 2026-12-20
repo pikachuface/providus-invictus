@@ -3,10 +3,9 @@ import unittest
 
 from discovery.paths import REPOSITORY, SELF_TESTS, self_test_files
 from discovery.suites import load_suite
-from execution.progress import Progress
-from results.python_results import PythonResults
-from shell.cli import print_problem
+from execution.progress import LiveResults, Progress
 from reporting.live_display import LiveDisplay
+from shell.cli import print_problem
 
 
 def failed_import(path, error):
@@ -44,7 +43,7 @@ def run_self_tests() -> int:
         return 1
 
     progress = Progress(total, LiveDisplay("Runner self-tests"))
-    result = PythonResults(progress)
+    result = LiveResults(progress)
     suite.run(result)
     progress.finish()
     return 0 if result.wasSuccessful() else 1
