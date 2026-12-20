@@ -28,6 +28,7 @@ class ProjectSelectionTests(unittest.TestCase):
         path.touch()
 
     def test_default_finds_nested_project_tests_only(self):
+        """Default discovery - Finds nested project tests"""
         self.create_file(Path("tests/home/notes.py"))
         self.create_file(Path("tests/home/expected/test_copy.py"))
         self.create_file(Path("tests/simulation/test_trap.py"))
@@ -38,6 +39,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([self.docs, self.network], selected.files)
 
     def test_overlapping_directories_run_once_in_path_order(self):
+        """Overlapping paths - Select each file once"""
         requested = [
             "tests/home/open-tofu",
             "tests/docs",
@@ -50,6 +52,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([self.docs, self.network], selected.files)
 
     def test_explicit_self_test_paths_stay_excluded(self):
+        """Explicit self-test paths - Stay excluded"""
         requested = [
             "tests/test-runner",
             "tests/docs/../test-runner/sub",
@@ -61,6 +64,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([self.network], selected.files)
 
     def test_explicit_fixture_descendant_stays_excluded(self):
+        """Nested fixtures - Stay excluded"""
         self.create_file(Path("tests/home/simulation/a/test_x.py"))
 
         selected = select_tests(["tests/home/simulation/a"])
@@ -68,6 +72,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([], selected.files)
 
     def test_only_the_generated_results_folder_is_reserved(self):
+        """Report directory - Reserves only generated output"""
         test = Path("tests/docs/results/test_links.py")
         self.create_file(test)
         self.create_file(Path("tests/results/test_trap.py"))
@@ -78,6 +83,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([test], selected.files)
 
     def test_report_all_invalid_paths_at_once(self):
+        """Invalid paths - Reports every selection error"""
         requested = [
             "tests/home",
             "tests/missing",
@@ -94,6 +100,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertIn("tests/docs/test_links.py", message)
 
     def test_directory_link_cannot_select_self_tests(self):
+        """Directory link - Cannot select self-tests"""
         alias = Path("tests/home/alias")
         target = Path("tests/test-runner").resolve()
         try:
@@ -108,6 +115,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([], linked.files)
 
     def test_linked_runner_folder_reserves_its_real_location(self):
+        """Linked self-tests - Exclude their real directory"""
         runner = Path("tests/test-runner")
         actual = runner.rename("tests/shared")
         try:
@@ -122,6 +130,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([], explicit.files)
 
     def test_hard_link_to_self_test_stays_excluded(self):
+        """Hard link - Cannot select a self-test"""
         alias = Path("tests/home/test_alias.py")
         try:
             os.link("tests/test-runner/test_runner.py", alias)
@@ -132,6 +141,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertEqual([self.network], selected.files)
 
     def test_unreadable_runner_cannot_release_a_hard_link(self):
+        """Unreadable runner - Rejects uncertain links"""
         runner = Path("tests/test-runner")
         alias = Path("tests/home/test_alias.py")
         try:
@@ -149,6 +159,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.assertIn(alias, selected.errors)
 
     def test_package_cannot_import_a_linked_self_test(self):
+        """Linked package - Cannot import self-tests"""
         alias = Path("tests/home/__init__.py")
         target = Path("tests/test-runner/test_runner.py")
         try:

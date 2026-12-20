@@ -9,6 +9,7 @@ from runner.result_tree import ResultItem
 
 class MarkdownReportTests(unittest.TestCase):
     def test_escaped_text_keeps_branches_and_failure_emphasis(self):
+        """Markup in errors - Keeps the report readable"""
         checks = [
             ResultItem("<a&b>", "FAIL", ["Got </pre> & <b>"]),
             ResultItem("Next", "PASS"),
@@ -29,6 +30,7 @@ class MarkdownReportTests(unittest.TestCase):
         )
 
     def test_wrapped_title_aligns_with_long_status(self):
+        """Wrapped titles - Keep status columns aligned"""
         title = (
             "Check the contents of the generated configuration file"
         )
@@ -51,6 +53,7 @@ class MarkdownReportTests(unittest.TestCase):
         self.assertLessEqual(max(map(len, rows)), 70)
 
     def test_writes_complete_utf8_report_in_new_directory(self):
+        """First report - Creates a complete UTF-8 file"""
         check = ResultItem("Read café", "ERROR", ["Invalid £ value"])
         root = ResultItem("tests/", children=[check])
         expected = render_markdown(root).encode("utf-8")
@@ -64,6 +67,7 @@ class MarkdownReportTests(unittest.TestCase):
             self.assertEqual([path], list(path.parent.iterdir()))
 
     def test_failed_replacement_preserves_previous_report(self):
+        """Failed replacement - Preserves the last report"""
         root = ResultItem("Read café", "PASS")
         expected = render_markdown(root).encode("utf-8")
         previous = b"Previous report\n"

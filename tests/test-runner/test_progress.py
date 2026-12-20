@@ -33,6 +33,7 @@ class ProgressTests(unittest.TestCase):
         self.addCleanup(clock.stop)
 
     def test_case_is_visible_before_setup_without_steps(self):
+        """Slow setup - Shows the test before it starts"""
         output = Output()
         with patch("sys.stderr", output):
             progress = Progress("Infrastructure tests", 58)
@@ -53,6 +54,7 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("  tests/test_file.py:15\n  Missing", text)
 
     def test_only_the_running_line_is_cleared_on_a_terminal(self):
+        """Live terminal - Replaces only the active line"""
         output = Output(tty=True)
         os.environ["NO_COLOR"] = "1"
         progress = Progress("Network", 1, output)
@@ -86,6 +88,7 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(1, len(columns))
 
     def test_only_capable_terminals_use_color(self):
+        """Status colours - Respect terminal capabilities"""
         output = Output(tty=True)
         progress = Progress("Network", 1, output)
         progress.start_test("Router")
@@ -98,6 +101,7 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("\033[32mPASSED\033[0m", text)
 
     def test_redirected_and_dumb_terminals_keep_plain_steps(self):
+        """Plain output - Preserves step details"""
         for tty, term in [(False, "xterm"), (True, "dumb")]:
             with self.subTest(tty=tty, term=term):
                 os.environ["TERM"] = term
@@ -119,6 +123,7 @@ class ProgressTests(unittest.TestCase):
                 self.assertRegex(text, r"  Retry +\[BLOCKED\]")
 
     def test_narrow_output_preserves_labels_and_locations(self):
+        """Narrow terminal - Keeps file locations intact"""
         os.environ["COLUMNS"] = "18"
         os.environ["NO_COLOR"] = "1"
         output = Output(tty=True)
@@ -143,6 +148,7 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("TEST RESULTS", text)
 
     def test_slow_step_fits_after_terminal_shrinks(self):
+        """Terminal resize - Keeps elapsed time visible"""
         os.environ["NO_COLOR"] = "1"
         output = Output(tty=True)
         output.fileno = lambda: 8
@@ -168,6 +174,7 @@ class ProgressTests(unittest.TestCase):
             self.assertLessEqual(len(line), 14)
 
     def test_file_details_cannot_control_the_terminal(self):
+        """Control characters - Cannot move the cursor"""
         os.environ["COLUMNS"] = "24"
         output = Output()
         progress = Progress("Network", 0, output)
@@ -182,6 +189,7 @@ class ProgressTests(unittest.TestCase):
         self.assertIn(r"\udcff", text)
 
     def test_long_issue_labels_do_not_split_short_counts(self):
+        """Long labels - Keep summary counts together"""
         os.environ["COLUMNS"] = "18"
         output = Output()
         progress = Progress("Network", 0, output)
@@ -195,6 +203,7 @@ class ProgressTests(unittest.TestCase):
         self.assertRegex(text, r"\nDuration: +0\.00s\n")
 
     def test_issues_and_steps_do_not_inflate_test_totals(self):
+        """Steps and setup errors - Keep totals accurate"""
         output = Output()
         progress = Progress("Network", 4, output)
         progress.issue("Import", "ERROR", "tests/broken.py:5")
@@ -225,6 +234,7 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("tests/results/overview.md", summary)
 
     def test_expected_failures_and_unexpected_successes(self):
+        """Unexpected success - Counts as a failed test"""
         output = Output()
         progress = Progress("Network", 2, output)
         for status in ("EXPECTED FAILURE", "UNEXPECTED SUCCESS"):

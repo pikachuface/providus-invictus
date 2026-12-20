@@ -17,6 +17,7 @@ class ArgumentTests(unittest.TestCase):
             return cli.parse_arguments()
 
     def test_project_keeps_original_directory_arguments(self):
+        """Project mode - Keeps selected paths intact"""
         self.assertEqual([], self.parse().directories)
         paths = ["tests/home site", "tests/lab/open-tofu"]
 
@@ -27,6 +28,7 @@ class ArgumentTests(unittest.TestCase):
         self.assertIs(args.mock_test, False)
 
     def test_standalone_modes(self):
+        """Standalone modes - Select the requested suite"""
         own = self.parse("--self-test")
         self.assertIs(own.self_test, True)
         self.assertIs(own.mock_test, False)
@@ -46,6 +48,7 @@ class ArgumentTests(unittest.TestCase):
         return errors.getvalue()
 
     def test_modes_must_stand_alone(self):
+        """Conflicting modes - Rejects the command"""
         extra_arguments = [
             "--self-test",
             "--mock-test",
@@ -58,12 +61,14 @@ class ArgumentTests(unittest.TestCase):
                     self.assertIn(mode, error)
 
     def test_directory_conflict_names_the_mode(self):
+        """Directory conflict - Names the incompatible option"""
         for mode in ("--self-test", "--mock-test"):
             message = f"{mode} cannot take directories."
             self.assertIn(message, self.usage_error(mode, "tests"))
             self.assertIn(message, self.usage_error("tests", mode))
 
     def test_help_names_the_invoked_launcher_and_modes(self):
+        """Help - Shows the launcher and available modes"""
         launcher = "../home lab/tests/run-tests.sh"
         output = StringIO()
         with patch.dict(os.environ, TEST_RUNNER_LAUNCHER=launcher):
@@ -88,6 +93,7 @@ class EmptySelectionTests(unittest.TestCase):
         return output.getvalue()
 
     def test_default_root_and_relative_shell_commands(self):
+        """Empty selection - Shows the test root and help"""
         launcher = "./home lab/tests/run-tests.sh"
         with patch.object(Path, "home", return_value=REPOSITORY):
             message = self.message(launcher)
@@ -102,12 +108,14 @@ class EmptySelectionTests(unittest.TestCase):
         self.assertNotIn(f"man '{launcher}'", message)
 
     def test_shell_launched_from_tests_directory(self):
+        """Local launcher - Keeps the relative manual path"""
         message = self.message("run-tests.sh")
 
         self.assertIn("./run-tests.sh --help", message)
         self.assertIn("man ./run-tests.1", message)
 
     def test_relative_powershell_command_keeps_its_prefix(self):
+        """PowerShell - Keeps the relative invocation path"""
         launcher = r"..\tests\run-tests.ps1"
         message = self.message(launcher)
 
@@ -115,6 +123,7 @@ class EmptySelectionTests(unittest.TestCase):
         self.assertNotIn("man ", message)
 
     def test_absolute_roots_and_powershell_quoting(self):
+        """Quoted paths - Produces usable PowerShell commands"""
         first = REPOSITORY / "tests/home lab"
         second = REPOSITORY / "tests/remote"
         launcher = r"C:\Pat's lab\tests\run-tests.ps1"
@@ -130,6 +139,7 @@ class EmptySelectionTests(unittest.TestCase):
         self.assertNotIn("man ", message)
 
     def test_direct_python_has_no_manual_command(self):
+        """Python entry point - Offers Python help"""
         with patch.object(sys, "argv", ["../tools/test-runner"]):
             message = self.message("")
 
@@ -139,6 +149,7 @@ class EmptySelectionTests(unittest.TestCase):
 
 class ManualTests(unittest.TestCase):
     def test_checked_in_page_matches_command_help(self):
+        """Manual - Matches the command help"""
         page = REPOSITORY / "tests/run-tests.1"
         self.assertEqual(
             cli.render_man_page(),

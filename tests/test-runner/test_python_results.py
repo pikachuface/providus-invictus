@@ -17,6 +17,7 @@ class PythonResultsTests(unittest.TestCase):
         return results.items
 
     def test_subtests_keep_their_own_diagnostics(self):
+        """Subtests - Keep separate diagnostics"""
         class NetworkTests(unittest.TestCase):
             def test_settings(self):
                 with self.subTest(field="gateway"):
@@ -47,6 +48,7 @@ class PythonResultsTests(unittest.TestCase):
         self.assertEqual([], prefix.messages)
 
     def test_skipped_and_expected_failures_stay_distinct(self):
+        """Skipped tests - Differ from expected failures"""
         class ExampleTests(unittest.TestCase):
             @unittest.expectedFailure
             def test_known_failure(self):
@@ -67,6 +69,7 @@ class PythonResultsTests(unittest.TestCase):
         self.assertEqual("UNEXPECTED SUCCESS", unexpected.summary())
 
     def test_setup_error_before_first_case(self):
+        """Setup error - Reports the affected class"""
         class SetupTests(unittest.TestCase):
             @classmethod
             def setUpClass(cls):
@@ -82,6 +85,7 @@ class PythonResultsTests(unittest.TestCase):
         self.assertIn("Simulated setup error", setup.messages[0])
 
     def test_teardown_error_after_passing_subtest(self):
+        """Teardown error - Overrides passing subtests"""
         class CleanupTests(unittest.TestCase):
             def test_success(self):
                 with self.subTest():
@@ -97,6 +101,7 @@ class PythonResultsTests(unittest.TestCase):
         self.assertIn("Simulated teardown error", parent.messages[0])
 
     def test_skipped_cleanup_preserves_original_failure(self):
+        """Skipped cleanup - Preserves earlier failures"""
         class CleanupTests(unittest.TestCase):
             def test_settings(self):
                 self.fail("Simulated invalid setting")

@@ -70,6 +70,7 @@ class LauncherTests(unittest.TestCase):
         )
 
     def test_default_skips_runner_and_fixtures(self):
+        """Default run - Skips self-tests and fixtures"""
         self.write("tests/home/open-tofu/test_vlan.py", PASSING_TEST)
         self.write("tests/home/simulation/test_trap.py", IMPORT_TRAP)
 
@@ -81,6 +82,7 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("test_trap.py", run.stdout)
 
     def test_explicit_self_test_directory_is_skipped(self):
+        """Self-test directory - Stays out of project runs"""
         self.write("tests/docs/test_notes.py", PASSING_TEST)
 
         run = self.run_tests("tests/test-runner", "tests/docs")
@@ -90,6 +92,7 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("test_self.py", run.stdout)
 
     def test_no_project_tests_cannot_pass_on_self_tests(self):
+        """Empty project - Cannot pass on self-tests"""
         self.write("tests/test-runner/test_self.py", PASSING_TEST)
 
         run = self.run_tests()
@@ -163,6 +166,7 @@ class ReportTests(Scenario):
             self.assertNotIn("Unreachable", output)
 
     def test_self_tests_bypass_broken_project_runner(self):
+        """Broken project runner - Self-tests still run"""
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
         self.write("tests/test-runner/test_self.py", PASSING_TEST)
         self.write(
@@ -177,6 +181,7 @@ class ReportTests(Scenario):
         self.assertFalse(self.report.exists())
 
     def test_self_test_rejects_directory_arguments(self):
+        """Self-test with directories - Rejects the command"""
         run = self.run_tests("--self-test", "tests")
 
         self.assertEqual(2, run.returncode)
@@ -184,6 +189,7 @@ class ReportTests(Scenario):
         self.assertFalse(self.report.exists())
 
     def test_self_tests_preserve_the_project_report(self):
+        """Self-tests - Preserve the last project report"""
         previous = b"Last project report\n"
         self.report.parent.mkdir()
         self.report.write_bytes(previous)
@@ -198,6 +204,7 @@ class ReportTests(Scenario):
         self.assertEqual(previous, self.report.read_bytes())
 
     def test_self_test_includes_nested_runner_tests(self):
+        """Nested self-tests - Run with their parent suite"""
         self.write("tests/test-runner/test_self.py", PASSING_TEST)
         nested = "tests/test-runner/open-tofu/test_nested.py"
         self.write(nested, FAILING_TEST)
@@ -209,6 +216,7 @@ class ReportTests(Scenario):
         self.assertRegex(run.stderr, r"Total: +2\n")
 
     def test_self_test_import_exit_cannot_hide_later_failures(self):
+        """Import exits early - Still reports later failures"""
         self.write(
             "tests/test-runner/test_self.py", "raise SystemExit(0)"
         )
@@ -222,6 +230,7 @@ class ReportTests(Scenario):
         self.assertFalse(self.report.exists())
 
     def test_invalid_selection_does_not_run_valid_sibling(self):
+        """Invalid directory - Stops before running any test"""
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
 
         run = self.run_tests("tests/home", "tests/missing")
@@ -232,6 +241,7 @@ class ReportTests(Scenario):
         self.assertFalse(self.report.exists())
 
     def test_same_file_names_and_import_error_in_one_run(self):
+        """Duplicate filenames - Keeps both results"""
         self.write("tests/first/test_ports.py", FAILING_TEST)
         self.write("tests/second/test_broken.py", IMPORT_TRAP)
         self.write("tests/third/test_ports.py", PASSING_TEST)
@@ -254,6 +264,7 @@ class ReportTests(Scenario):
             self.assertNotIn("test_trap", output)
 
     def test_report_write_error_fails_the_run(self):
+        """Report write error - Fails the run"""
         self.write("tests/home/test_network.py", PASSING_TEST)
         self.write("tests/results", "Occupied")
 
@@ -265,6 +276,7 @@ class ReportTests(Scenario):
         self.assertIn(expected, run.stderr)
 
     def test_changed_directory_cannot_redirect_the_next_suite(self):
+        """Directory change - Starts next suite at the root"""
         self.write(
             "tests/home/test_first.py",
             'import os\nos.chdir("..")\n' + IMPORT_TRAP,
@@ -290,6 +302,7 @@ class DirectoryTests(unittest.TestCase):
         self.assertFalse((self.outside / "tests").exists())
 
     def test_invalid_syntax_points_to_the_source_line(self):
+        """Syntax error - Identifies the source line"""
         file = Path("tests/home/test_invalid.py")
         self.write(file, "import unittest\nif :\n")
         self.write("tests/home/test_valid.py", PASSING_TEST)
@@ -302,6 +315,7 @@ class DirectoryTests(unittest.TestCase):
         self.assertIn("test_valid.py  PASS", run.stdout)
 
     def test_null_byte_points_to_the_broken_file(self):
+        """Corrupt file - Identifies the source path"""
         source = Path("tests/test_corrupt.py")
         self.write(source, "\x00")
 
@@ -312,6 +326,7 @@ class DirectoryTests(unittest.TestCase):
         self.assertNotIn("run_project.py", run.stdout)
 
     def test_late_skip_keeps_earlier_failure(self):
+        """Late skip - Preserves earlier failures"""
         skip_later = """
 class RemoteTests(unittest.TestSuite):
     def run(self, result, debug=False):
@@ -334,6 +349,7 @@ def load_tests(loader, tests, pattern):
             self.assertIn("test_project", output)
 
     def test_skipped_module_with_no_test_cases_cannot_pass(self):
+        """Skipped module - Reports no tests ran"""
         self.write(
             "tests/test_home.py",
             'import unittest\nraise unittest.SkipTest("No router")',
@@ -346,6 +362,7 @@ def load_tests(loader, tests, pattern):
         self.assertIn("No router", run.stdout)
 
     def test_skipped_loader_does_not_count_as_a_project_case(self):
+        """Skipped loader - Counts no project cases"""
         skipped = """\
 import unittest
 
@@ -361,6 +378,7 @@ def load_tests(loader, tests, pattern):
         self.assertIn("Router unavailable", run.stdout)
 
     def test_failed_import_leaves_no_partial_module(self):
+        """Broken import - Discards the incomplete module"""
         self.write(
             "tests/a/test_router.py",
             'import unittest\nport = 22\n'
@@ -377,6 +395,7 @@ def load_tests(loader, tests, pattern):
         self.assertNotIn("test_project", run.stdout)
 
     def test_imported_cases_run_only_under_their_own_module(self):
+        """Imported cases - Run once in the defining file"""
         alias = "\nRouter = ProjectTests\n"
         self.write("tests/a/test_router.py", PASSING_TEST + alias)
         self.write(
@@ -395,6 +414,7 @@ def load_tests(loader, tests, pattern):
         self.assertEqual(1, run.stdout.count("VpnTests.test_"))
 
     def test_dotted_path_cannot_import_a_runner_test(self):
+        """Dotted directory - Cannot import runner tests"""
         self.write("tests/test-runner.sub/test_case.py", PASSING_TEST)
         self.write("tests/test-runner/sub/test_case.py", IMPORT_TRAP)
 
@@ -404,6 +424,7 @@ def load_tests(loader, tests, pattern):
         self.assertIn("test-runner.sub", run.stdout)
 
     def test_current_source_wins_over_stale_bytecode(self):
+        """Stale bytecode - Uses the current source"""
         file = Path("tests/test_cached.py")
         self.write(file, PASSING_TEST)
         source = self.project / file
@@ -423,6 +444,7 @@ def load_tests(loader, tests, pattern):
         self.assertIn("SyntaxError", run.stdout)
 
     def test_unevaluated_methods_cannot_pass(self):
+        """Unevaluated methods - Rejects invalid tests"""
         coroutine = PASSING_TEST.replace("def test", "async def test")
         generator = PASSING_TEST.replace("pass", "yield 1")
         self.write("tests/test_async.py", coroutine)
@@ -435,6 +457,7 @@ def load_tests(loader, tests, pattern):
         self.assertIn("cannot be generators", run.stdout)
 
     def test_unsupported_coroutines_cannot_pass_either_mode(self):
+        """Unsupported coroutines - Fail in both modes"""
         for method in ("runTest", "setUp"):
             source = PASSING_TEST.replace(
                 "def test_project", f"async def {method}"
@@ -451,6 +474,7 @@ def load_tests(loader, tests, pattern):
                     self.assertIn(method, run.stdout + run.stderr)
 
     def test_async_case_actually_awaits_the_test(self):
+        """Async test - Awaits the assertion"""
         test = FAILING_TEST.replace("def test", "async def test")
         test = test.replace("TestCase", "IsolatedAsyncioTestCase")
         self.write("tests/test_async.py", test)
@@ -461,6 +485,7 @@ def load_tests(loader, tests, pattern):
         self.assertIn("Simulated gateway failure", run.stdout)
 
     def test_unreadable_directory_does_not_hide_siblings(self):
+        """Unreadable directory - Runs accessible suites"""
         self.write("tests/denied/test_trap.py", IMPORT_TRAP)
         self.write("tests/home/test_ready.py", PASSING_TEST)
         denied = self.project / "tests/denied"
@@ -480,6 +505,7 @@ def load_tests(loader, tests, pattern):
             self.assertNotIn("Simulated import failure", output)
 
     def test_unprintable_exception_cannot_abort_reporting(self):
+        """Unprintable error - Keeps later results"""
         broken = """
 class Broken(Exception):
     def __str__(self):
