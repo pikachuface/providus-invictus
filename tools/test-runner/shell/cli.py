@@ -53,23 +53,8 @@ def launcher_commands() -> tuple[str, str]:
             manual = "./" + manual
         return shlex.quote(launcher), "man " + shlex.quote(manual)
 
-    if launcher.lower().endswith(".ps1"):
-        command = powershell_word(launcher)
-        if command.startswith("'"):
-            command = "& " + command
-        return command, ""
-
-    options = ["-B", "-X", "utf8", sys.argv[0]]
-    if os.name == "nt":
-        words = [sys.executable, *options]
-        return "& " + " ".join(map(powershell_word, words)), ""
-    return shlex.join([sys.executable, *options]), ""
-
-
-def powershell_word(path: str) -> str:
-    if re.fullmatch(r"[\w./:\\-]+", path):
-        return path
-    return "'" + path.replace("'", "''") + "'"
+    command = [sys.executable, "-B", "-X", "utf8", sys.argv[0]]
+    return shlex.join(command), ""
 
 
 def argument_parser() -> argparse.ArgumentParser:

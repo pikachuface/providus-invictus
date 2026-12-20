@@ -6,7 +6,8 @@ from discovery.paths import REPOSITORY
 from shell.cli import parse_arguments
 
 # Purpose:
-#   Give both launchers the same arguments and exit status.
+#   Keep arguments and exit status consistent for the shell
+#   launcher and direct Python invocations.
 
 
 def main() -> int:

@@ -125,29 +125,20 @@ class EmptySelectionTests(unittest.TestCase):
         manual = "../repo/tools/test-runner/shell/run-tests.1"
         self.assertIn(f"man {manual}", message)
 
-    def test_relative_powershell_command_keeps_its_prefix(self):
-        """PowerShell - Keeps the relative invocation path"""
-        launcher = r"..\tests\run-tests.ps1"
-        message = self.message(launcher)
-
-        self.assertIn(f"{launcher} --help", message)
-        self.assertNotIn("man ", message)
-
-    def test_absolute_roots_and_powershell_quoting(self):
-        """Quoted paths - Produces usable PowerShell commands"""
+    def test_absolute_paths_keep_the_checkout_location(self):
+        """Absolute paths - Quote the launcher and manual"""
         first = REPOSITORY / "tests/home lab"
         second = REPOSITORY / "tests/remote"
-        launcher = r"C:\Pat's lab\tests\run-tests.ps1"
+        launcher = "/home/my lab/tests/run-tests.sh"
         paths = ["tests/home lab", str(second)]
         with patch.object(Path, "home", return_value=first):
             message = self.message(launcher, *paths)
 
         self.assertIn("~/", message)
         self.assertIn(second.as_posix(), message)
-        command = r"& 'C:\Pat''s lab\tests\run-tests.ps1'"
-        self.assertIn(f"{command} -h", message)
-        self.assertIn(f"{command} --help", message)
-        self.assertNotIn("man ", message)
+        self.assertIn(f"'{launcher}' --help", message)
+        manual = "/home/my lab/tools/test-runner/shell/run-tests.1"
+        self.assertIn(f"man '{manual}'", message)
 
     def test_direct_python_has_no_manual_command(self):
         """Python entry point - Offers Python help"""

@@ -4,7 +4,7 @@ status: in-review
 
 # Run infrastructure tests locally (WI-0002)
 
-Run all project tests or select directories from either shell.
+Run all project tests or select directories with `run-tests.sh`.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -20,9 +20,9 @@ Run all project tests or select directories from either shell.
 
 ## Choose what to run
 
-Use Python 3.9 or later. Both `tests/run-tests.sh` and
-`tests/run-tests.ps1` accept the same arguments. Select directories
-under `tests/` using paths from the repository root.
+Use Python 3.9 or later. Run `./tests/run-tests.sh` from the
+repository root. Choose directories under `tests/` using paths
+relative to that root.
 
 | Arguments | Selection |
 | --- | --- |
