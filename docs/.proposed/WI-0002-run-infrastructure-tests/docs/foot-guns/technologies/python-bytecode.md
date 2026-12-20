@@ -1,12 +1,11 @@
-**Potential pitfall.** In a disposable checkout of `a58abec`,
-we changed `assertEqual(4, 4)` to `assertEqual(4, 5)` and restored
-the original timestamp. The file size stayed the same.
-Python 3.13.16 with `-B` ran the old bytecode and passed.
-`-B` stops writes but still allows reads.
+**Potential pitfall.** We changed `assertEqual(4, 4)` to
+`assertEqual(4, 5)`, but the test still passed on Python 3.13.16
+with `-B`.
 
-The [runner] loaded the changed test with a fresh cache and
-reported the failure. Keep the [regression test] when changing
-how suites are loaded.
+We’d restored the original modification time and the file size
+hadn’t changed. Python checks both values to decide whether to
+reuse timestamp-based bytecode. `-B` stops writes but still
+allows reads, so Python ran the old assertion.
 
-[runner]: ../../../../../../tools/test-runner/__main__.py
-[regression test]: ../../../../../../tests/test-runner/test_launch.py
+Use a fresh bytecode cache for test imports on each run.
+The runner then reported `AssertionError: 4 != 5`.
