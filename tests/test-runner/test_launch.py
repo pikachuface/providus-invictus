@@ -106,7 +106,7 @@ class LauncherTests(unittest.TestCase):
         """Mock mode - Preserves the last project report"""
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
         self.write(
-            "tools/test-runner/presenter/project.py", IMPORT_TRAP
+            "tools/test-runner/execution/project.py", IMPORT_TRAP
         )
         previous = b"Last project report\n"
         self.report.parent.mkdir()
@@ -127,7 +127,7 @@ class LauncherTests(unittest.TestCase):
     def test_project_counts_cases_once_before_running(self):
         """Two files - Counts test cases across both suites"""
         source = """\
-from model.steps import Scenario
+from execution.steps import Scenario
 
 class ReportTests(Scenario):
     def test_report(self):
@@ -170,7 +170,7 @@ class ReportTests(Scenario):
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
         self.write("tests/test-runner/test_self.py", PASSING_TEST)
         self.write(
-            "tools/test-runner/presenter/project.py",
+            "tools/test-runner/execution/project.py",
             IMPORT_TRAP,
         )
 

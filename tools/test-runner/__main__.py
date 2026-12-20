@@ -2,8 +2,8 @@ import os
 import sys
 from tempfile import TemporaryDirectory
 
-from model.paths import REPOSITORY
-from view.cli import parse_arguments
+from discovery.paths import REPOSITORY
+from shell.cli import parse_arguments
 
 # Purpose:
 #   Give both launchers the same arguments and exit status.
@@ -16,18 +16,18 @@ def main() -> int:
     sys.path.insert(1, str(REPOSITORY))
 
     if args.mock_test:
-        from presenter.preview import show_preview
+        from execution.preview import show_preview
 
         show_preview()
         return 0
 
     if args.self_test:
-        from presenter.self_tests import run_self_tests
+        from execution.self_tests import run_self_tests
 
         return run_self_tests()
 
     # Keep self-tests available if the project runner cannot import.
-    from presenter.project import run_project
+    from execution.project import run_project
 
     return run_project(args.directories)
 
