@@ -1,0 +1,44 @@
+import unittest
+from pathlib import Path
+
+from runner.result_tree import ResultItem, build_tree
+
+
+class ResultTreeTests(unittest.TestCase):
+    def test_same_file_name_in_different_suites(self):
+        network = Path("tests/infrastructure/network")
+        passing = ResultItem(label="test_ports.py", status="PASS")
+        failing = ResultItem(label="test_ports.py", status="FAIL")
+        files = {
+            network / "home/test_ports.py": passing,
+            network / "lab/test_ports.py": failing,
+        }
+
+        tree = build_tree(files)
+
+        self.assertEqual("FAIL", tree.summary())
+        infrastructure, = tree.children
+        self.assertEqual("infrastructure/", infrastructure.label)
+        network_group, = infrastructure.children
+        self.assertEqual("network/", network_group.label)
+
+        home, lab = network_group.children
+        self.assertEqual("home/", home.label)
+        self.assertEqual([passing], home.children)
+        self.assertEqual("lab/", lab.label)
+        self.assertEqual([failing], lab.children)
+
+    def test_empty_selection_never_reports_a_pass(self):
+        tree = build_tree({})
+
+        self.assertEqual("NO TESTS", tree.summary())
+
+    def test_passing_parent_cannot_hide_a_failed_subtest(self):
+        failure = ResultItem(label="Gateway", status="FAIL")
+        test = ResultItem(
+            label="Management",
+            status="PASS",
+            children=[failure],
+        )
+
+        self.assertEqual("FAIL", test.summary())
