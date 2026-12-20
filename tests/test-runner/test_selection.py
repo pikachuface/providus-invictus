@@ -103,3 +103,23 @@ class ProjectSelectionTests(unittest.TestCase):
 
         self.assertEqual([self.network], select_tests(["tests/home"]))
         self.assertEqual([], select_tests([str(alias)]))
+
+    def test_linked_runner_folder_reserves_its_real_location(self):
+        runner = Path("tests/test-runner")
+        actual = runner.rename("tests/shared")
+        try:
+            runner.symlink_to(actual.name, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(str(error))
+
+        self.assertEqual([self.docs, self.network], select_tests([]))
+        self.assertEqual([], select_tests(["tests/test-runner"]))
+
+    def test_hard_link_to_self_test_stays_excluded(self):
+        alias = Path("tests/home/test_alias.py")
+        try:
+            os.link("tests/test-runner/test_runner.py", alias)
+        except OSError as error:
+            self.skipTest(str(error))
+
+        self.assertEqual([self.network], select_tests(["tests/home"]))

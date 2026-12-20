@@ -33,16 +33,17 @@ def select_tests(directories: list[str]) -> list[Path]:
     if errors:
         raise ValueError("\n".join(errors))
 
+    runner_folder = SELF_TESTS.resolve()
     files = set()
     for directory in sorted(selected):
         if any(parent in selected for parent in directory.parents):
             continue
-        files.update(find_tests(directory))
+        files.update(find_tests(directory, runner_folder))
     return sorted(files)
 
 
-def find_tests(directory: Path):
-    if directory.is_relative_to(SELF_TESTS):
+def find_tests(directory: Path, runner_folder: Path):
+    if directory.absolute().is_relative_to(runner_folder):
         return
     if directory.is_relative_to(REPORT_DIRECTORY):
         return
@@ -55,6 +56,17 @@ def find_tests(directory: Path):
             continue
 
         if path.is_dir():
-            yield from find_tests(path)
+            yield from find_tests(path, runner_folder)
         elif path.match("test_*.py") and path.is_file():
-            yield path
+            if not links_to_self_test(path):
+                yield path
+
+
+def links_to_self_test(path: Path) -> bool:
+    if path.stat().st_nlink == 1:
+        return False
+
+    return any(
+        path.samefile(test)
+        for test in SELF_TESTS.rglob("test_*.py")
+    )
