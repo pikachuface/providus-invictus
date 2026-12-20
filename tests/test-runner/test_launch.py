@@ -193,7 +193,16 @@ class LauncherTests(unittest.TestCase):
             "tests/home/test_first.py",
             'import os\nos.chdir("..")\n' + IMPORT_TRAP,
         )
-        self.write("tests/home/test_second.py", PASSING_TEST)
+        check_directory = """\
+import unittest
+from pathlib import Path
+
+class DirectoryTests(unittest.TestCase):
+    def test_runs_at_repository_root(self):
+        repository = Path(__file__).resolve().parents[2]
+        self.assertEqual(repository, Path.cwd())
+"""
+        self.write("tests/home/test_second.py", check_directory)
 
         run = self.run_tests()
 
