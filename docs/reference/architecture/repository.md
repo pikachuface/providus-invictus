@@ -28,6 +28,8 @@ show where future files would go.
 | Guides, decisions and work items | [docs/][docs] |
 | The home network configuration | [infrastructure/][infra] |
 | Encrypted settings | [secrets/][secrets] |
+| Shared utilities | [tools/][utilities] |
+| Test launcher and suites | [tests/][tests] |
 | Tool versions | [.config/mise.toml][tools] |
 
 ## Infrastructure
@@ -92,9 +94,13 @@ Check the [ignore rules][ignore] before adding another location.
 Use [mise][tools] for the tools shared across the repository.
 Projects own their dependencies and build instructions.
 
+The [test launcher][launcher] starts the [runner][runner].
+The runner looks for project tests under the repository’s
+[`tests/`][tests] directory. Its [self-tests][self] run separately.
+See [Run local tests][guide] to choose a suite.
+
 **Planned locations**
 
-- `tools/` — reusable utilities
 - `justfile` — common commands
 - `.github/` — automation
 
@@ -105,6 +111,12 @@ Keep runtime data and backups outside Git.
 [infra]: ../../../infrastructure/
 [secrets]: ../../../secrets/
 [tools]: ../../../.config/mise.toml
+[utilities]: ../../../tools/
+[tests]: ../../../tests/
+[launcher]: ../../../tests/run-tests.sh
+[runner]: ../../../tools/test-runner/
+[self]: ../../../tests/test-runner/
+[guide]: ../../guides/development/test-runner.md
 [home]: ../../../infrastructure/network/sites/home/
 [vlans]: ../../../infrastructure/network/sites/home/vlans/
 [router]:
