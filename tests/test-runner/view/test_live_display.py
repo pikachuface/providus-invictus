@@ -3,7 +3,8 @@ import os
 import unittest
 from unittest.mock import patch
 
-from view.progress import Progress
+from presenter.progress import Progress
+from view.live_display import LiveDisplay
 
 
 class Output(io.StringIO):
@@ -28,7 +29,7 @@ class ProgressTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         os.environ.pop("NO_COLOR", None)
 
-        clock = patch("view.progress.monotonic", return_value=0)
+        clock = patch("presenter.progress.monotonic", return_value=0)
         self.now = clock.start()
         self.addCleanup(clock.stop)
 
@@ -36,12 +37,13 @@ class ProgressTests(unittest.TestCase):
         """Slow setup - Shows the test before it starts"""
         output = Output()
         with patch("sys.stderr", output):
-            progress = Progress("Infrastructure tests", 58)
+            display = LiveDisplay("Infrastructure tests")
+            progress = Progress(58, display)
         title = "Test Runner - Missing file result - Reports an error"
 
         progress.start_test(title)
 
-        self.assertFalse(progress.interactive)
+        self.assertFalse(progress.view.interactive)
         header, label = output.flushed.splitlines()
         self.assertRegex(header, r"^Infrastructure tests +1/58$")
         self.assertEqual(title, label)
@@ -57,10 +59,10 @@ class ProgressTests(unittest.TestCase):
         """Live terminal - Replaces only the active line"""
         output = Output(tty=True)
         os.environ["NO_COLOR"] = "1"
-        progress = Progress("Network", 1, output)
+        progress = Progress(1, LiveDisplay("Network", output))
 
         progress.start_test("Router")
-        self.assertTrue(progress.interactive)
+        self.assertTrue(progress.view.interactive)
         self.assertTrue(output.flushed.endswith("[RUNNING]"))
 
         progress.start_step("Connect")
@@ -90,7 +92,7 @@ class ProgressTests(unittest.TestCase):
     def test_only_capable_terminals_use_color(self):
         """Status colours - Respect terminal capabilities"""
         output = Output(tty=True)
-        progress = Progress("Network", 1, output)
+        progress = Progress(1, LiveDisplay("Network", output))
         progress.start_test("Router")
         progress.start_step("Connect")
         progress.finish_step("Connect", "OK")
@@ -106,8 +108,8 @@ class ProgressTests(unittest.TestCase):
             with self.subTest(tty=tty, term=term):
                 os.environ["TERM"] = term
                 output = Output(tty)
-                progress = Progress("Network", 1, output)
-                self.assertFalse(progress.interactive)
+                progress = Progress(1, LiveDisplay("Network", output))
+                self.assertFalse(progress.view.interactive)
 
                 progress.start_test("Router")
                 progress.start_step("Read port")
@@ -127,7 +129,8 @@ class ProgressTests(unittest.TestCase):
         os.environ["COLUMNS"] = "18"
         os.environ["NO_COLOR"] = "1"
         output = Output(tty=True)
-        progress = Progress("Infrastructure tests", 12, output)
+        display = LiveDisplay("Infrastructure tests", output)
+        progress = Progress(12, display)
         source = "tests/network/test_missing.py:38"
 
         progress.start_test("Missing file result")
@@ -152,7 +155,7 @@ class ProgressTests(unittest.TestCase):
         os.environ["NO_COLOR"] = "1"
         output = Output(tty=True)
         output.fileno = lambda: 8
-        progress = Progress("Network", 1, output)
+        progress = Progress(1, LiveDisplay("Network", output))
 
         with patch("os.get_terminal_size") as size:
             size.return_value = os.terminal_size((40, 20))
@@ -177,7 +180,7 @@ class ProgressTests(unittest.TestCase):
         """Control characters - Cannot move the cursor"""
         os.environ["COLUMNS"] = "24"
         output = Output()
-        progress = Progress("Network", 0, output)
+        progress = Progress(0, LiveDisplay("Network", output))
         source = "tests/home lab/test_ports.py:38"
 
         progress.issue("Import", "ERROR", source + "\n\033[2J\udcff")
@@ -192,7 +195,7 @@ class ProgressTests(unittest.TestCase):
         """Long labels - Keep summary counts together"""
         os.environ["COLUMNS"] = "18"
         output = Output()
-        progress = Progress("Network", 0, output)
+        progress = Progress(0, LiveDisplay("Network", output))
         progress.issue("Import", "ERROR", "Missing file")
 
         progress.finish()
@@ -205,7 +208,7 @@ class ProgressTests(unittest.TestCase):
     def test_issues_and_steps_do_not_inflate_test_totals(self):
         """Steps and setup errors - Keep totals accurate"""
         output = Output()
-        progress = Progress("Network", 4, output)
+        progress = Progress(4, LiveDisplay("Network", output))
         progress.issue("Import", "ERROR", "tests/broken.py:5")
         progress.issue("Fixture", "SKIP", "No gateway")
         progress.start_test("Ping")
@@ -236,7 +239,7 @@ class ProgressTests(unittest.TestCase):
     def test_expected_failures_and_unexpected_successes(self):
         """Unexpected success - Counts as a failed test"""
         output = Output()
-        progress = Progress("Network", 2, output)
+        progress = Progress(2, LiveDisplay("Network", output))
         for status in ("EXPECTED FAILURE", "UNEXPECTED SUCCESS"):
             progress.start_test("Router")
             progress.finish_test(status)

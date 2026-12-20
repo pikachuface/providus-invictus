@@ -1,9 +1,10 @@
 import sys
 from time import sleep
 
-from view.cli import print_empty_selection
-from view.progress import Progress
 from model.result_tree import ResultItem
+from presenter.progress import Progress
+from view.cli import print_preview_footer, print_preview_header
+from view.live_display import LiveDisplay
 
 # Purpose:
 #   Exercise the real display without loading a test or publishing
@@ -70,18 +71,17 @@ def examples():
 
 
 def show_preview() -> None:
-    print("MOCK PREVIEW   All results are simulated.\n")
-    print_empty_selection([])
-    print()
+    print_preview_header()
     cases = list(examples())
-    progress = Progress("Mock tests", len(cases), stream=sys.stdout)
+    display = LiveDisplay("Mock tests", stream=sys.stdout)
+    progress = Progress(len(cases), display)
     for case in cases:
         progress.start_test(case.label)
         for step in case.children:
             status = step.summary()
             if status != "BLOCKED":
                 progress.start_step(step.label)
-                if progress.interactive:
+                if display.interactive:
                     slow = status == "ERROR"
                     sleep(SLOW_STEP_SECONDS if slow else STEP_SECONDS)
             message = "\n".join(step.messages)
@@ -89,4 +89,4 @@ def show_preview() -> None:
         progress.finish_test(case.summary())
 
     progress.finish()
-    print("Preview complete. No tests ran or reports changed.")
+    print_preview_footer()

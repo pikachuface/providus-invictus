@@ -136,6 +136,20 @@ def print_empty_selection(directories: list[str]) -> None:
     print(f"  {command} --self-test")
 
 
+def print_problem(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+def print_preview_header() -> None:
+    print("MOCK PREVIEW   All results are simulated.\n")
+    print_empty_selection([])
+    print()
+
+
+def print_preview_footer() -> None:
+    print("Preview complete. No tests ran or reports changed.")
+
+
 def man_text(text: str) -> str:
     source_width = 70
     return fill(

@@ -1,3 +1,5 @@
+import sys
+from shutil import get_terminal_size
 from dataclasses import dataclass
 from textwrap import wrap
 
@@ -71,3 +73,10 @@ def tree_lines(
 def render_tree(root: ResultItem, width: int) -> str:
     lines = tree_lines(root, width)
     return "\n".join(line.text + line.status for line in lines)
+
+
+def show_tree(root: ResultItem, force=False) -> None:
+    # The interactive display already showed each completed test.
+    if force or not sys.stdout.isatty():
+        width = get_terminal_size().columns
+        print(render_tree(root, width=width))
