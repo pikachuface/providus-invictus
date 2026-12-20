@@ -21,6 +21,22 @@ class Output(io.StringIO):
 
 
 class ProgressTests(unittest.TestCase):
+    def test_deferred_results_keep_the_original_labels(self):
+        """Deferred callbacks - Match each result to its step"""
+        output = Output()
+        progress = Progress(1, LiveDisplay("Network", output))
+        progress.start_test("Router")
+        progress.start_step("Gateway")
+        progress.start_step("Access point")
+
+        progress.finish_step("Gateway", "FAIL")
+        progress.finish_step("Access point", "ERROR")
+        progress.finish_test("ERROR")
+
+        text = output.getvalue()
+        self.assertRegex(text, r"\n  Gateway +\[FAIL\]")
+        self.assertRegex(text, r"\n  Access point +\[ERROR\]")
+
     def setUp(self):
         environment = patch.dict(
             os.environ, TERM="xterm", COLUMNS="60"

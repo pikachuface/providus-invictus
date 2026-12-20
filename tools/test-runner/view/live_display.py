@@ -142,6 +142,10 @@ class LiveDisplay:
         else:
             self._write(self.step_prefix, end="")
 
+    def defer_step(self):
+        if not self.interactive:
+            self._write(" ...")
+
     def finish_step(self, label, status, message, elapsed):
         if status == "PASS":
             status = "OK"

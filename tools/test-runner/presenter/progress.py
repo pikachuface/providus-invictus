@@ -19,13 +19,19 @@ class Progress:
         self.view.start_test(label, current, self.total)
 
     def start_step(self, label):
+        if self.step_started is not None:
+            self.view.defer_step()
         self.step_started = monotonic()
+        self.step_label = label
         self.view.start_step(label)
 
     def finish_step(self, label, status, message=""):
         elapsed = None
         if self.step_started is not None:
-            elapsed = monotonic() - self.step_started
+            if label == self.step_label:
+                elapsed = monotonic() - self.step_started
+            else:
+                self.view.defer_step()
             self.step_started = None
         self.view.finish_step(label, status, message, elapsed)
 

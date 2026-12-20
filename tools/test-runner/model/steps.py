@@ -1,20 +1,32 @@
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 
 class Scenario(unittest.TestCase):
     """Run named steps with or without a progress display."""
 
     def run(self, result=None):
-        self._plan_step = getattr(result, "plan_step", None)
+        self._reporter = result
         try:
             return super().run(result)
         finally:
-            self._plan_step = None
+            self._reporter = None
 
     def step(self, label: str):
         if not isinstance(label, str) or not label.strip():
             raise ValueError("A step label must be non-empty text")
-        if self._plan_step is None:
+        if not hasattr(self._reporter, "plan_step"):
             return nullcontext()
-        return self._plan_step(label)
+        return self._reporter.plan_step(label)
+
+    @contextmanager
+    def subTest(self, *args, **kwargs):
+        with super().subTest(*args, **kwargs):
+            try:
+                yield
+            except Exception as error:
+                # Older unittest versions report failures after
+                # teardown.
+                if hasattr(self._reporter, "remember_subtest"):
+                    self._reporter.remember_subtest(error)
+                raise

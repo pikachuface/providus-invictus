@@ -4,7 +4,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from model.paths import REPOSITORY
-from model.result_tree import UNSUCCESSFUL, ResultItem
+from model.result_tree import ResultItem
+
+RUNNER = Path(__file__).resolve().parents[1]
 
 # Purpose:
 #   Record each named Python subtest's outcome so the runner can
@@ -34,7 +36,7 @@ def describe_error(error, source=None) -> str:
 
     for frame in reversed(traceback.extract_tb(trace)):
         path = Path(frame.filename)
-        if source and path.is_relative_to(Path(__file__).parent):
+        if source and path.is_relative_to(RUNNER):
             continue
         if path.is_relative_to(REPOSITORY):
             location = path.relative_to(REPOSITORY)
@@ -64,7 +66,8 @@ class PythonResults(unittest.TestResult):
         self.items: list[ResultItem] = []
         self.active_test = None
         self.active_step = None
-        self.interrupted_step = None
+        self.interrupted_steps = []
+        self.subtest_errors = []
 
     def startTest(self, test):
         super().startTest(test)
@@ -78,7 +81,11 @@ class PythonResults(unittest.TestResult):
 
     def stopTest(self, test):
         super().stopTest(test)
-        self.finish_caught_step()
+        # assertRaises can consume the exception outside the step.
+        for item, _ in self.interrupted_steps:
+            self.finish_step(item)
+        self.interrupted_steps.clear()
+        self.subtest_errors.clear()
         self.active_test = None
         self.active_step = None
         if self.progress:
@@ -97,7 +104,6 @@ class PythonResults(unittest.TestResult):
 
     @contextmanager
     def run_step(self, item):
-        self.finish_caught_step()
         if self.active_step:
             raise RuntimeError("Run one step at a time")
         self.active_step = item
@@ -107,22 +113,32 @@ class PythonResults(unittest.TestResult):
         try:
             yield
         except BaseException as error:
-            # unittest classifies the exception in record().
-            self.interrupted_step = (item, error)
+            # Some unittest versions report all subtests at the end.
+            self.interrupted_steps.append((item, error))
             raise
         finally:
             self.active_step = None
 
         self.finish_step(item)
 
-    def finish_caught_step(self):
-        # assertRaises can consume the exception outside the step.
-        if self.interrupted_step:
-            item, _ = self.interrupted_step
-            self.interrupted_step = None
-            self.finish_step(item)
+    def remember_subtest(self, error):
+        if self.active_step:
+            self.subtest_errors.append((self.active_step, error))
+
+    @staticmethod
+    def take_step(pending, error, status):
+        for index, (item, cause) in enumerate(pending):
+            skipped = status == "SKIP" and isinstance(
+                cause, unittest.SkipTest
+            )
+            if cause is error or skipped:
+                pending.pop(index)
+                return item
+        return None
 
     def finish_step(self, item):
+        if any(step is item for step, _ in self.subtest_errors):
+            return
         if not item.status and not item.children:
             item.status = "PASS"
         if not self.progress:
@@ -154,18 +170,15 @@ class PythonResults(unittest.TestResult):
                 self.progress.issue(item.label, status, message)
             return
 
-        if self.interrupted_step:
-            item, interrupted = self.interrupted_step
-            if error is interrupted or status == "SKIP":
-                self.interrupted_step = None
-                if test is self.active_test:
-                    self.items[-1].record(status)
-                else:
-                    message = f"{self.subtest_label(test)}\n{message}"
-                item.record(status, message)
-                self.finish_step(item)
-                return
-            self.finish_caught_step()
+        item = self.take_step(self.interrupted_steps, error, status)
+        if item:
+            if test is self.active_test:
+                self.items[-1].record(status)
+            else:
+                message = f"{self.subtest_label(test)}\n{message}"
+            item.record(status, message)
+            self.finish_step(item)
+            return
 
         if test is self.active_test:
             self.items[-1].record(status, message)
@@ -173,9 +186,12 @@ class PythonResults(unittest.TestResult):
 
         item = ResultItem(label=self.subtest_label(test))
         item.record(status, message)
-        parent = self.active_step or self.items[-1]
+        step = self.take_step(self.subtest_errors, error, status)
+        parent = step or self.active_step or self.items[-1]
         parent.children.append(item)
-        if self.progress and not self.active_step:
+        if step and step is not self.active_step:
+            self.finish_step(step)
+        elif self.progress and not self.active_step:
             self.progress.finish_step(item.label, status, message)
 
     def addSuccess(self, test):
