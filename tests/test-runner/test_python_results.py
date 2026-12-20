@@ -31,13 +31,18 @@ class PythonResultsTests(unittest.TestCase):
         parent, = self.collect(NetworkTests)
 
         self.assertEqual("FAIL", parent.summary())
-        gateway, address, prefix = parent.children
-        self.assertIn("gateway", gateway.label)
+        # Older unittest versions report skips before failures.
+        fields = {child.label: child for child in parent.children}
+        self.assertEqual(3, len(fields))
+        gateway = fields["(field='gateway')"]
         self.assertEqual("FAIL", gateway.status)
         self.assertIn("invalid gateway", gateway.messages[0])
 
+        address = fields["(field='address')"]
         self.assertEqual("SKIP", address.status)
         self.assertEqual(["No address configured"], address.messages)
+
+        prefix = fields["(field='prefix')"]
         self.assertEqual("PASS", prefix.status)
         self.assertEqual([], prefix.messages)
 
@@ -102,4 +107,4 @@ class PythonResultsTests(unittest.TestCase):
         parent, = self.collect(CleanupTests)
 
         self.assertEqual("FAIL", parent.summary())
-        self.assertIn("invalid setting", parent.messages[0])
+        self.assertIn("invalid setting", "\n".join(parent.messages))

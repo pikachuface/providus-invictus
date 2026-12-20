@@ -77,7 +77,12 @@ class MarkdownReportTests(unittest.TestCase):
             path = Path(directory) / "overview.md"
             path.write_bytes(previous)
 
-            with patch("os.replace", side_effect=refuse_replacement):
+            with patch.object(
+                Path,
+                "replace",
+                autospec=True,
+                side_effect=refuse_replacement,
+            ):
                 with self.assertRaises(PermissionError):
                     write_report(root, path)
 
