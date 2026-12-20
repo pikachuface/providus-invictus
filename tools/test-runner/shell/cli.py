@@ -198,6 +198,17 @@ def render_man_page() -> str:
     return "\n".join(lines) + "\n"
 
 
+def render_completions() -> dict[str, str]:
+    from shell.completion import completion_files
+
+    flags = {**MODES, **dict.fromkeys(HELP_FLAGS, HELP_TEXT)}
+    return completion_files(flags, REGENERATE)
+
+
 if __name__ == "__main__":
     page = REPOSITORY / MANUAL
     page.write_bytes(render_man_page().encode("utf-8"))
+    folder = page.parent / "completions"
+    folder.mkdir(exist_ok=True)
+    for name, source in render_completions().items():
+        (folder / name).write_bytes(source.encode("utf-8"))

@@ -173,3 +173,30 @@ class GeneratedHelpTests(unittest.TestCase):
             page.read_text(encoding="utf-8"),
             "Regenerate the manual with the command in its header.",
         )
+
+    def test_completion_files_match_command_help(self):
+        """Tab completion - Both shells match the current options"""
+        folder = REPOSITORY / "tools/test-runner/shell/completions"
+        files = cli.render_completions()
+        expected = {"run-tests.bash", "run-tests.zsh"}
+        self.assertEqual(expected, set(files))
+        for name, source in files.items():
+            with self.subTest(name=name):
+                path = folder / name
+                self.assertEqual(
+                    source,
+                    path.read_text(encoding="utf-8"),
+                    "Regenerate with the command in the header.",
+                )
+
+    def test_completion_flags_and_descriptions(self):
+        """Tab completion - Every flag has its help text in Zsh"""
+        files = cli.render_completions()
+        flags = dict(cli.MODES)
+        flags.update(dict.fromkeys(cli.HELP_FLAGS, cli.HELP_TEXT))
+        bash_words = files["run-tests.bash"].replace(";", " ").split()
+
+        for flag, description in flags.items():
+            self.assertIn(flag, bash_words)
+            entry = f"{flag}:{description}"
+            self.assertIn(entry, files["run-tests.zsh"])
