@@ -6,6 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 # Purpose:
 #   Exercise both modes in a disposable checkout. A broken or
@@ -44,7 +45,6 @@ class LauncherTests(unittest.TestCase):
         )
 
         self.report = self.project / "tests/results/overview.md"
-        self.write("tests/__init__.py", "")
         self.write("tests/test-runner/test_self.py", IMPORT_TRAP)
 
     def write(self, name, source):
@@ -80,6 +80,27 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("test_vlan.py  PASS", run.stdout)
         self.assertNotIn("test-runner", run.stdout)
         self.assertNotIn("test_trap.py", run.stdout)
+
+    def test_installed_tests_cannot_shadow_local_suites(self):
+        """Conflicting package - Loads local tests in both modes"""
+        package = self.outside / "tests"
+        package.mkdir()
+        (package / "__init__.py").write_text(IMPORT_TRAP, "utf-8")
+        self.write("tests/home/helper.py", "port = 22\n")
+        self.write(
+            "tests/home/test_router.py",
+            "from .helper import port\n" + PASSING_TEST,
+        )
+        self.write("tests/test-runner/test_self.py", PASSING_TEST)
+
+        with patch.dict(os.environ, PYTHONPATH=str(self.outside)):
+            project = self.run_tests()
+            self.assertEqual(0, project.returncode, project.stderr)
+            self.assertIn("test_router.py  PASS", project.stdout)
+
+            runner = self.run_tests("--self-test")
+            self.assertEqual(0, runner.returncode, runner.stderr)
+            self.assertRegex(runner.stderr, r"Total: +1\n")
 
     def test_explicit_self_test_directory_is_skipped(self):
         """Self-test directory - Stays out of project runs"""

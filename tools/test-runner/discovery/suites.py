@@ -1,13 +1,23 @@
 import inspect
+import sys
 import unittest
 from importlib import import_module
+from importlib.machinery import ModuleSpec
+from importlib.util import module_from_spec
 from pathlib import Path
 
-from discovery.paths import REPOSITORY, module_name
+from discovery.paths import REPOSITORY, TESTS, module_name
 
 # Purpose:
 #   Load the cases owned by one file in either test mode.
 #   Reject methods unittest would mark as passed without running.
+
+
+# Keep test imports local even if a dependency ships a tests package.
+def use_local_tests() -> None:
+    package = ModuleSpec(TESTS.name, loader=None, is_package=True)
+    package.submodule_search_locations = [str(REPOSITORY / TESTS)]
+    sys.modules[TESTS.name] = module_from_spec(package)
 
 
 class SuiteLoader(unittest.TestLoader):

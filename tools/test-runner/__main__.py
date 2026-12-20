@@ -21,6 +21,9 @@ def main() -> int:
         show_preview()
         return 0
 
+    from discovery.suites import use_local_tests
+
+    use_local_tests()
     if args.self_test:
         from execution.self_tests import run_self_tests
 
