@@ -7,19 +7,28 @@ if ($args -contains '' -or $args -contains $null) {
     exit 2
 }
 
-$python = Get-Command -Name py, python, python3 `
-    -CommandType Application -ErrorAction Ignore |
-    Select-Object -First 1
+$candidates = Get-Command -Name py, python, python3 -All `
+    -CommandType Application -ErrorAction Ignore
+$checkVersion = 'import sys; print(sys.version_info >= (3, 9))'
 
-if (-not $python) {
-    [Console]::Error.WriteLine('Install Python 3.9 or later.')
-    exit 127
+foreach ($python in $candidates) {
+    $options = @('-B', '-X', 'utf8')
+    if ($python.Name -in 'py', 'py.exe') {
+        $options = @('-3') + $options
+    }
+
+    try {
+        $supported = & $python.Source @options -c $checkVersion 2>$null
+    } catch {
+        continue
+    }
+    if ($LASTEXITCODE -ne 0 -or $supported -ne 'True') {
+        continue
+    }
+
+    & $python.Source @options $runner @args
+    exit $LASTEXITCODE
 }
 
-$options = @('-B', '-X', 'utf8')
-if ($python.Name -in 'py', 'py.exe') {
-    $options = @('-3') + $options
-}
-
-& $python.Source @options $runner @args
-exit $LASTEXITCODE
+[Console]::Error.WriteLine('Install Python 3.9 or later.')
+exit 127
