@@ -1,4 +1,5 @@
 import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -132,6 +133,17 @@ class LauncherTests(unittest.TestCase):
         passed = self.run_tests("--self-test")
         self.assertEqual(0, passed.returncode)
         self.assertEqual(previous, self.report.read_bytes())
+
+    def test_self_test_includes_nested_runner_tests(self):
+        self.write("tests/test-runner/test_self.py", PASSING_TEST)
+        nested = "tests/test-runner/open-tofu/test_nested.py"
+        self.write(nested, FAILING_TEST)
+
+        run = self.run_tests("--self-test")
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Simulated gateway failure", run.stderr)
+        self.assertIn("Ran 2 tests", run.stderr)
 
     def test_invalid_selection_does_not_run_valid_sibling(self):
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
@@ -268,6 +280,56 @@ def load_tests(loader, tests, pattern):
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertEqual(1, run.stdout.count("ProjectTests.test_"))
         self.assertEqual(1, run.stdout.count("VpnTests.test_"))
+
+    def test_dotted_path_cannot_import_a_runner_test(self):
+        self.write("tests/test-runner.sub/test_case.py", PASSING_TEST)
+        self.write("tests/test-runner/sub/test_case.py", IMPORT_TRAP)
+
+        run = self.run_tests()
+
+        self.assertNotIn("Simulated import failure", run.stdout)
+        self.assertIn("test-runner.sub", run.stdout)
+
+    def test_current_source_wins_over_stale_bytecode(self):
+        file = Path("tests/test_cached.py")
+        self.write(file, PASSING_TEST)
+        source = self.project / file
+        previous = source.stat()
+        timestamp = py_compile.PycInvalidationMode.TIMESTAMP
+        py_compile.compile(
+            str(source),
+            doraise=True,
+            invalidation_mode=timestamp,
+        )
+
+        self.write(file, PASSING_TEST.replace("pass", "if :"))
+        os.utime(source, (previous.st_atime, previous.st_mtime))
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("SyntaxError", run.stdout)
+
+    def test_unevaluated_methods_cannot_pass(self):
+        coroutine = PASSING_TEST.replace("def test", "async def test")
+        generator = PASSING_TEST.replace("pass", "yield 1")
+        self.write("tests/test_async.py", coroutine)
+        self.write("tests/test_generator.py", generator)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("IsolatedAsyncioTestCase", run.stdout)
+        self.assertIn("cannot be generators", run.stdout)
+
+    def test_async_case_actually_awaits_the_test(self):
+        test = FAILING_TEST.replace("def test", "async def test")
+        test = test.replace("TestCase", "IsolatedAsyncioTestCase")
+        self.write("tests/test_async.py", test)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Simulated gateway failure", run.stdout)
 
     def test_unreadable_directory_does_not_hide_siblings(self):
         self.write("tests/denied/test_trap.py", IMPORT_TRAP)

@@ -6,7 +6,7 @@ from importlib import import_module
 from pathlib import Path
 from shutil import get_terminal_size
 
-from . import REPORT, REPOSITORY, SELF_TESTS
+from . import REPORT, REPOSITORY, SELF_TESTS, module_name
 from .markdown_report import write_report
 from .python_results import PythonResults, describe_error
 from .result_tree import UNSUCCESSFUL, ResultItem, build_tree
@@ -18,14 +18,34 @@ from .terminal_tree import render_tree
 #   before returning the combined exit status to the shell.
 
 
+class ProjectLoader(unittest.TestLoader):
+    def getTestCaseNames(self, case):
+        names = super().getTestCaseNames(case)
+        for name in names:
+            method = getattr(case, name)
+            if (
+                inspect.isgeneratorfunction(method)
+                or inspect.isasyncgenfunction(method)
+            ):
+                raise TypeError(f"{name}: tests cannot be generators")
+
+            if not inspect.iscoroutinefunction(method):
+                continue
+            if not issubclass(case, unittest.IsolatedAsyncioTestCase):
+                raise TypeError(
+                    f"{name}: use unittest.IsolatedAsyncioTestCase"
+                )
+        return names
+
+
 def load_suite(path: Path) -> unittest.TestSuite:
     # Separate modules can share a filename across sites.
-    name = ".".join(path.with_suffix("").parts)
+    name = module_name(path)
     module = import_module(name)
     if Path(module.__file__) != REPOSITORY / path:
         raise ImportError(f"Expected {path}, got {module.__file__}")
 
-    loader = unittest.TestLoader()
+    loader = ProjectLoader()
     if hasattr(module, "load_tests"):
         return loader.loadTestsFromModule(module)
 

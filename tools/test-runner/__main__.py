@@ -2,8 +2,10 @@ import argparse
 import os
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 
 from runner import REPORT, REPORT_DIRECTORY, REPOSITORY, SELF_TESTS
+from runner import is_fixture, module_name
 
 # Purpose:
 #   Give both launchers the same arguments and exit status.
@@ -14,10 +16,12 @@ def run_self_tests() -> int:
         print(f"Restore the missing {SELF_TESTS}/", file=sys.stderr)
         return 1
 
-    suite = unittest.TestLoader().discover(
-        start_dir=str(SELF_TESTS),
-        pattern="test_*.py",
-    )
+    names = []
+    for path in sorted(SELF_TESTS.rglob("test_*.py")):
+        if path.is_file() and not is_fixture(path):
+            names.append(module_name(path))
+
+    suite = unittest.TestLoader().loadTestsFromNames(names)
     if not suite.countTestCases():
         print(f"No tests found in {SELF_TESTS}/", file=sys.stderr)
         return 1
@@ -68,7 +72,10 @@ def main() -> int:
     except (OSError, ValueError) as error:
         parser.error(f"No tests ran.\n{error}")
 
-    return run_project(selection)
+    # -B prevents writes but Python can still read stale bytecode.
+    with TemporaryDirectory() as cache:
+        sys.pycache_prefix = cache
+        return run_project(selection)
 
 
 if __name__ == "__main__":

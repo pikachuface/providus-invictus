@@ -1,18 +1,11 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import REPORT_DIRECTORY, SELF_TESTS, TESTS
+from . import REPORT_DIRECTORY, SELF_TESTS, TESTS, is_fixture
 
 # Purpose:
 #   Find each project test once, including suites whose directory
 #   names cannot be used in a Python import statement.
-
-EXCLUDED = {
-    "__pycache__",
-    "expected",
-    "simulation",
-}
-
 
 @dataclass
 class Selection:
@@ -60,7 +53,7 @@ def find_tests(
         return
     if directory.is_relative_to(REPORT_DIRECTORY):
         return
-    if any(part.casefold() in EXCLUDED for part in directory.parts):
+    if is_fixture(directory):
         return
 
     try:
