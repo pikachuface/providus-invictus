@@ -1,0 +1,118 @@
+from shlex import quote
+
+from discovery.paths import FIXTURE_FOLDERS, SELF_TESTS, TESTS
+
+
+# Resolve the checkout when sourced. Directory arguments still start
+# at its root when the caller changes working directory.
+BASH = r'''
+_run_tests_source=${BASH_SOURCE[0]}
+[[ $_run_tests_source == /* ]] ||
+    _run_tests_source=$PWD/$_run_tests_source
+_run_tests_root=${_run_tests_source%/*}/../../../..
+unset _run_tests_source
+
+_complete_run_tests() {
+    local word=${COMP_WORDS[COMP_CWORD]} flag i
+    COMPREPLY=()
+    for ((i=1; i<COMP_CWORD; i++)); do
+        [[ ${COMP_WORDS[i]} != -* ]] || return 0
+    done
+    if (( ${#COMP_WORDS[@]} == 2 )); then
+        for flag in @FLAGS@; do
+            [[ $flag == "$word"* ]] && COMPREPLY+=("$flag")
+        done
+    fi
+    word=${word#\"}
+    word=${word#\'}
+    word=${word//\\ / }
+@DIRECTORIES@
+    COMPREPLY+=("${matches[@]}")
+}
+complete -o filenames -o nospace -F _complete_run_tests run-tests.sh
+'''
+
+ZSH = r'''
+if (( ! $+functions[compdef] )); then
+    autoload -Uz compinit
+    compinit -D -i
+fi
+_run_tests_root=${${(%):-%x}:A:h}/../../../..
+
+_complete_run_tests() {
+    setopt localoptions nullglob
+    local word=${(Q)PREFIX} i
+    for ((i=2; i<CURRENT; i++)); do
+        [[ $words[i] != -* ]] || return 0
+    done
+    if (( $#words == 2 )) && [[ -z $word || $word == -* ]]; then
+        local -a flags=(
+@FLAGS@
+        )
+        _describe 'option' flags
+    fi
+    [[ $word != -* ]] || return 0
+@DIRECTORIES@
+    compadd -S / -- "${matches[@]}"
+}
+compdef _complete_run_tests run-tests.sh
+'''
+
+DIRECTORIES = r'''    local root=$_run_tests_root prefix= dir item
+    local -a candidates matches=()
+    if [[ $word == ./* ]]; then
+        prefix=./
+        word=${word#./}
+    fi
+    if [[ $word != */* ]]; then
+        candidates=("$root/@TESTS@")
+    elif [[ $word == @TESTS@/* && /$word/ != */../* ]]; then
+        candidates=("$root/$word"*)
+    else
+        return 0
+    fi
+    for dir in "${candidates[@]}"; do
+        [[ -d $dir && ! -L $dir ]] || continue
+        item=${dir#"$root"/}
+        [[ $item == "$word"* ]] || continue
+        case $item in
+            @SELF@|@SELF@/*) continue ;;
+        esac
+        case /@LOWER@/ in
+            @FIXTURES@) continue ;;
+        esac
+        matches+=("$prefix$item@SLASH@")
+    done'''
+
+
+def completion_files(flags, regenerate):
+    header = "# Regenerate from the repository root with\n"
+    header += f"# {regenerate}\n"
+    fixtures = "|".join(
+        f"*/{name}/*" for name in sorted(FIXTURE_FOLDERS)
+    )
+    folders = (
+        DIRECTORIES.replace("@TESTS@", TESTS.as_posix())
+        .replace("@SELF@", SELF_TESTS.as_posix())
+        .replace("@FIXTURES@", fixtures)
+    )
+    descriptions = [
+        "            " + quote(f"{flag}:{help_text}")
+        for flag, help_text in flags.items()
+    ]
+    bash = (
+        BASH.replace("@FLAGS@", " ".join(flags))
+        .replace("@DIRECTORIES@", folders)
+        .replace("@LOWER@", "${item,,}")
+        .replace("@SLASH@", "/")
+    )
+    zsh = (
+        ZSH.replace("@FLAGS@", "\n".join(descriptions))
+        .replace("@DIRECTORIES@", folders)
+        .replace("@LOWER@", "${(L)item}")
+        .replace("@SLASH@", "")
+    )
+    return {
+        "run-tests.bash": header + bash,
+        "run-tests.zsh": header + zsh,
+    }
