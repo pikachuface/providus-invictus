@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from . import SELF_TESTS, TESTS
+from . import REPORT_DIRECTORY, SELF_TESTS, TESTS
 
 # Purpose:
 #   Find each project test once, including suites whose directory
@@ -10,7 +10,6 @@ EXCLUDED = {
     "__pycache__",
     "expected",
     "simulation",
-    "results",
 }
 
 
@@ -36,13 +35,16 @@ def select_tests(directories: list[str]) -> list[Path]:
 
     files = set()
     for directory in sorted(selected):
-        if selected.isdisjoint(directory.parents):
-            files.update(find_tests(directory))
+        if any(parent in selected for parent in directory.parents):
+            continue
+        files.update(find_tests(directory))
     return sorted(files)
 
 
 def find_tests(directory: Path):
     if directory.is_relative_to(SELF_TESTS):
+        return
+    if directory.is_relative_to(REPORT_DIRECTORY):
         return
     if any(part.casefold() in EXCLUDED for part in directory.parts):
         return

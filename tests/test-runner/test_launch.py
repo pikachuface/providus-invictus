@@ -118,6 +118,20 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("--self-test", run.stderr)
         self.assertFalse(self.report.exists())
 
+    def test_self_tests_preserve_the_project_report(self):
+        previous = b"Last project report\n"
+        self.report.parent.mkdir()
+        self.report.write_bytes(previous)
+
+        failed = self.run_tests("--self-test")
+        self.assertEqual(1, failed.returncode)
+        self.assertEqual(previous, self.report.read_bytes())
+
+        self.write("tests/test-runner/test_self.py", PASSING_TEST)
+        passed = self.run_tests("--self-test")
+        self.assertEqual(0, passed.returncode)
+        self.assertEqual(previous, self.report.read_bytes())
+
     def test_invalid_selection_does_not_run_valid_sibling(self):
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
 
@@ -160,3 +174,31 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("test_network.py  PASS", run.stdout)
         expected = str(Path("tests/results/overview.md"))
         self.assertIn(expected, run.stderr)
+
+    def test_changed_directory_cannot_redirect_the_next_suite(self):
+        self.write(
+            "tests/home/test_first.py",
+            'import os\nos.chdir("..")\n' + IMPORT_TRAP,
+        )
+        self.write("tests/home/test_second.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        location = Path("tests/home/test_first.py")
+        self.assertIn(f"{location}:3", run.stdout)
+        self.assertIn("test_second.py  PASS", run.stdout)
+        self.assertTrue(self.report.exists())
+        self.assertFalse((self.outside / "tests").exists())
+
+    def test_invalid_syntax_points_to_the_source_line(self):
+        file = Path("tests/home/test_invalid.py")
+        self.write(file, "import unittest\nif :\n")
+        self.write("tests/home/test_valid.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn(f"{file}:2", run.stdout)
+        self.assertIn(f"{file}:2", self.report.read_text("utf-8"))
+        self.assertIn("test_valid.py  PASS", run.stdout)

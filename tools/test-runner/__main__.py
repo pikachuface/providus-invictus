@@ -2,9 +2,8 @@ import argparse
 import os
 import sys
 import unittest
-from pathlib import Path
 
-from runner import SELF_TESTS
+from runner import REPORT, REPORT_DIRECTORY, REPOSITORY, SELF_TESTS
 
 # Purpose:
 #   Give both launchers the same arguments and exit status.
@@ -30,7 +29,13 @@ def run_self_tests() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="run-tests",
-        description="Run project tests from the repository root.",
+        description="Run test_*.py files with Python 3.9 or later.",
+        epilog=(
+            "Paths start at the repository root. Skip expected, "
+            f"simulation and __pycache__ folders, {REPORT_DIRECTORY}/ "
+            f"and {SELF_TESTS}/. Project runs write {REPORT}. "
+            "An empty selection exits with status 1."
+        ),
         allow_abbrev=False,
     )
     parser.add_argument(
@@ -45,9 +50,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    repository = Path(__file__).resolve().parents[2]
-    os.chdir(repository)
-    sys.path.insert(1, str(repository))
+    os.chdir(REPOSITORY)
+    sys.path.insert(1, str(REPOSITORY))
 
     if args.self_test:
         if args.directories:

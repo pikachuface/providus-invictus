@@ -67,6 +67,16 @@ class ProjectSelectionTests(unittest.TestCase):
 
         self.assertEqual([], selected)
 
+    def test_only_the_generated_results_folder_is_reserved(self):
+        test = Path("tests/docs/results/test_links.py")
+        self.create_file(test)
+        self.create_file(Path("tests/results/test_trap.py"))
+
+        requested = ["tests/docs/results", "tests/results"]
+        selected = select_tests(requested)
+
+        self.assertEqual([test], selected)
+
     def test_report_all_invalid_paths_at_once(self):
         requested = [
             "tests/home",

@@ -2,6 +2,7 @@ import traceback
 import unittest
 from pathlib import Path
 
+from . import REPOSITORY
 from .result_tree import UNSUCCESSFUL, ResultItem
 
 # Purpose:
@@ -12,11 +13,16 @@ from .result_tree import UNSUCCESSFUL, ResultItem
 def describe_error(error) -> str:
     exception_type, exception, trace = error
     message = f"{exception_type.__name__}: {exception}"
-    root = Path.cwd()
+    if isinstance(exception, SyntaxError) and exception.filename:
+        path = Path(exception.filename)
+        if path.is_relative_to(REPOSITORY):
+            path = path.relative_to(REPOSITORY)
+        return f"{path}:{exception.lineno}\n{message}"
+
     for frame in reversed(traceback.extract_tb(trace)):
         path = Path(frame.filename)
-        if path.is_relative_to(root):
-            location = path.relative_to(root)
+        if path.is_relative_to(REPOSITORY):
+            location = path.relative_to(REPOSITORY)
             return f"{location}:{frame.lineno}\n{message}"
     return message
 
