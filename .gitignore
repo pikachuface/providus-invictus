@@ -3,6 +3,7 @@
 /local/
 /.local/
 /.cache/
+/tests/results/
 /docs/revamp-checklist.md
 /.envrc
 .venv/

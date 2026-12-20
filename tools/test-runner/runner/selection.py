@@ -1,11 +1,11 @@
 from pathlib import Path
 
+from . import SELF_TESTS, TESTS
+
 # Purpose:
 #   Find each project test once, including suites whose directory
 #   names cannot be used in a Python import statement.
 
-TESTS = Path("tests")
-SELF_TESTS = TESTS / "test-runner"
 EXCLUDED = {
     "__pycache__",
     "expected",

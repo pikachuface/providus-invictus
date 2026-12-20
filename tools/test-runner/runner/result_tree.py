@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import TESTS
+
 # Purpose:
 #   Keep each failure with its test and show its outcome on every
 #   parent directory in both reports.
@@ -40,13 +42,13 @@ class ResultItem:
 
 
 def build_tree(files: dict[Path, ResultItem]) -> ResultItem:
-    root = ResultItem(label="tests/")
-    folders = {Path("tests"): root}
+    root = ResultItem(label=TESTS.name + "/")
+    folders = {TESTS: root}
 
     for path, result in sorted(files.items()):
         parent = root
-        directory = Path("tests")
-        for name in path.parent.relative_to(directory).parts:
+        directory = TESTS
+        for name in path.parent.relative_to(TESTS).parts:
             directory = directory / name
             if directory not in folders:
                 folder = ResultItem(label=name + "/")

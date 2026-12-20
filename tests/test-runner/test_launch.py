@@ -1,0 +1,162 @@
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+# Purpose:
+#   Exercise both modes in a disposable checkout. A broken or
+#   accidentally imported suite must be visible to the caller.
+
+PASSING_TEST = """\
+import unittest
+
+class ProjectTests(unittest.TestCase):
+    def test_project(self):
+        pass
+"""
+
+FAILING_TEST = """\
+import unittest
+
+class NetworkTests(unittest.TestCase):
+    def test_gateway(self):
+        self.fail("Simulated gateway failure")
+"""
+
+IMPORT_TRAP = 'raise RuntimeError("Simulated import failure")'
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.outside = Path(temporary.name)
+        self.project = self.outside / "test project"
+        repository = Path(__file__).resolve().parents[2]
+        self.runner = self.project / "tools/test-runner"
+        shutil.copytree(
+            src=repository / "tools/test-runner",
+            dst=self.runner,
+        )
+
+        self.report = self.project / "tests/results/overview.md"
+        self.write("tests/test-runner/test_self.py", IMPORT_TRAP)
+
+    def write(self, name, source):
+        path = self.project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+
+    def run_tests(self, *arguments):
+        command = [
+            sys.executable,
+            "-B",
+            "-X",
+            "utf8",
+            self.runner,
+            *arguments,
+        ]
+        return subprocess.run(
+            command,
+            cwd=self.outside,
+            env=os.environ | {"COLUMNS": "80"},
+            capture_output=True,
+            encoding="utf-8",
+        )
+
+    def test_default_skips_runner_and_fixtures(self):
+        self.write("tests/home/open-tofu/test_vlan.py", PASSING_TEST)
+        self.write("tests/home/simulation/test_trap.py", IMPORT_TRAP)
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("test_vlan.py  PASS", run.stdout)
+        self.assertNotIn("test-runner", run.stdout)
+        self.assertNotIn("test_trap.py", run.stdout)
+
+    def test_explicit_self_test_directory_is_skipped(self):
+        self.write("tests/docs/test_notes.py", PASSING_TEST)
+
+        run = self.run_tests("tests/test-runner", "tests/docs")
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("test_notes.py  PASS", run.stdout)
+        self.assertNotIn("test_self.py", run.stdout)
+
+    def test_no_project_tests_cannot_pass_on_self_tests(self):
+        self.write("tests/test-runner/test_self.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("NO TESTS", run.stdout)
+        self.assertIn("--self-test", run.stdout)
+        self.assertNotIn("test_self.py", run.stdout)
+
+    def test_self_tests_bypass_broken_project_runner(self):
+        self.write("tests/home/test_trap.py", IMPORT_TRAP)
+        self.write("tests/test-runner/test_self.py", PASSING_TEST)
+        self.write(
+            "tools/test-runner/runner/run_project.py",
+            IMPORT_TRAP,
+        )
+
+        run = self.run_tests("--self-test")
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("Ran 1 test", run.stderr)
+        self.assertFalse(self.report.exists())
+
+    def test_self_test_rejects_directory_arguments(self):
+        run = self.run_tests("--self-test", "tests")
+
+        self.assertEqual(2, run.returncode)
+        self.assertIn("--self-test", run.stderr)
+        self.assertFalse(self.report.exists())
+
+    def test_invalid_selection_does_not_run_valid_sibling(self):
+        self.write("tests/home/test_trap.py", IMPORT_TRAP)
+
+        run = self.run_tests("tests/home", "tests/missing")
+
+        self.assertEqual(2, run.returncode)
+        self.assertIn("tests/missing", run.stderr)
+        self.assertNotIn("Simulated import failure", run.stderr)
+        self.assertFalse(self.report.exists())
+
+    def test_same_file_names_and_import_error_in_one_run(self):
+        self.write("tests/first/test_ports.py", FAILING_TEST)
+        self.write("tests/second/test_broken.py", IMPORT_TRAP)
+        self.write("tests/third/test_ports.py", PASSING_TEST)
+        self.write("tests/unselected/test_trap.py", IMPORT_TRAP)
+
+        run = self.run_tests(
+            "tests/second",
+            "tests/third",
+            "tests/first",
+            "tests/third",
+        )
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertEqual(2, output.count("test_ports.py  "))
+            self.assertIn("Simulated gateway failure", output)
+            self.assertIn("Simulated import failure", output)
+            self.assertIn("test_project", output)
+            self.assertNotIn("test_trap", output)
+
+    def test_report_write_error_fails_the_run(self):
+        self.write("tests/home/test_network.py", PASSING_TEST)
+        self.write("tests/results", "Occupied")
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_network.py  PASS", run.stdout)
+        expected = str(Path("tests/results/overview.md"))
+        self.assertIn(expected, run.stderr)
