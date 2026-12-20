@@ -145,6 +145,19 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("Simulated gateway failure", run.stderr)
         self.assertIn("Ran 2 tests", run.stderr)
 
+    def test_self_test_import_exit_cannot_hide_later_failures(self):
+        self.write(
+            "tests/test-runner/test_self.py", "raise SystemExit(0)"
+        )
+        self.write("tests/test-runner/test_site.py", FAILING_TEST)
+
+        run = self.run_tests("--self-test")
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("SystemExit", run.stderr)
+        self.assertIn("Simulated gateway failure", run.stderr)
+        self.assertFalse(self.report.exists())
+
     def test_invalid_selection_does_not_run_valid_sibling(self):
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
 
@@ -225,6 +238,16 @@ class DirectoryTests(unittest.TestCase):
         self.assertIn(f"{file}:2", self.report.read_text("utf-8"))
         self.assertIn("test_valid.py  PASS", run.stdout)
 
+    def test_null_byte_points_to_the_broken_file(self):
+        source = Path("tests/test_corrupt.py")
+        self.write(source, "\x00")
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn(str(source), run.stdout)
+        self.assertNotIn("run_project.py", run.stdout)
+
     def test_late_skip_keeps_earlier_failure(self):
         skip_later = """
 class RemoteTests(unittest.TestSuite):
@@ -259,6 +282,21 @@ def load_tests(loader, tests, pattern):
         self.assertIn("NO TESTS", run.stdout)
         self.assertIn("No router", run.stdout)
 
+    def test_skipped_loader_does_not_count_as_a_project_case(self):
+        skipped = """\
+import unittest
+
+def load_tests(loader, tests, pattern):
+    raise unittest.SkipTest("Router unavailable")
+"""
+        self.write("tests/test_home.py", skipped)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("NO TESTS", run.stdout)
+        self.assertIn("Router unavailable", run.stdout)
+
     def test_failed_import_leaves_no_partial_module(self):
         self.write(
             "tests/a/test_router.py",
@@ -276,12 +314,15 @@ def load_tests(loader, tests, pattern):
         self.assertNotIn("test_project", run.stdout)
 
     def test_imported_cases_run_only_under_their_own_module(self):
-        self.write("tests/a/test_router.py", PASSING_TEST)
+        alias = "\nRouter = ProjectTests\n"
+        self.write("tests/a/test_router.py", PASSING_TEST + alias)
         self.write(
             "tests/b/test_vpn.py",
             "from tests.a.test_router import ProjectTests\n"
             "class VpnTests(ProjectTests):\n"
-            "    pass\n",
+            "    pass\n"
+            "def load_tests(loader, tests, pattern):\n"
+            "    return tests\n",
         )
 
         run = self.run_tests()
@@ -330,6 +371,22 @@ def load_tests(loader, tests, pattern):
         self.assertIn("IsolatedAsyncioTestCase", run.stdout)
         self.assertIn("cannot be generators", run.stdout)
 
+    def test_unsupported_coroutines_cannot_pass_either_mode(self):
+        for method in ("runTest", "setUp"):
+            source = PASSING_TEST.replace(
+                "def test_project", f"async def {method}"
+            )
+            if method == "setUp":
+                source += "\n    def test_port(self): pass\n"
+            self.write("tests/test_project.py", source)
+            self.write("tests/test-runner/test_self.py", source)
+
+            for arguments in ([], ["--self-test"]):
+                with self.subTest(method=method, args=arguments):
+                    run = self.run_tests(*arguments)
+                    self.assertEqual(1, run.returncode)
+                    self.assertIn(method, run.stdout + run.stderr)
+
     def test_async_case_actually_awaits_the_test(self):
         test = FAILING_TEST.replace("def test", "async def test")
         test = test.replace("TestCase", "IsolatedAsyncioTestCase")
@@ -368,6 +425,9 @@ class Broken(Exception):
 raise Broken()
 """
         self.write("tests/test_broken.py", broken)
+        skip = "import unittest\nraise unittest.SkipTest(Broken())"
+        broken_skip = broken.replace("raise Broken()", skip)
+        self.write("tests/test_skip.py", broken_skip)
         message = r'raise ValueError("\udcff")'
         self.write("tests/test_message.py", message)
         self.write("tests/test_ready.py", PASSING_TEST)

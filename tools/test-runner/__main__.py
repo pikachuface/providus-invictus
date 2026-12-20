@@ -5,10 +5,20 @@ import unittest
 from tempfile import TemporaryDirectory
 
 from runner import REPORT, REPORT_DIRECTORY, REPOSITORY, SELF_TESTS
-from runner import is_fixture, module_name
+from runner import self_test_files
+from runner.suites import load_suite
 
 # Purpose:
 #   Give both launchers the same arguments and exit status.
+
+
+def failed_import(path, error):
+    def test_import():
+        raise error
+
+    return unittest.FunctionTestCase(
+        test_import, description=str(path)
+    )
 
 
 def run_self_tests() -> int:
@@ -16,12 +26,21 @@ def run_self_tests() -> int:
         print(f"Restore the missing {SELF_TESTS}/", file=sys.stderr)
         return 1
 
-    names = []
-    for path in sorted(SELF_TESTS.rglob("test_*.py")):
-        if path.is_file() and not is_fixture(path):
-            names.append(module_name(path))
+    try:
+        paths = list(self_test_files())
+    except OSError as error:
+        print(f"Cannot read {SELF_TESTS}/: {error}", file=sys.stderr)
+        return 1
 
-    suite = unittest.TestLoader().loadTestsFromNames(names)
+    suite = unittest.TestSuite()
+    for path in paths:
+        try:
+            suite.addTest(load_suite(path))
+        except (Exception, SystemExit) as error:
+            suite.addTest(failed_import(path, error))
+        finally:
+            os.chdir(REPOSITORY)
+
     if not suite.countTestCases():
         print(f"No tests found in {SELF_TESTS}/", file=sys.stderr)
         return 1
@@ -72,11 +91,11 @@ def main() -> int:
     except (OSError, ValueError) as error:
         parser.error(f"No tests ran.\n{error}")
 
-    # -B prevents writes but Python can still read stale bytecode.
-    with TemporaryDirectory() as cache:
-        sys.pycache_prefix = cache
-        return run_project(selection)
+    return run_project(selection)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # -B prevents writes but Python can still read stale bytecode.
+    with TemporaryDirectory() as cache:
+        sys.pycache_prefix = cache
+        sys.exit(main())

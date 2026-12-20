@@ -1,61 +1,20 @@
-import inspect
 import os
 import sys
 import unittest
-from importlib import import_module
-from pathlib import Path
 from shutil import get_terminal_size
 
-from . import REPORT, REPOSITORY, SELF_TESTS, module_name
+from . import REPORT, REPOSITORY, SELF_TESTS
 from .markdown_report import write_report
 from .python_results import PythonResults, describe_error
+from .python_results import safe_message
 from .result_tree import UNSUCCESSFUL, ResultItem, build_tree
 from .selection import Selection
+from .suites import load_suite
 from .terminal_tree import render_tree
 
 # Purpose:
 #   Run project suites independently and publish their results
 #   before returning the combined exit status to the shell.
-
-
-class ProjectLoader(unittest.TestLoader):
-    def getTestCaseNames(self, case):
-        names = super().getTestCaseNames(case)
-        for name in names:
-            method = getattr(case, name)
-            if (
-                inspect.isgeneratorfunction(method)
-                or inspect.isasyncgenfunction(method)
-            ):
-                raise TypeError(f"{name}: tests cannot be generators")
-
-            if not inspect.iscoroutinefunction(method):
-                continue
-            if not issubclass(case, unittest.IsolatedAsyncioTestCase):
-                raise TypeError(
-                    f"{name}: use unittest.IsolatedAsyncioTestCase"
-                )
-        return names
-
-
-def load_suite(path: Path) -> unittest.TestSuite:
-    # Separate modules can share a filename across sites.
-    name = module_name(path)
-    module = import_module(name)
-    if Path(module.__file__) != REPOSITORY / path:
-        raise ImportError(f"Expected {path}, got {module.__file__}")
-
-    loader = ProjectLoader()
-    if hasattr(module, "load_tests"):
-        return loader.loadTestsFromModule(module)
-
-    suite = unittest.TestSuite()
-    for name, case in inspect.getmembers(module, inspect.isclass):
-        if case.__module__ != module.__name__:
-            continue
-        if issubclass(case, unittest.TestCase):
-            suite.addTests(loader.loadTestsFromTestCase(case))
-    return suite
 
 
 def run_project(selection: Selection) -> int:
@@ -76,11 +35,12 @@ def run_project(selection: Selection) -> int:
             suite.run(result=outcomes)
         except unittest.SkipTest as reason:
             result.status = "SKIP"
-            result.messages.append(str(reason))
+            result.messages.append(safe_message(reason))
         except (Exception, SystemExit):
             # A broken suite must not prevent the next one running.
             result.status = "ERROR"
-            result.messages.append(describe_error(sys.exc_info()))
+            error = describe_error(sys.exc_info(), source=path)
+            result.messages.append(error)
         finally:
             os.chdir(REPOSITORY)
 

@@ -10,15 +10,21 @@ from .result_tree import UNSUCCESSFUL, ResultItem
 #   report it under its parent test.
 
 
-def describe_error(error) -> str:
-    exception_type, exception, trace = error
+def safe_message(value) -> str:
     try:
-        message = f"{exception_type.__name__}: {exception}"
+        return str(value)
     except Exception:
-        message = f"{exception_type.__name__}: message unavailable"
+        return "message unavailable"
 
-    if isinstance(exception, SyntaxError) and exception.filename:
-        path = Path(exception.filename)
+
+def describe_error(error, source=None) -> str:
+    exception_type, exception, trace = error
+    message = f"{exception_type.__name__}: {safe_message(exception)}"
+
+    if isinstance(exception, SyntaxError):
+        if not exception.filename and not source:
+            return message
+        path = Path(exception.filename or source)
         if path.is_relative_to(REPOSITORY):
             path = path.relative_to(REPOSITORY)
         if exception.lineno and exception.lineno > 0:
@@ -27,9 +33,13 @@ def describe_error(error) -> str:
 
     for frame in reversed(traceback.extract_tb(trace)):
         path = Path(frame.filename)
+        if source and path.is_relative_to(Path(__file__).parent):
+            continue
         if path.is_relative_to(REPOSITORY):
             location = path.relative_to(REPOSITORY)
             return f"{location}:{frame.lineno}\n{message}"
+    if source:
+        return f"{source}\n{message}"
     return message
 
 
@@ -85,7 +95,7 @@ class PythonResults(unittest.TestResult):
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
         # unittest delivers a skipped subtest through addSkip.
-        self.record(test, "SKIP", reason)
+        self.record(test, "SKIP", safe_message(reason))
 
     def addExpectedFailure(self, test, err):
         super().addExpectedFailure(test, err)
