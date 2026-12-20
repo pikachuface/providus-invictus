@@ -14,17 +14,17 @@ Choose directories under tests/ from the repository root. Run each
 test once. With no arguments, run all project tests.
 .PP
 Skip folders named __pycache__, expected, simulation, plus
-tests/results/ and tests/test\-runner/. Project runs write
-tests/results/overview.md.
+tests/test\-runner/. Project runs write
+\&.cache/test\-runner/overview.md.
 .SH OPTIONS
-Use either mode alone. Both preserve the project report.
+Use either mode alone. Both preserve the project report. Simulated
+failures are part of the preview.
 .TP
 .B \-\-self\-test
-Run only the runner's tests in tests/test\-runner/.
+Run only the tests in tests/test\-runner/.
 .TP
 .B \-\-mock\-test
-Preview the display using synthetic scenarios only. Simulated failures
-are part of the demonstration.
+Preview synthetic results only.
 .TP
 .B \-h, \-\-help
 Show this help and exit.

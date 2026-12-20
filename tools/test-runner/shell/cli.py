@@ -1,13 +1,17 @@
 import argparse
 import os
+import posixpath
 import re
 import shlex
 import sys
 from pathlib import Path
 from textwrap import fill
 
-from discovery.paths import FIXTURE_FOLDERS, REPORT, REPORT_DIRECTORY
+from discovery.paths import FIXTURE_FOLDERS, REPORT
 from discovery.paths import REPOSITORY, SELF_TESTS, TESTS
+
+MANUAL = "tools/test-runner/shell/run-tests.1"
+REGENERATE = "PYTHONPATH=tools/test-runner python3 -B -m shell.cli"
 
 DESCRIPTION = "Run test_*.py files with Python 3.9 or later."
 DIRECTORIES = (
@@ -16,20 +20,17 @@ DIRECTORIES = (
 )
 DISCOVERY = (
     f"Skip folders named {', '.join(sorted(FIXTURE_FOLDERS))}, "
-    f"plus {REPORT_DIRECTORY.as_posix()}/ and "
-    f"{SELF_TESTS.as_posix()}/. "
+    f"plus {SELF_TESTS.as_posix()}/. "
     f"Project runs write {REPORT.as_posix()}."
 )
 MODES = {
-    "--self-test": (
-        f"Run only the runner's tests in {SELF_TESTS.as_posix()}/."
-    ),
-    "--mock-test": (
-        "Preview the display using synthetic scenarios only. "
-        "Simulated failures are part of the demonstration."
-    ),
+    "--self-test": f"Run only the tests in {SELF_TESTS.as_posix()}/.",
+    "--mock-test": "Preview synthetic results only.",
 }
-MODE_RULE = "Use either mode alone. Both preserve the project report."
+MODE_RULE = (
+    "Use either mode alone. Both preserve the project report. "
+    "Simulated failures are part of the preview."
+)
 HELP_FLAGS = ("-h", "--help")
 HELP_TEXT = "Show this help and exit."
 USAGE = " | ".join(["[DIRECTORY ...]", *MODES, *HELP_FLAGS])
@@ -46,7 +47,10 @@ def launcher_commands() -> tuple[str, str]:
     if launcher.endswith(".sh"):
         if "/" not in launcher:
             launcher = "./" + launcher
-        manual = launcher.removesuffix(".sh") + ".1"
+        folder = posixpath.dirname(launcher)
+        manual = posixpath.normpath(f"{folder}/../{MANUAL}")
+        if launcher.startswith("./") and not manual.startswith("../"):
+            manual = "./" + manual
         return shlex.quote(launcher), "man " + shlex.quote(manual)
 
     if launcher.lower().endswith(".ps1"):
@@ -152,17 +156,19 @@ def print_preview_footer() -> None:
 
 def man_text(text: str) -> str:
     source_width = 70
-    return fill(
+    wrapped = fill(
         text.replace("-", r"\-"),
         width=source_width,
         break_on_hyphens=False,
     )
+    # A wrapped line starting with . or ' is a roff command.
+    return re.sub(r"(?m)^(?=[.'])", r"\\&", wrapped)
 
 
 def render_man_page() -> str:
     lines = [
         r'.\" Regenerate from the repository root with',
-        r'.\" PYTHONPATH=tools/test-runner python3 -B -m shell.cli',
+        rf'.\" {REGENERATE}',
         ".TH RUN-TESTS 1",
         ".nh",
         ".ad l",
@@ -193,5 +199,5 @@ def render_man_page() -> str:
 
 
 if __name__ == "__main__":
-    page = REPOSITORY / TESTS / "run-tests.1"
+    page = REPOSITORY / MANUAL
     page.write_bytes(render_man_page().encode("utf-8"))

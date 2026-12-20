@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from discovery.paths import REPORT_DIRECTORY, SELF_TESTS, TESTS
+from discovery.paths import SELF_TESTS, TESTS
 from discovery.paths import is_fixture, self_test_files
 
 # Purpose:
@@ -52,8 +52,6 @@ def find_tests(
     selection: Selection,
 ):
     if directory.absolute().is_relative_to(runner_folder):
-        return
-    if directory.is_relative_to(REPORT_DIRECTORY):
         return
     if is_fixture(directory):
         return

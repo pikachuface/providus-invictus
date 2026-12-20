@@ -44,7 +44,7 @@ class LauncherTests(unittest.TestCase):
             dst=self.runner,
         )
 
-        self.report = self.project / "tests/results/overview.md"
+        self.report = self.project / ".cache/test-runner/overview.md"
         self.write("tests/test-runner/test_self.py", IMPORT_TRAP)
 
     def write(self, name, source):
@@ -130,7 +130,7 @@ class LauncherTests(unittest.TestCase):
             "tools/test-runner/execution/project.py", IMPORT_TRAP
         )
         previous = b"Last project report\n"
-        self.report.parent.mkdir()
+        self.report.parent.mkdir(parents=True)
         self.report.write_bytes(previous)
 
         run = self.run_tests("--mock-test")
@@ -212,7 +212,7 @@ class ReportTests(Scenario):
     def test_self_tests_preserve_the_project_report(self):
         """Self-tests - Preserve the last project report"""
         previous = b"Last project report\n"
-        self.report.parent.mkdir()
+        self.report.parent.mkdir(parents=True)
         self.report.write_bytes(previous)
 
         failed = self.run_tests("--self-test")
@@ -287,13 +287,13 @@ class ReportTests(Scenario):
     def test_report_write_error_fails_the_run(self):
         """Report write error - Fails the run"""
         self.write("tests/home/test_network.py", PASSING_TEST)
-        self.write("tests/results", "Occupied")
+        self.write(".cache/test-runner", "Occupied")
 
         run = self.run_tests()
 
         self.assertEqual(1, run.returncode)
         self.assertIn("test_network.py  PASS", run.stdout)
-        expected = str(Path("tests/results/overview.md"))
+        expected = str(Path(".cache/test-runner/overview.md"))
         self.assertIn(expected, run.stderr)
 
     def test_changed_directory_cannot_redirect_the_next_suite(self):

@@ -236,7 +236,7 @@ class ProgressTests(unittest.TestCase):
             progress.finish_test(status)
 
         self.now.return_value = 12.75
-        progress.finish("tests/results/overview.md")
+        progress.finish(".cache/test-runner/overview.md")
 
         cases, summary = output.getvalue().split("TEST RESULTS")
         self.assertIn("tests/broken.py:5", cases)
@@ -250,7 +250,7 @@ class ProgressTests(unittest.TestCase):
         self.assertRegex(summary, r"\nErrors outside tests: +1\n")
         self.assertRegex(summary, r"\nSkips outside tests: +1\n")
         self.assertRegex(summary, r"\nDuration: +12\.75s\n")
-        self.assertIn("tests/results/overview.md", summary)
+        self.assertIn(".cache/test-runner/overview.md", summary)
 
     def test_expected_failures_and_unexpected_successes(self):
         """Unexpected success - Counts as a failed test"""

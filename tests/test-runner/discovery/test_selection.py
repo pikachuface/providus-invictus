@@ -32,7 +32,7 @@ class ProjectSelectionTests(unittest.TestCase):
         self.create_file(Path("tests/home/notes.py"))
         self.create_file(Path("tests/home/expected/test_copy.py"))
         self.create_file(Path("tests/simulation/test_trap.py"))
-        self.create_file(Path("tests/results/test_output.py"))
+        self.create_file(Path(".cache/test-runner/test_output.py"))
 
         selected = select_tests([])
 
@@ -71,16 +71,24 @@ class ProjectSelectionTests(unittest.TestCase):
 
         self.assertEqual([], selected.files)
 
-    def test_only_the_generated_results_folder_is_reserved(self):
-        """Report directory - Reserves only generated output"""
-        test = Path("tests/docs/results/test_links.py")
-        self.create_file(test)
-        self.create_file(Path("tests/results/test_trap.py"))
+    def test_results_is_a_valid_project_name(self):
+        """Results folders - Allow tests at any depth"""
+        nested = Path("tests/docs/results/test_links.py")
+        project = Path("tests/results/test_output.py")
+        self.create_file(nested)
+        self.create_file(project)
 
         requested = ["tests/docs/results", "tests/results"]
         selected = select_tests(requested)
 
-        self.assertEqual([test], selected.files)
+        self.assertEqual([nested, project], selected.files)
+
+    def test_report_folder_is_outside_tests(self):
+        """Report directory - Rejects explicit selection"""
+        self.create_file(Path(".cache/test-runner/test_output.py"))
+
+        with self.assertRaisesRegex(ValueError, "folder in tests/"):
+            select_tests([".cache/test-runner"])
 
     def test_report_all_invalid_paths_at_once(self):
         """Invalid paths - Reports every selection error"""

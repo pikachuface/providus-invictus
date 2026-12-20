@@ -81,7 +81,8 @@ class ArgumentTests(unittest.TestCase):
         self.assertIn(f"'{launcher}'", help_text)
         self.assertIn("--mock-test", help_text)
         self.assertIn("--self-test", help_text)
-        self.assertIn("tests/results/overview.md", help_text)
+        self.assertIn(".cache/test-runner/overview.md", help_text)
+        self.assertNotIn("tests/results/", help_text)
 
 
 class EmptySelectionTests(unittest.TestCase):
@@ -104,7 +105,8 @@ class EmptySelectionTests(unittest.TestCase):
         self.assertIn(f"'{launcher}' -h", message)
         self.assertIn(f"'{launcher}' --help", message)
         self.assertIn(f"'{launcher}' --self-test", message)
-        self.assertIn("man './home lab/tests/run-tests.1'", message)
+        manual = "./home lab/tools/test-runner/shell/run-tests.1"
+        self.assertIn(f"man '{manual}'", message)
         self.assertNotIn(f"man '{launcher}'", message)
 
     def test_shell_launched_from_tests_directory(self):
@@ -112,7 +114,16 @@ class EmptySelectionTests(unittest.TestCase):
         message = self.message("run-tests.sh")
 
         self.assertIn("./run-tests.sh --help", message)
-        self.assertIn("man ./run-tests.1", message)
+        manual = "../tools/test-runner/shell/run-tests.1"
+        self.assertIn(f"man {manual}", message)
+
+    def test_launcher_outside_checkout(self):
+        """External invocation - Keeps the path to the checkout"""
+        message = self.message("../repo/tests/run-tests.sh")
+
+        self.assertIn("../repo/tests/run-tests.sh -h", message)
+        manual = "../repo/tools/test-runner/shell/run-tests.1"
+        self.assertIn(f"man {manual}", message)
 
     def test_relative_powershell_command_keeps_its_prefix(self):
         """PowerShell - Keeps the relative invocation path"""
@@ -147,10 +158,16 @@ class EmptySelectionTests(unittest.TestCase):
         self.assertNotIn("man ", message)
 
 
-class ManualTests(unittest.TestCase):
+class GeneratedHelpTests(unittest.TestCase):
+    def test_hidden_report_path_is_text(self):
+        """Manual - A leading dot cannot start a roff command"""
+        source = cli.man_text(".cache/test-runner/overview.md")
+
+        self.assertEqual(r"\&.cache/test\-runner/overview.md", source)
+
     def test_checked_in_page_matches_command_help(self):
         """Manual - Matches the command help"""
-        page = REPOSITORY / "tests/run-tests.1"
+        page = REPOSITORY / "tools/test-runner/shell/run-tests.1"
         self.assertEqual(
             cli.render_man_page(),
             page.read_text(encoding="utf-8"),
