@@ -96,6 +96,48 @@ checksum_source = "mise-versions"
 url = "https://github.com/fluxcd/flux2/releases/download/v2.10.0/flux_2.10.0_windows_amd64.zip"
 url_api = "https://api.github.com/repos/fluxcd/flux2/releases/assets/678609573"
 
+[[tools."github:Goldziher/ai-rulez"]]
+version = "5.18.0"
+backend = "github:Goldziher/ai-rulez"
+specifiers = ["5.18.0"]
+unsupported_platforms = ["macos-x64"]
+
+[tools."github:Goldziher/ai-rulez"."platforms.linux-arm64"]
+checksum = "sha256:7d36cf6a8b56bd031b6cb2161a271bdf6fbd4fa872d859b8101569dd7702f419"
+url = "https://github.com/Goldziher/ai-rulez/releases/download/v5.18.0/ai-rulez_5.18.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/ai-rulez/releases/assets/837178884"
+provenance = "github-attestations"
+
+[tools."github:Goldziher/ai-rulez"."platforms.linux-arm64-musl"]
+checksum = "sha256:7d36cf6a8b56bd031b6cb2161a271bdf6fbd4fa872d859b8101569dd7702f419"
+url = "https://github.com/Goldziher/ai-rulez/releases/download/v5.18.0/ai-rulez_5.18.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/ai-rulez/releases/assets/837178884"
+provenance = "github-attestations"
+
+[tools."github:Goldziher/ai-rulez"."platforms.linux-x64"]
+checksum = "sha256:16de3a30af9733f122e6363fa8424a8cef89e0e6b576bd4faedf1d571cbfff3c"
+url = "https://github.com/Goldziher/ai-rulez/releases/download/v5.18.0/ai-rulez_5.18.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/ai-rulez/releases/assets/837178880"
+provenance = "github-attestations"
+
+[tools."github:Goldziher/ai-rulez"."platforms.linux-x64-musl"]
+checksum = "sha256:16de3a30af9733f122e6363fa8424a8cef89e0e6b576bd4faedf1d571cbfff3c"
+url = "https://github.com/Goldziher/ai-rulez/releases/download/v5.18.0/ai-rulez_5.18.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/ai-rulez/releases/assets/837178880"
+provenance = "github-attestations"
+
+[tools."github:Goldziher/ai-rulez"."platforms.macos-arm64"]
+checksum = "sha256:f5aa597498f58f32a133fe5a158339912ff6c6e40180ac6ee08a960a9bcfc545"
+url = "https://github.com/Goldziher/ai-rulez/releases/download/v5.18.0/ai-rulez_5.18.0_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/ai-rulez/releases/assets/837178883"
+provenance = "github-attestations"
+
+[tools."github:Goldziher/ai-rulez"."platforms.windows-x64"]
+checksum = "sha256:654ecbcb886e94d255deae5afab25762295b2727682aeb6b6ebad61f3cf8d910"
+url = "https://github.com/Goldziher/ai-rulez/releases/download/v5.18.0/ai-rulez_5.18.0_windows_amd64.zip"
+url_api = "https://api.github.com/repos/Goldziher/ai-rulez/releases/assets/837178881"
+provenance = "github-attestations"
+
 [[tools.helm]]
 version = "4.3.1"
 backend = "aqua:helm/helm"
@@ -256,6 +298,46 @@ checksum_source = "mise-versions"
 url = "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_windows_amd64.tar.gz"
 url_api = "https://api.github.com/repos/opentofu/opentofu/releases/assets/813177535"
 
+[[tools.python]]
+version = "3.13.16"
+backend = "core:python"
+specifiers = ["3.13.16"]
+
+[tools.python."platforms.linux-arm64"]
+checksum = "sha256:83621f7b2b1e5da63cae0b4c67612974547b14262676608e830e246cb832d07d"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261020/cpython-3.13.16+20261020-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.linux-arm64-musl"]
+checksum = "sha256:b072c3b089a69a313aa56719372fc790e63ba2609ac833a0ec796236f3737ba6"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261020/cpython-3.13.16+20261020-aarch64-unknown-linux-musl-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.linux-x64"]
+checksum = "sha256:f326b7a386bf22def82e55dc3b95d2bef8b7c938b4c98ec32dd65433e7720b50"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261020/cpython-3.13.16+20261020-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.linux-x64-musl"]
+checksum = "sha256:4fa1240baa12408f079bdd34303ba62719c091ada3eae0c1f9891bf8af397bf0"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261020/cpython-3.13.16+20261020-x86_64-unknown-linux-musl-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.macos-arm64"]
+checksum = "sha256:88b362e2e9754787c07f2847b717b127e60f77976e20847a0489f3043c925f2c"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261020/cpython-3.13.16+20261020-aarch64-apple-darwin-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.macos-x64"]
+checksum = "sha256:730c2a96c2cdd05c5e00192ea6804c45c28fd6944abb4b55aeaa02b833fc79ec"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261020/cpython-3.13.16+20261020-x86_64-apple-darwin-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
+[tools.python."platforms.windows-x64"]
+checksum = "sha256:cab7dfd540382d1687fba3efb70dd176366cf25687b0d52e5b4e72499b514f8c"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261020/cpython-3.13.16+20261020-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+provenance = "github-attestations"
+
 [[tools.sops]]
 version = "3.13.2"
 backend = "aqua:getsops/sops"
@@ -302,6 +384,53 @@ checksum = "sha256:cb6fec76e23cb4ac56771ac38472b0fe1ba79a849bf2200aeda7c9467a045
 url = "https://github.com/getsops/sops/releases/download/v3.13.2/sops-v3.13.2.amd64.exe"
 url_api = "https://api.github.com/repos/getsops/sops/releases/assets/461838690"
 provenance = "cosign"
+
+[[tools.uv]]
+version = "0.11.26"
+backend = "aqua:astral-sh/uv"
+specifiers = ["0.11.26"]
+
+[tools.uv."platforms.linux-arm64"]
+checksum = "sha256:befa1a59c91e96eb601b0fd9a97c03dd666f17baba644b2b4db9c59a767e387e"
+url = "https://github.com/astral-sh/uv/releases/download/0.11.26/uv-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/462248211"
+provenance = "github-attestations"
+
+[tools.uv."platforms.linux-arm64-musl"]
+checksum = "sha256:47418cfdb34b1ca42e503da72631ac8c475602e2411ac6c39aa84c2373fe6324"
+url = "https://github.com/astral-sh/uv/releases/download/0.11.26/uv-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/462248215"
+provenance = "github-attestations"
+
+[tools.uv."platforms.linux-x64"]
+checksum = "sha256:6426a73c3837e6e2483ee344cbc00f36394d179afcba6183cb77437e67db4af0"
+url = "https://github.com/astral-sh/uv/releases/download/0.11.26/uv-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/462248295"
+provenance = "github-attestations"
+
+[tools.uv."platforms.linux-x64-musl"]
+checksum = "sha256:62bf1a53501adf4083224b69b33737450ac516935f5a5e483e9dfaf2665084de"
+url = "https://github.com/astral-sh/uv/releases/download/0.11.26/uv-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/462248297"
+provenance = "github-attestations"
+
+[tools.uv."platforms.macos-arm64"]
+checksum = "sha256:8f7fbf1708399b921857bce71e1d60f0d3ccf52a30caebc1c1a2f175dce13ab6"
+url = "https://github.com/astral-sh/uv/releases/download/0.11.26/uv-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/462248188"
+provenance = "github-attestations"
+
+[tools.uv."platforms.macos-x64"]
+checksum = "sha256:922b460202707dd5f4ccacbadbe7f6a546cc46e82a99bf50ca99a7977a78eddd"
+url = "https://github.com/astral-sh/uv/releases/download/0.11.26/uv-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/462248284"
+provenance = "github-attestations"
+
+[tools.uv."platforms.windows-x64"]
+checksum = "sha256:4e1278ede866be6c0bf32d2f466cc6de7a9fb399ecf20c9ce2d186e52424be47"
+url = "https://github.com/astral-sh/uv/releases/download/0.11.26/uv-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/astral-sh/uv/releases/assets/462248287"
+provenance = "github-attestations"
 
 [[tools.velero]]
 version = "1.18.4"
