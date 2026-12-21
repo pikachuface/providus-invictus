@@ -28,6 +28,9 @@ Starting agents remains a separate step.
 - [x] Give each architect its own guide and omit coding examples.
 - [x] Report missing, unknown or duplicate targets by source path.
 - [x] Keep source links and examples while removing Contents lists.
+- [x] Preserve previous briefs when an input directory is missing.
+- [x] Report invalid filenames, YAML and broken local links.
+- [x] Give both architects the verification handoff.
 - [ ] Review the six briefs and approve the role assignments.
 
 [guide]: ../../../../../guides/development/agent-instructions.md
