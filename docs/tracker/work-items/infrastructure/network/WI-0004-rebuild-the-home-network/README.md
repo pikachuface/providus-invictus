@@ -41,6 +41,11 @@ job. External DNS, public certificate renewal and remote access
 have their own dependencies. A failure there must leave a local
 way to administer the network.
 
+**Next up is Proxmox recovery and provisioning.** Keep Proxmox
+reachable on port 4 with the VMs offline. The Kubernetes VMs will
+run **Talos Linux** on VLAN 40. The [server manifest][servers] still
+uses K3s names. Revisit those names when provisioning the VMs.
+
 ## Repository baseline
 
 The [home VLANs and RouterOS configuration][home] at `b112e27`
@@ -141,5 +146,6 @@ revision and any unverified behaviour with this work item.
 [root]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/main.tf
 [loader]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/vlans.tf
 [vlans]: ../../../../../../infrastructure/network/sites/home/vlans/
+[servers]: ../../../../../../infrastructure/network/sites/home/vlans/servers.yaml
 [bridge]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf
 [ports]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/ports.tf
