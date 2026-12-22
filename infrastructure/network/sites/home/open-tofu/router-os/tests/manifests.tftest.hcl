@@ -1,6 +1,18 @@
 run "home_manifests" {
   command = plan
   module { source = "./tests/manifests" }
+
+  assert {
+    condition = alltrue([
+      for key in [
+        "led-strip-bedroom",
+        "smart-plug-monitors",
+        "3d-printer",
+      ] : try(local.devices.home-automation[key].assignment, null)
+      == "dhcp"
+    ])
+    error_message = "Keep the strip, plug and printer on DHCP."
+  }
 }
 
 run "missing_dynamic_range" {
@@ -215,25 +227,24 @@ run "null_assignment" {
   expect_failures = [output.vlan_validation]
 }
 
+run "distinct_lease_macs" {
+  command = plan
+  module { source = "./tests/manifests" }
+  variables {
+    lease_macs = {
+      "10.10.30.70"  = "02:00:00:00:00:ab"
+      "10.10.30.100" = "02:00:00:00:00:AC"
+    }
+  }
+}
+
 run "duplicate_lease_mac" {
   command = plan
   module { source = "./tests/manifests" }
   variables {
-    fields = {
-      home-automation = {
-        devices = {
-          first = {
-            ip_address         = "10.10.30.70"
-            mac_address        = "02:00:00:00:00:ab"
-            address_assignment = "dhcp"
-          }
-          second = {
-            ip_address         = "10.10.30.100"
-            mac_address        = "02:00:00:00:00:AB"
-            address_assignment = "dhcp"
-          }
-        }
-      }
+    lease_macs = {
+      "10.10.30.70"  = "02:00:00:00:00:ab"
+      "10.10.30.100" = "02:00:00:00:00:AB"
     }
   }
   expect_failures = [output.vlan_validation]
