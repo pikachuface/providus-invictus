@@ -7,9 +7,8 @@ variables {
   }
 
   vlan_ids = {
-    for path in fileset("../../vlans", "*.yaml") :
-    trimsuffix(path, ".yaml") =>
-    yamldecode(file("../../vlans/${path}")).vlan_id
+    for name in yamldecode(file("tests/vlan-names.yaml")) :
+    name => yamldecode(file("../../vlans/${name}.yaml")).vlan_id
   }
 }
 
@@ -28,6 +27,14 @@ run "home" {
       module.switching.wan_interface_name == "port_1_wan"
     )
     error_message = "Routing needs the LAN bridge and WAN on port 1."
+  }
+
+  assert {
+    condition = (
+      toset(keys(local.vlan_ids)) ==
+      toset(yamldecode(file("tests/vlan-names.yaml")))
+    )
+    error_message = "Match tests/vlan-names.yaml to the root VLANs."
   }
 
   assert {
@@ -158,9 +165,9 @@ run "routing" {
     bridge_name        = "switch-bridge"
     wan_interface_name = "port_1_wan"
     vlan_gateway_cidrs = {
-      for path in fileset("../../vlans", "*.yaml") :
-      trimsuffix(path, ".yaml") =>
-      "${yamldecode(file("../../vlans/${path}")).gateway}/24"
+      for name in yamldecode(file("tests/vlan-names.yaml")) :
+      name =>
+      "${yamldecode(file("../../vlans/${name}.yaml")).gateway}/24"
     }
   }
 

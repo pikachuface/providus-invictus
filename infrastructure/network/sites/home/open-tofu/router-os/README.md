@@ -40,3 +40,18 @@ These checks cannot prove live connectivity. Port 2 still accepts
 untagged Personal traffic pending the tagged-only AP change.
 The six `XX:XX:XX:XX:XX:XX` placeholders pass offline validation.
 Replace them with verified MAC addresses before creating leases.
+
+### Review changes to module inputs
+
+The child tests supply their own inputs. A swapped argument in
+[`main.tf`](main.tf) can pass those tests. After changing the wiring,
+inspect the mocked root plan in the same disposable copy.
+
+```sh
+offline_tofu test -verbose -filter=tests/topology.tftest.hcl
+```
+
+In the **home** run, check `module.switching` for port 3 PVID 90,
+port 4 PVID 99 and port 4 tagged on VLANs 30 and 40 only. Under
+`module.routing`, match each `vlan-<name>` to its manifest ID and
+check each `vlan_gateway` binds `10.10.<ID>.1/24` to that interface.
