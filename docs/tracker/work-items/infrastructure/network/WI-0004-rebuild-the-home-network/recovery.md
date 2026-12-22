@@ -24,19 +24,20 @@ A reboot retains the configuration, including mistakes. A
 The owner performs any deliberate reset. The bootstrap command
 must never reset a device automatically.
 
-1. Connect the Linux workstation directly. Establish the initial
-   connection using the [factory access method][factory] for the
-   actual RB5009. Confirm the target and its state before writing.
-   Do not assume port 7, Trusted addressing, DNS, a certificate
-   or RADIUS is ready yet.
-2. Establish independent local administration and the dedicated
-   recovery port. Keep a working session while testing a fresh
-   connection. Leave Proxmox reachable through port 4.
-3. Bring up the agreed switching, routing, firewall and local
-   services. Avoid exposing an unprotected router to the WAN
-   during provisioning. Verify service readiness as the management
-   address changes. Preserve recovery access before changing port 3.
-4. Verify the [access policy](access.md) and [local services](services.md).
+1. Keep the WAN disconnected. Connect the Linux workstation to
+   **port 3** using the RB5009 [factory access method][factory].
+   Confirm the target and its state before writing. Trusted
+   addressing is not in place yet.
+2. Stage Trusted 90 on port 3 and Management 99 on port 4, their
+   gateways and the rules needed for administration. Prepare the
+   [manual workstation settings](access.md#use-the-workstation-port)
+   so this step can work without DHCP.
+3. Open a fresh local administrator session to `10.10.99.1` from
+   port 3 before retiring factory access. If that fails, stop and
+   verify rollback. Keep port 7 disabled in the managed configuration.
+4. Finish switching, routing, firewall and local services. Recheck
+   administration and WAN protection before connecting the WAN.
+5. Verify the [access policy](access.md) and [local services](services.md).
    A repeat run should recognise completed work, resume an
    interruption and report unexpected state without guessing
    which device or configuration to replace.
@@ -120,10 +121,11 @@ take about 15 minutes to trigger rollback. Keep batches within
 the limit. Reconcile OpenTofu state after a rollback. A package
 upgrade or factory reset requires separate recovery planning.
 
-For ordinary lockout, use [port 7](access.md#choose-workstation-access).
-It bypasses 802.1X but still depends on working switching and
-addressing for IP access. Test MAC WinBox separately. Neither
-route can recover a router that cannot boot.
+**Port 3 is the only planned administration path.** If DHCP fails,
+use the [manual recovery address](access.md#use-the-workstation-port).
+MAC WinBox also depends on working Layer 2 access. If a change cuts
+port 3 off from Trusted, neither method provides an independent
+way back in. Verify rollback before trying that change on hardware.
 
 ## Install stable updates
 
@@ -142,7 +144,7 @@ recovery once monitoring returns.
 ## Prove the rebuild
 
 Use the Linux workstation’s **one Ethernet port and one cable**.
-Keep the cable on **port 7** throughout a factory rebuild. Verify a
+Keep the cable on **port 3** throughout a factory rebuild. Verify a
 fresh login after the address changes. If the connection drops,
 check the router’s state before continuing.
 
@@ -169,9 +171,16 @@ approval.
 
 ## Test maintenance
 
-In a trial, block new logins while the original Safe Mode session
-remains connected. Confirm a fresh login detects the failure.
-Exercise rollback and verify access and state reconciliation.
+Run both lockout trials **only in the isolated lab**.
+
+1. Block new logins while the original Safe Mode session stays
+   connected. Confirm a fresh login detects the failure. Roll back.
+2. In a new Safe Mode session, cut the simulated port 3 off from
+   Trusted. Verify that losing the session triggers automatic
+   rollback without a second port or console intervention.
+
+After each trial, open a fresh login through port 3 and reconcile
+OpenTofu state with the restored configuration.
 
 Test the scheduled check with and without an available stable
 release. Verify local time, reboot only when required, new SSH and

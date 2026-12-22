@@ -7,12 +7,12 @@ a connection and where to enforce that decision.
 <summary><strong>Contents</strong></summary>
 
 - [Connect the ports](#connect-the-ports)
-- [Choose workstation access](#choose-workstation-access)
+- [Use the workstation port](#use-the-workstation-port)
 - [Connect wireless clients](#connect-wireless-clients)
 - [Protect the router](#protect-the-router)
 - [Route between VLANs](#route-between-vlans)
 - [Handle internet traffic](#handle-internet-traffic)
-- [Test the workstation and recovery ports](#test-the-workstation-and-recovery-ports)
+- [Test the workstation port](#test-the-workstation-port)
 - [Test the policy](#test-the-policy)
 
 </details>
@@ -27,10 +27,9 @@ Keep bridge VLAN filtering and ingress filtering enabled.
 | --- | --- | --- | --- |
 | 1 | WAN | ISP handoff | No LAN VLANs |
 | 2 | UniFi UAP-AC-Lite | Reject in normal operation | 10, 20, 30, 50, 99 |
-| 3 | Dual-boot workstation | Personal 10 or Trusted 90 via 802.1X | Reject client VLAN tags |
+| 3 | Workstation and recovery | Trusted 90 | Reject client VLAN tags |
 | 4 | Proxmox | Management 99 | 30, 40 |
-| 5, 6 and SFP+ | Spare | Disabled | None |
-| 7 | Physical recovery | Trusted 90 | Reject client VLAN tags |
+| 5, 6, 7 and SFP+ | Spare | Disabled | None |
 | 8 | Work laptop | Work 50 | Reject client VLAN tags |
 
 Keep the router's bridge interface in the VLANs it routes.
@@ -40,35 +39,18 @@ is implemented. A missing Wi-Fi tag must never put visitors on
 Personal. A device able to send tags on that cable could still
 reach permitted VLANs, so physical access matters.
 
-## Choose workstation access
+## Use the workstation port
 
-Use [wired 802.1X][dot1x] on port 3 with local [RADIUS User
-Manager][radius] on the RB5009. The router must be able to
-authenticate Linux with Proxmox offline.
+Once configured, port 3 places untagged traffic on **Trusted 90**. Linux,
+Windows and any other device plugged into that port get the same
+network access. Administrative services still require credentials.
 
-| Situation | Required result |
-| --- | --- |
-| Linux starts normally or Windows boots | Personal (10) |
-| No reply, rejected credentials or unavailable RADIUS | Personal (10) |
-| Linux manually selects Trusted and authenticates with EAP-TLS | Trusted (90) |
-| User returns to Personal or reboots into Windows | Lose Trusted access |
+Reserve `10.10.90.10` for the workstation's shared Ethernet adapter.
+Keep the cable on port 3 throughout [a rebuild](recovery.md#prove-the-rebuild).
 
-Both operating systems share a network card. Never use its MAC
-address to grant Trusted access. Reserve the workstation address
-`10.10.90.10` on VLAN 90. Use separate Linux wired profiles and
-keep the certificate key and saved passphrase on LUKS-protected
-storage. The owner chose manual activation without another prompt.
-
-Try a two-second retry interval. Three unanswered requests
-give about six seconds before fallback. A rejection and a RADIUS
-timeout are distinct cases. Test late authentication, DHCP renewal
-and session teardown separately. Existing connections may break
-when the address changes.
-
-Leave port 7 enabled and normally unplugged. Anyone with physical
-access gets Trusted privileges without 802.1X. Local credentials
-still protect administrative services. Reserve a free manual address
-in `10.10.90.0/24` for recovery when DHCP is down.
+**If DHCP fails**, use a separate reserved address on Trusted with
+a `/24` prefix. Route `10.10.99.0/24` through `10.10.90.1` to reach
+the router and Proxmox on Management.
 
 ## Connect wireless clients
 
@@ -82,11 +64,11 @@ for Personal. Retain the manifest identifiers until naming is settled.
 | Home Automation 30 | IoT devices | WPA2 with a separate [private pre-shared key][ppsk] per device and client isolation |
 | Work 50 | Employer-managed devices | Separate Wi-Fi password |
 
-Prefer local RADIUS accounts for Personal so a server outage does
-not prevent joining Wi-Fi. Allow one person to use multiple devices.
-Confirm the account source, server certificate validation and session
-limits. Personal credentials must never grant Trusted access on
-port 3. Keep the workstation certificate separate from SSH keys.
+Prefer local [RADIUS accounts][radius] for Personal so a server
+outage does not prevent joining Wi-Fi. Allow one person to use
+multiple devices. Confirm the account source, server certificate
+validation and session limits. Wi-Fi credentials must never grant
+Trusted access.
 
 A private pre-shared key allows individual revocation. It does
 not prove which device used the password. Keep the keys encrypted.
@@ -131,12 +113,12 @@ RADIUS and leave credential values out of the repository.
 neighbour discovery (MNDP) to Trusted. Exclude the whole bridge
 and the physical workstation port from the discovery allowlist.
 Disable MAC Telnet, MAC ping, CDP and LLDP. Test MAC access on
-both profiles and port 7 before relying on it for recovery.
+port 3 before relying on it for recovery.
 
-Allow ping to each VLAN's own gateway. Restrict RADIUS requests
-to the AP and local authenticator. Define a separate narrow input
-rule if the [monitoring proposal](services.md#collect-logs-and-metrics)
-is adopted. End both input and forwarding with explicit denial.
+Allow ping to each VLAN's own gateway. Accept Wi-Fi RADIUS requests
+only from the AP. If you adopt the [monitoring proposal](services.md#collect-logs-and-metrics),
+give the collector its own narrow input rule. End both input and
+forwarding with explicit denial.
 
 ## Route between VLANs
 
@@ -193,23 +175,20 @@ in the [firewall module][firewall]. Define and verify explicit
 [RouterOS rule order][filter] independently of filenames. Review
 the effective order after every change, including FastTrack.
 
-## Test the workstation and recovery ports
+## Test the workstation port
 
-Start with the same Ethernet cable and the same network card.
+Check that administration works independently of Wi-Fi and the servers.
 
-1. Boot Linux on Personal. Wait past fallback, select Trusted
-   and check that DHCP supplies `10.10.90.10`. Open a new
-   administrator session to `10.10.99.1`.
-2. Return to Personal. Repeat with a warm reboot directly from
-   Trusted into Windows, including a reboot without a link drop.
-   Verify Windows never inherits access, even briefly. Try IP and
-   MAC WinBox, a manually chosen Trusted IP and a client VLAN tag.
-3. Try no response, invalid credentials, a valid Personal Wi-Fi
-   account and unavailable RADIUS separately. Require Personal
-   access only. Retry Linux authentication after recovery.
-4. Disable DHCP and RADIUS in the test setup. Use port 7 with a
-   manual address. Verify local login, MAC recovery and Proxmox
-   bootstrap access. Recheck after a cold start.
+1. Boot Linux and Windows in turn on port 3. Verify both get
+   `10.10.90.10` and can reach `10.10.99.1`. Confirm a fresh
+   administrator login from Linux with RADIUS offline.
+2. Verify port 3 rejects client VLAN tags and port 7 stays disabled
+   after provisioning and a cold start.
+3. In the lab, stop DHCP and start without a cached lease or routes.
+   Set the manual address and route on port 3. Verify a fresh login
+   to `10.10.99.1`. Test MAC WinBox separately.
+4. With Proxmox running and its VMs stopped, verify access to
+   `10.10.99.10` using the same manual settings.
 
 ## Test the policy
 
@@ -244,7 +223,6 @@ Repeat the checks with real clients and fresh connections.
 [management]: ../../../../../../infrastructure/network/sites/home/vlans/management.yaml
 [firewall]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/firewall/
 [filter]: https://manual.mikrotik.com/docs/firewall-and-quality-of-service/firewall/filter/
-[dot1x]: https://manual.mikrotik.com/docs/authentication-authorization-accounting/dot1x/
 [radius]: https://manual.mikrotik.com/docs/authentication-authorization-accounting/user-manager/
 [mac]: https://manual.mikrotik.com/docs/management-tools/mac-server/
 [ppsk]: https://help.ui.com/hc/en-us/articles/29887064407319-Using-PPSK-RADIUS-for-Multiple-VLANs-On-an-SSID-in-UniFi-Network

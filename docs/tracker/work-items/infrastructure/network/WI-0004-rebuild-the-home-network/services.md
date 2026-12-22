@@ -108,8 +108,7 @@ a static pod there. The VM's own provisioning is separate work.
    Limit it to the required zone and issuance process. The token
    can affect public records in the same zone.
 2. Issue separate certificates for infrastructure hosts. Consider
-   a wildcard only for services sharing a reverse proxy. Keep
-   workstation 802.1X credentials separate from web certificates.
+   a wildcard only for services sharing a reverse proxy.
 3. The MikroTik retrieves only its own renewal from `vm-identity`
    over [authenticated HTTPS][fetch] with server validation.
    Do not grant the VM router administration. Specify delivery

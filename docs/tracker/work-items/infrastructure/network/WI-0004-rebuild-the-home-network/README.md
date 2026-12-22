@@ -9,8 +9,8 @@ command on the Linux workstation. Keep local networking, DNS and
 administration available when the internet or the servers are down.
 
 **Core design agreed. Implementation and live verification are pending.**
-Start by proving recovery access before changing the workstation
-port or enabling default-deny rules.
+Prove a fresh login on **port 3** before enabling default-deny rules.
+There is no separate recovery port.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -50,9 +50,9 @@ access point (AP) and advertised routes remain unverified.
 - [The RouterOS root][root] wires switching and routing. The
   [VLAN loader][loader] reads seven [manifests][vlans]. DHCP,
   operational DNS, firewall and system policies still need wiring.
-- The [bridge][bridge] accepts untagged Personal traffic on port 2
-  and assigns port 3 to Trusted. [Port 7 is disabled][ports].
-  The target design changes all three.
+- The [bridge][bridge] already assigns port 3 to Trusted and
+  [port 7 is disabled][ports]. Port 2 still accepts untagged
+  Personal traffic. The target AP link uses tagged traffic only.
 - Earlier review reported that the seven manifests passed offline
   checks. Six DHCP reservations still have placeholder MACs.
   Cover malformed subnets, duplicate VLAN IDs and null DHCP range
@@ -74,7 +74,7 @@ below where they supersede earlier alternatives.
 | --- | --- |
 | Personal access | All published applications, including Home Assistant settings and MQTT. Keep infrastructure administration and private backends closed. |
 | IoT | Allow outbound internet. Isolate peers. Try pairing with isolation on before considering any exception. |
-| Workstation | Both operating systems start on Personal. Linux can opt into Trusted. Port 7 provides physical recovery. No Gaming VLAN. |
+| Workstation | Linux and Windows share Trusted 90 on port 3. Keep port 7 disabled. No Gaming VLAN. |
 | Recovery | Prove a repeatable rebuild from repository inputs. Keep network recovery independent of both vault services. |
 | DNS and certificates | Use Cloudflare over HTTPS and local records. The router retrieves renewals from `vm-identity`. |
 | Operations | Prioritise traffic by purpose without fixed caps. Check the stable channel daily at 06:00 Prague time and install automatically. |
@@ -88,8 +88,10 @@ Resolve each before implementing the affected part.
 
 - Which earlier RouterOS changes should return? Which addresses
   and ports serve each application, MQTT broker and backup job?
-- Which initial connection survives the factory-default handoff?
-  How will a replacement router recover identities and reconcile
+- How will port 3 keep a working login during the handoff from
+  factory settings? Which free address on Trusted should we
+  reserve for manual recovery without DHCP?
+- How will a replacement router recover identities and reconcile
   OpenTofu state without trusting stale resource IDs?
 - Which certificate delivery endpoint and credentials will the
   router use? How will it recover valid time and administrative
@@ -103,6 +105,8 @@ Resolve each before implementing the affected part.
 
 Keep these ideas separate from the first working LAN.
 
+- Dedicated recovery on port 7 and dynamic workstation VLANs using
+  wired 802.1X. Wi-Fi authentication remains a separate decision.
 - Tailscale routing, remote permissions and client DNS. Reuse local
   URLs remotely without granting Trusted access automatically.
   Separate policy and state in `infrastructure/network/tailscale/`
@@ -125,7 +129,7 @@ Run disruptive cases in a safe test environment. Keep the results,
 revision and any unverified behaviour with this work item.
 
 - [ ] [Rebuild offline and retry an interrupted run](recovery.md#prove-the-rebuild).
-- [ ] [Switch operating systems and exercise recovery access](access.md#test-the-workstation-and-recovery-ports).
+- [ ] [Check Trusted access and recovery on port 3](access.md#test-the-workstation-port).
 - [ ] [Check permitted and denied connections](access.md#test-the-policy).
 - [ ] [Verify addressing, DNS, time and certificate renewal](services.md#test-the-services).
 - [ ] [Check monitoring and performance under load](services.md#test-monitoring-and-prioritisation).
