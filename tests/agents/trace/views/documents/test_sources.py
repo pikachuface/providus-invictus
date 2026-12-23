@@ -1,7 +1,7 @@
 from unittest import TestCase
 
-from tests.agents.trace.rendering.page import load_report
-from tools.agents.trace.rendering.page import render_report
+from tests.agents.trace.views.documents.page import load_report
+from tools.agents.trace.views.documents.page import render_report
 
 
 class SourcesTests(TestCase):

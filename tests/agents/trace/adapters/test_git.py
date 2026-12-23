@@ -102,3 +102,18 @@ class GitTests(Trial):
                     '<b>+    return len(order.parcels)</b>',
                     target.read_text(),
                 )
+
+    def test_context_line(self):
+        """Changes - Identify the change pointing at context"""
+        context = dict(self.selected, id="context", line=1)
+        self.data["changes"].append(context)
+
+        result = self.select()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(
+            result.stderr,
+            "Trace failed. Change 2. "
+            "Select a changed line on the chosen side.\n",
+        )
+        self.assertFalse(self.output.exists())

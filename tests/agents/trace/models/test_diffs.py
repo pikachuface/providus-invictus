@@ -1,6 +1,19 @@
 import json
+from unittest import TestCase
 
 from tests.agents.trace.fixtures.trial import Trial
+from tools.agents.trace.models.diffs import selected_hunk
+
+
+class SelectedHunkTests(TestCase):
+    def test_excludes_following_hunk(self):
+        """Selection - Stop at the next hunk header"""
+        first = "@@ -1 +1 @@\n-old\n+new\n"
+        following = "@@ -9 +9 @@\n-other\n+unrelated\n"
+        patch = (first + following).encode()
+
+        result = selected_hunk(patch, side="new", line=1)
+        self.assertEqual(result, first)
 
 
 class DiffTests(Trial):

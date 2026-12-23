@@ -249,8 +249,37 @@ The retained `usage` object adds `total`, `last`, `counted` and
 `reason`. A null `counted` means unattributed. Individual samples
 do not establish total PR consumption or cost.
 
-Run `./bin/run-tests tests/agents/trace` for the synthetic
-checks.
+## Run the Trace tests
+
+The full suite of synthetic tests still uses the same directory.
+
+```sh
+./bin/run-tests tests/agents/trace
+```
+
+If you run a subset, replace the old directories under
+`tests/agents/trace/` with the ones below. Pass each new path
+as a separate argument. The replacements for `evidence` and
+`selection` also run related tests.
+
+| Old directory | New directories |
+| --- | --- |
+| `evidence` | `models`, `execution` |
+| `selection` | `adapters`, `models`, `execution` |
+| `rendering` | `views/documents` |
+
+### For example
+
+You’re changing how the report restores the selected diff when
+you clear the search box. Edit [`views/documents/report.js`][script]
+and check [`test_report.py`][filter] in the matching test directory.
+The filter simulation needs Node.js.
+
+```sh
+./bin/run-tests tests/agents/trace/views/documents
+```
 
 [example]: ../../../tests/agents/trace/fixtures/report.json
 [activity]: ../../../tests/agents/trace/fixtures/activity.json
+[script]: views/documents/report.js
+[filter]: ../../../tests/agents/trace/views/documents/test_report.py
