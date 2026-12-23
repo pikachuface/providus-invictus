@@ -18,76 +18,112 @@ run "home_manifests" {
 run "missing_dynamic_range" {
   command = plan
   module { source = "./tests/manifests" }
+
+  # Leave dynamic DHCP enabled on Guests but remove its range.
   variables {
-    fields = { guests = { dhcp_range = null } }
+    fields = {
+      guests = { dhcp_range = null }
+    }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "null_start" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
-      guests = { dhcp_range = { start = null, end = "10.10.20.254" } }
+      guests = {
+        dhcp_range = {
+          start = null
+          end   = "10.10.20.254"
+        }
+      }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "null_end" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
-      guests = { dhcp_range = { start = "10.10.20.100", end = null } }
+      guests = {
+        dhcp_range = {
+          start = "10.10.20.100"
+          end   = null
+        }
+      }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "malformed_subnet" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
-    fields = { guests = { subnet = "invalid/24" } }
+    fields = {
+      guests = { subnet = "invalid/24" }
+    }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "gateway_outside_subnet" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
-    fields = { guests = { gateway = "10.10.90.1" } }
+    fields = {
+      guests = { gateway = "10.10.90.1" }
+    }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "duplicate_id" {
   command = plan
   module { source = "./tests/manifests" }
+
+  # Personal already uses VLAN 10.
   variables {
-    fields = { guests = { vlan_id = 10 } }
+    fields = {
+      guests = { vlan_id = 10 }
+    }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "swapped_roles" {
   command = plan
   module { source = "./tests/manifests" }
+
+  # Both files are valid and the IDs stay unique after the swap.
   variables {
     files = {
       trusted  = "personal"
       personal = "trusted"
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "reversed_pool" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
       work = {
@@ -98,12 +134,14 @@ run "reversed_pool" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "pool_includes_gateway" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
       work = {
@@ -114,12 +152,15 @@ run "pool_includes_gateway" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "reservations_only" {
   command = plan
   module { source = "./tests/manifests" }
+
+  # Trusted allows reservations only, even with a valid pool.
   variables {
     fields = {
       trusted = {
@@ -131,12 +172,15 @@ run "reservations_only" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "pool_overlaps_reservation" {
   command = plan
   module { source = "./tests/manifests" }
+
+  # The 3D printer already has a reservation at the pool's start.
   variables {
     fields = {
       home-automation = {
@@ -147,12 +191,14 @@ run "pool_overlaps_reservation" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "duplicate_device_address" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
       servers = {
@@ -169,12 +215,14 @@ run "duplicate_device_address" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "reservation_without_mac" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
       personal = {
@@ -187,12 +235,14 @@ run "reservation_without_mac" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "null_device_address" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
       home-automation = {
@@ -206,12 +256,14 @@ run "null_device_address" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "null_assignment" {
   command = plan
   module { source = "./tests/manifests" }
+
   variables {
     fields = {
       management = {
@@ -224,12 +276,15 @@ run "null_assignment" {
       }
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
 
 run "distinct_lease_macs" {
   command = plan
   module { source = "./tests/manifests" }
+
+  # Give two Home Automation reservations distinct MAC addresses.
   variables {
     lease_macs = {
       "10.10.30.70"  = "02:00:00:00:00:ab"
@@ -241,11 +296,14 @@ run "distinct_lease_macs" {
 run "duplicate_lease_mac" {
   command = plan
   module { source = "./tests/manifests" }
+
+  # Changing the case of the last octet keeps the same MAC.
   variables {
     lease_macs = {
       "10.10.30.70"  = "02:00:00:00:00:ab"
       "10.10.30.100" = "02:00:00:00:00:AB"
     }
   }
+
   expect_failures = [output.vlan_validation]
 }
