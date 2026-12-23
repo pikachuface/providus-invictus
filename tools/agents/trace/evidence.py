@@ -84,6 +84,9 @@ def retained(entry, observed=None, timestamp=None):
     if entry["disclosure"] != "unavailable":
         names += " record_sha256"
     fields({"timestamp": None, **entry}, names)
+    if observed is None:
+        require(entry.get("timestamp") is None,
+                "Omit timestamps for withheld or unavailable data.")
     return {
         "id": entry["id"],
         "origin": entry["origin"],
@@ -107,7 +110,7 @@ def match(entry, raw, thread):
                 "Record fingerprint mismatch.")
         disclosure = entry["disclosure"]
         if disclosure == "withheld":
-            return retained(entry, timestamp=entry.get("timestamp"))
+            return retained(entry)
 
         record = read_json(raw)
         require(record["type"] == "response_item",

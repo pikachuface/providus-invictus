@@ -54,6 +54,10 @@ class CommandTests(Trial):
         """Regeneration - Verify the hunk and the selected line"""
         for field, value in [
             ("diff", self.change["diff"].replace("len", "sum")),
+            ("parent", "4" * 40),
+            ("revision", "5" * 40),
+            ("path", "other.py"),
+            ("side", "old"),
             ("line", 1234),
             ("line", 1),
         ]:
@@ -76,6 +80,59 @@ class CommandTests(Trial):
                 self.output.write_text(json.dumps(self.report))
                 target = self.directory / f"{observed}.html"
 
+                result = self.run_trace("render", self.output, target)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(target.exists())
+
+    def test_move_within_hunk(self):
+        """Regeneration - A second addition is a different target"""
+        code = (
+            b"def count(order):\n"
+            b"    parcels = order.parcels\n"
+            b"    return len(parcels)\n"
+        )
+        self.data["head"] = self.snapshot(code, self.base)
+        self.selected["revision"] = self.data["head"]
+        report = self.accepted()
+        change = report["changes"][0]
+        self.assertIn("+    return len(parcels)", change["diff"])
+
+        change["line"] = 3
+        self.output.write_text(json.dumps(report))
+        target = self.directory / "moved.html"
+        result = self.run_trace("render", self.output, target)
+        self.assertIn("diff fingerprint mismatch", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(target.exists())
+
+    def test_invented_times(self):
+        """Gaps - Reject invented times in cases and reports"""
+        entry = self.entries[0]
+        entry.update(text="", focus="")
+        for disclosure in ("withheld", "unavailable"):
+            entry["disclosure"] = disclosure
+            if disclosure == "unavailable":
+                entry["line"] = None
+                del entry["record_sha256"]
+
+            with self.subTest(disclosure=disclosure, action="select"):
+                self.output = self.directory / f"{disclosure}.json"
+                entry["timestamp"] = "2026-03-01T10:00:00Z"
+                self.rejected()
+
+            with self.subTest(disclosure=disclosure, action="render"):
+                self.output = self.directory / f"{disclosure}-ok.json"
+                del entry["timestamp"]
+                report = self.accepted()
+                record = report["observations"][0]
+                self.assertIsNone(record["timestamp"])
+                valid = self.directory / f"{disclosure}-ok.html"
+                result = self.run_trace("render", self.output, valid)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+                record["timestamp"] = "2026-03-01T10:00:00Z"
+                self.output.write_text(json.dumps(report))
+                target = self.directory / f"{disclosure}.html"
                 result = self.run_trace("render", self.output, target)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(target.exists())

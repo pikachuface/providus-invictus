@@ -1,8 +1,8 @@
 {
   "title": "Explain the parcel count",
   "repository": "example/shop",
-  "base": "1111111111111111111111111111111111111111",
-  "head": "3333333333333333333333333333333333333333",
+  "base": "be37e35a91567b28f0b28838f8eb776715299b1b",
+  "head": "c757dd705cb379bf49eeda00620e1fa22798e959",
   "limitations": [
     "Discovery incomplete. No deployment evidence."
   ],
@@ -72,8 +72,8 @@
     {
       "id": "count",
       "title": "Count parcels per order",
-      "revision": "3333333333333333333333333333333333333333",
-      "parent": "2222222222222222222222222222222222222222",
+      "revision": "c757dd705cb379bf49eeda00620e1fa22798e959",
+      "parent": "be37e35a91567b28f0b28838f8eb776715299b1b",
       "path": "shipping.py",
       "side": "new",
       "line": 2,
@@ -101,7 +101,7 @@
           "uncertainty": "No owner approval recorded."
         }
       ],
-      "diff_sha256": "c71ecf17d20d85088df04612d0986c33a7bc1051d07a564bdae94acae76b47eb"
+      "diff_sha256": "88cda0450f0349edf87bad0dd73b5a50cb24f2ecfbf7ae3566ca062ab8f300f9"
     }
   ]
 }

@@ -58,7 +58,7 @@ Order alone establishes no chronology.
    `record_sha256`. Use the lowercase SHA-256 of exactly one raw
    JSONL line without its LF or CRLF. Count physical lines from 1.
    Only use original fingerprints you have permission to record.
-   Omit `timestamp` to take it from the selected record.
+   For visible passages, omit `timestamp` to use the record time.
 4. Omit `parent`, `diff` and `diff_sha256` from each change. Set
    `revision` to a full single-parent commit ID after the base and
    on the way to the head. Set `path` relative to the repository
@@ -101,11 +101,19 @@ Use `disclosure` to indicate what the reader can see.
 - **unavailable** also uses empty strings. Set `line` to `null`
   and omit `record_sha256`.
 
+For withheld and unavailable observations, omit `timestamp` in
+the case or set it to `null`. Retained evidence always includes
+`"timestamp": null` for these records. Both commands reject
+non-null timestamps for them.
+
 Only selected lines are decoded. The retained report replaces the
 original fingerprint with one of the passage, or `null` when no
 text is available. Source paths stay in the case. Rendering
 checks both the passage and diff fingerprints for accidental
-changes and verifies that the selected line changed.
+changes and verifies that the selected line changed. The diff
+fingerprint covers the revision, parent, path, side, line and
+hunk together. Moving to another change in the same hunk
+requires a new selection.
 
 `kind` is the case author's description. Selection derives
 `observed` from the record as `user message`, `assistant message`,

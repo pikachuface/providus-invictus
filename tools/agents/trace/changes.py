@@ -1,5 +1,6 @@
 """Find a changed line in a pinned commit without a checkout."""
 
+import json
 import os
 import re
 import subprocess
@@ -92,6 +93,20 @@ def selected_hunk(patch, side, line):
     raise Invalid("Select a changed line on the chosen side.")
 
 
+def diff_fingerprint(change):
+    # JSON keeps field boundaries even when the path or diff contains
+    # punctuation, quotes or line breaks.
+    selection = [
+        change["revision"],
+        change["parent"],
+        change["path"],
+        change["side"],
+        change["line"],
+        change["diff"],
+    ]
+    return digest(json.dumps(selection, separators=(",", ":")))
+
+
 def attach_diff(change, base, head):
     validate_anchor(change)
     commit = change["revision"]
@@ -132,7 +147,7 @@ def attach_diff(change, base, head):
     change["diff"] = selected_hunk(
         patch, change["side"], change["line"]
     )
-    change["diff_sha256"] = digest(change["diff"])
+    change["diff_sha256"] = diff_fingerprint(change)
 
 
 def attach_diffs(case):

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from .changes import contains_change
+from .changes import contains_change, diff_fingerprint
 from .validation import (
     digest,
     fields,
@@ -46,8 +46,6 @@ def validate_observation(entry, sessions, observations):
         "uncertain",
     )
     require(entry["provenance"] in provenance, "Unknown provenance.")
-    if entry["timestamp"] is not None:
-        datetime.fromisoformat(text(entry["timestamp"]))
 
     disclosure = entry["disclosure"]
     if disclosure != "unavailable":
@@ -58,10 +56,13 @@ def validate_observation(entry, sessions, observations):
     if disclosure in ("unavailable", "withheld"):
         require(entry["text"] == entry["focus"] == "" and
                 entry["text_sha256"] is None and
-                entry["observed"] is None,
+                entry["observed"] is None and
+                entry["timestamp"] is None,
                 "Omit withheld or unavailable content.")
         return
 
+    if entry["timestamp"] is not None:
+        datetime.fromisoformat(text(entry["timestamp"]))
     require(disclosure in ("complete", "excerpt", "redacted"),
             "Unknown disclosure.")
     messages = ("user message", "assistant message")
@@ -88,7 +89,7 @@ def validate_change(change, observations):
     revision(change["parent"])
     text(change["title"])
     diff = text(change["diff"])
-    require(digest(diff) == change["diff_sha256"],
+    require(diff_fingerprint(change) == change["diff_sha256"],
             "Retained diff fingerprint mismatch.")
     require(contains_change(diff, change["side"], change["line"]),
             "The selected change is missing from this hunk.")
