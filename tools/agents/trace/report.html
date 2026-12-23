@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="
+  default-src 'none'; base-uri 'none'; form-action 'none';
+  style-src 'sha256-$style_hash'; script-src 'sha256-$script_hash'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changes · $title</title>
+<style>$style</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="eyebrow">Offline review</div>
+    <strong>$title</strong>
+  </div>
+  <div>
+    $repository<br>
+    <code>$base..$head</code>
+  </div>
+  <details>
+    <summary>Scope and limitations</summary>
+    $coverage
+  </details>
+</header>
+<div class="workspace">
+  <nav aria-label="Changes">
+    <div class="row">
+      <h1>Changes</h1>
+      <output for="search" aria-live="polite"></output>
+    </div>
+    <label for="search">Filter files, diffs and evidence</label>
+    <input id="search" type="search" autocomplete="off"
+           spellcheck="false">
+    <div class="list">$navigation</div>
+    <p hidden>No matches. Clear the filter to see all changes.</p>
+  </nav>
+  <main>
+    <noscript>Enable JavaScript to navigate this report.</noscript>
+    $changes
+  </main>
+</div>
+$dialogs
+<script>$script</script>
+</body>
+</html>
