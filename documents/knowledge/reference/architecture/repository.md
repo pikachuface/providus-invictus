@@ -25,7 +25,7 @@ show where future files would go.
 | What do you need? | Start here |
 | --- | --- |
 | The story behind Magnum Opus | [README.md][story] |
-| Guides, decisions and work items | [documents/][docs] |
+| Work, knowledge and records | [documents/][docs] |
 | The home network configuration | [infrastructure/][infra] |
 | Encrypted settings | [secrets/][secrets] |
 | Command launchers | [bin/][bin] |
