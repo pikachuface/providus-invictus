@@ -16,13 +16,14 @@ Edit a rule once and see exactly which roles receive it.
 
 ## Scope
 
-Use AI-Rulez to select local instructions for each role. Keep
-facts, draft proposals and individual work requests separate.
-Starting agents remains a separate step.
+Use AI-Rulez to select local instructions for **11 briefs**, one
+per role. Keep facts, draft proposals and individual work requests
+separate. Starting agents remains a separate step.
 
 ## Review
 
-[Rebuild the briefs][guide] and compare them with the sources.
+[Rebuild the briefs][guide] and [check each one][check] against
+its sources.
 
 - [x] Add a document and change its roles without editing TOML.
 - [x] Give each architect its own guide and omit coding examples.
@@ -31,6 +32,9 @@ Starting agents remains a separate step.
 - [x] Preserve previous briefs when an input directory is missing.
 - [x] Report invalid filenames, YAML and broken local links.
 - [x] Give both architects the verification handoff.
-- [ ] Review the six briefs and approve the role assignments.
+- [ ] Have the owner review all 11 briefs and approve the role
+      assignments.
 
 [guide]: ../../../../../guides/development/agent-instructions.md
+[check]:
+ ../../../../../guides/development/agent-instructions.md#check-a-brief
