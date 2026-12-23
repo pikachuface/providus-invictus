@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+# Keep Git in the caller's repository and its files off sys.path.
+trace="${0%/*}/../tools/agents/trace"
+exec python3 -I -S -B -- "$trace/__main__.py" "$@"
