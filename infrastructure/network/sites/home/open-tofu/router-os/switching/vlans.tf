@@ -7,7 +7,10 @@ locals {
 
   tagged_ports_by_vlan = {
     # Personal
-    (var.vlan_ids.personal) = [local.bridge]
+    (var.vlan_ids.personal) = [
+      local.bridge,
+      local.access_point,
+    ]
 
     # Guest
     (var.vlan_ids.guests) = [

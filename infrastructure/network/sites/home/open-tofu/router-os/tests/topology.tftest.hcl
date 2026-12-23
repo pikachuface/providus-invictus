@@ -108,40 +108,54 @@ run "bridge" {
     error_message = "Check VLAN and ingress filtering."
   }
 
+  # The following note predates the switch to tagged AP traffic.
   # Current AP exception only. Replace port 2's PVID check with
   # a tagged-only admission check after the AP transition.
   assert {
     condition = {
       for port in routeros_interface_bridge_port.lan :
-      port.interface => tonumber(port.pvid)
+      port.interface => port.frame_types
       } == {
-      port_2_access_point         = 10
+      port_2_access_point = "admit-only-vlan-tagged"
+      port_3_personal_workstation = (
+        "admit-only-untagged-and-priority-tagged"
+      )
+      port_4_proxmox_server = "admit-all"
+      port_8_work_laptop = (
+        "admit-only-untagged-and-priority-tagged"
+      )
+    }
+    error_message = "Check LAN ports and frame types. Exclude WAN."
+  }
+
+  assert {
+    condition = {
+      for port in routeros_interface_bridge_port.lan :
+      port.interface => tonumber(port.pvid)
+      if port.frame_types != "admit-only-vlan-tagged"
+      } == {
       port_3_personal_workstation = 90
       port_4_proxmox_server       = 99
       port_8_work_laptop          = 50
     }
-    error_message = "Check LAN membership and PVIDs. Exclude WAN."
+    error_message = "Check PVIDs on ports accepting untagged traffic."
   }
 
   assert {
     condition = alltrue([
-      for port in routeros_interface_bridge_port.lan :
-      port.frame_types == (
-        contains([90, 50], tonumber(port.pvid))
-        ? "admit-only-untagged-and-priority-tagged"
-        : "admit-all"
-      )
+      for entry in routeros_interface_bridge_vlan.lan :
+      entry.bridge == output.bridge_name &&
+      length(coalesce(entry.untagged, [])) == 0
     ])
-    error_message = "Only the AP and Proxmox currently accept tags."
+    error_message = "Check LAN bridge and explicit untagged ports."
   }
 
   assert {
     condition = {
       for entry in routeros_interface_bridge_vlan.lan :
       tostring(one(entry.vlan_ids)) => toset(entry.tagged)
-      if entry.bridge == output.bridge_name
       } == {
-      "10" = toset(["switch-bridge"])
+      "10" = toset(["switch-bridge", "port_2_access_point"])
       "20" = toset(["switch-bridge", "port_2_access_point"])
       "30" = toset([
         "switch-bridge",
