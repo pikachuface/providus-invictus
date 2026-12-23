@@ -4,10 +4,14 @@
 .nh
 .ad l
 .SH NAME
-run\-tests.sh \- run local project tests
+run\-tests, run\-tests.sh \- run local project tests
 .SH SYNOPSIS
+.B bin/run\-tests
+[DIRECTORY ...] | \-\-self\-test | \-\-mock\-test | \-h | \-\-help
+.br
 .B tests/run\-tests.sh
 [DIRECTORY ...] | \-\-self\-test | \-\-mock\-test | \-h | \-\-help
+.br
 .SH DESCRIPTION
 Run test_*.py files with Python 3.9 or later.
 Choose directories under tests/ from the repository root. Run each

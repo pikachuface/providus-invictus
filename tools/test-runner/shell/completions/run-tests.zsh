@@ -50,4 +50,4 @@ _complete_run_tests() {
     done
     compadd -S / -- "${matches[@]}"
 }
-compdef _complete_run_tests run-tests.sh
+compdef _complete_run_tests run-tests run-tests.sh

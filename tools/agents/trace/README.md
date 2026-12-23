@@ -1,7 +1,13 @@
 # Trace a reviewed change
 
-Use Python 3.13.16 and local Git on Linux. Run from the repository
-root. Open the resulting HTML directly in Firefox.
+On Linux, use `/bin/sh` and Python 3.13.16 as `python3` on your
+`PATH`. Selection also needs local Git. Run these examples from
+the Trace checkout root. Open the HTML directly in Firefox.
+
+Run `./bin/trace --help` or `./bin/trace -h` for both commands.
+The launcher loads Trace from its own checkout and ignores
+`PYTHONPATH`. From the checkout root you can still use
+`python3 -m tools.agents.trace` in place of `./bin/trace`.
 
 Try the [synthetic report][example] without a checkout of the
 example project or any session files. If the directory already
@@ -10,27 +16,40 @@ leaves existing permissions alone.
 
 ```sh
 mkdir -p -m 700 .local/trace
-python3 -m tools.agents.trace render \
+./bin/trace render \
   tests/agents/trace/fixtures/report.json .local/trace/example.html
 ```
 
 ## Generate a private report
 
-Keep the case and evidence in a private local directory with mode
-`0700`. Keep the case file at `0600`. Git ignores `.local/`, but
-that alone gives no privacy. Review passages, labels, identities,
-timestamps and **the entire selected Git hunk** before inclusion.
+For a review of this checkout, the commands below use the
+private `.local/trace` directory you created above. Keep its mode
+at `0700` and the case file at `0600`.
+
+This checkout's `.gitignore` covers `.local/` at its root.
+In another repository, `git add` can stage files in `.local/`
+even at `0600`. Keep the case, session files, evidence and HTML
+report in a private directory **outside that working tree**.
+Use absolute paths for all four.
+
+Review passages, labels, identities, timestamps and **the entire
+selected Git hunk** before inclusion.
 Omit secrets, private reasoning, hidden instructions, unrelated
 work, transport details and unnecessary environment data. The
 tool checks the selection mechanically. It cannot decide which
 text is safe to disclose.
 
 ```sh
-python3 -m tools.agents.trace select \
+./bin/trace select \
   .local/trace/case.json .local/trace/evidence.json
-python3 -m tools.agents.trace render \
+./bin/trace render \
   .local/trace/evidence.json .local/trace/report.html
 ```
+
+To select changes in another repository, run the launcher by
+its full path from that repository's root. Both commands resolve
+relative arguments from your working directory. Session paths
+in the case stay relative to the case file.
 
 Each command creates a new file at `0600`. **Keep the evidence**
 to regenerate the HTML with `render` alone. Choose a fresh output
@@ -230,7 +249,7 @@ The retained `usage` object adds `total`, `last`, `counted` and
 `reason`. A null `counted` means unattributed. Individual samples
 do not establish total PR consumption or cost.
 
-Run `tests/run-tests.sh tests/agents/trace` for the synthetic
+Run `./bin/run-tests tests/agents/trace` for the synthetic
 checks.
 
 [example]: ../../../tests/agents/trace/fixtures/report.json

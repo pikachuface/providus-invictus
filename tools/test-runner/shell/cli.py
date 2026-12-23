@@ -10,6 +10,8 @@ from textwrap import fill
 from discovery.paths import FIXTURE_FOLDERS, REPORT
 from discovery.paths import REPOSITORY, SELF_TESTS, TESTS
 
+LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
+LAUNCHER_NAMES = tuple(posixpath.basename(path) for path in LAUNCHERS)
 MANUAL = "tools/test-runner/shell/run-tests.1"
 REGENERATE = "PYTHONPATH=tools/test-runner python3 -B -m shell.cli"
 
@@ -44,7 +46,8 @@ EXIT_STATUS = (
 def launcher_commands() -> tuple[str, str]:
     # Keep the caller's spelling even after changing directories.
     launcher = os.environ.get("TEST_RUNNER_LAUNCHER", "")
-    if launcher.endswith(".sh"):
+    name = posixpath.basename(launcher)
+    if name in LAUNCHER_NAMES or name.endswith(".sh"):
         if "/" not in launcher:
             launcher = "./" + launcher
         folder = posixpath.dirname(launcher)
@@ -151,6 +154,7 @@ def man_text(text: str) -> str:
 
 
 def render_man_page() -> str:
+    names = ", ".join(LAUNCHER_NAMES)
     lines = [
         r'.\" Regenerate from the repository root with',
         rf'.\" {REGENERATE}',
@@ -158,10 +162,13 @@ def render_man_page() -> str:
         ".nh",
         ".ad l",
         ".SH NAME",
-        r"run\-tests.sh \- run local project tests",
+        man_text(f"{names} - run local project tests"),
         ".SH SYNOPSIS",
-        r".B tests/run\-tests.sh",
-        man_text(USAGE),
+    ]
+    for launcher in LAUNCHERS:
+        lines.extend([".B " + man_text(launcher), man_text(USAGE)])
+        lines.append(".br")
+    lines.extend([
         ".SH DESCRIPTION",
         man_text(DESCRIPTION),
         man_text(DIRECTORIES),
@@ -169,7 +176,7 @@ def render_man_page() -> str:
         man_text(DISCOVERY),
         ".SH OPTIONS",
         man_text(MODE_RULE),
-    ]
+    ])
     for mode, help_text in MODES.items():
         lines.extend([".TP", ".B " + man_text(mode)])
         lines.append(man_text(help_text))
@@ -187,7 +194,7 @@ def render_completions() -> dict[str, str]:
     from shell.completion import completion_files
 
     flags = {**MODES, **dict.fromkeys(HELP_FLAGS, HELP_TEXT)}
-    return completion_files(flags, REGENERATE)
+    return completion_files(flags, REGENERATE, LAUNCHER_NAMES)
 
 
 if __name__ == "__main__":

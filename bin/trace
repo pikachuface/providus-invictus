@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+case "$0" in
+    */*) launcher_dir=${0%/*} ;;
+    *)   launcher_dir=. ;;
+esac
+
+# Keep Git in the caller's repository and its files off sys.path.
+trace="$launcher_dir/../tools/agents/trace"
+exec python3 -I -S -B -- "$trace/__main__.py" "$@"

@@ -48,4 +48,5 @@ _complete_run_tests() {
     done
     COMPREPLY+=("${matches[@]}")
 }
-complete -o filenames -o nospace -F _complete_run_tests run-tests.sh
+complete -o filenames -o nospace -F _complete_run_tests \
+    run-tests run-tests.sh

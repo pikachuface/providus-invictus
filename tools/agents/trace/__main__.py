@@ -5,13 +5,22 @@ import os
 import sys
 from pathlib import Path
 
-from .evidence.fields import Invalid, read_json
-from .evidence.validation import validate
-
-
-USAGE = """Usage: python3 -m tools.agents.trace
+if __package__:
+    USAGE = """Usage: python3 -m tools.agents.trace
     select CASE.json EVIDENCE.json
     render EVIDENCE.json REPORT.html"""
+else:
+    # Find tools.agents.trace without importing from the caller.
+    checkout_root = Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(checkout_root))
+    __package__ = "tools.agents.trace"
+    USAGE = """Usage: ./bin/trace select CASE.json EVIDENCE.json
+       ./bin/trace render EVIDENCE.json REPORT.html
+
+Use the full path to the launcher from outside its checkout."""
+
+from .evidence.fields import Invalid, read_json
+from .evidence.validation import validate
 
 
 def write_private(path, content):

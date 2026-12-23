@@ -15,17 +15,20 @@ Choose a suite and check which tests ran in your checkout.
 
 ## Choose what to run
 
-The [launcher] needs `/bin/sh` and Python 3.9 or later. Run these
-commands from the repository root. **Execute the launcher** as
-shown. Sourcing it can replace your current shell with the runner.
+The [launcher] needs `/bin/sh` and Python 3.9 or later on your
+`PATH` as `python3`. Run these commands from the repository root.
+**Execute the launcher** as shown. Sourcing it can replace your
+current shell with the runner.
 
 | What do you want to check? | Command |
 | --- | --- |
-| All project tests | `./tests/run-tests.sh` |
-| The runner itself | `./tests/run-tests.sh --self-test` |
-| Simulated results | `./tests/run-tests.sh --mock-test` |
-| Options and exit codes | `./tests/run-tests.sh --help` or `-h` |
+| All project tests | `./bin/run-tests` |
+| The runner itself | `./bin/run-tests --self-test` |
+| Simulated results | `./bin/run-tests --mock-test` |
+| Options and exit codes | `./bin/run-tests --help` or `-h` |
 
+The [original launcher] `./tests/run-tests.sh` still accepts the
+same arguments. Both launchers run tests from the repository root.
 Read the manual with `man ./tools/test-runner/shell/run-tests.1`.
 
 Use `--self-test` or `--mock-test` alone. Both leave the project
@@ -43,7 +46,7 @@ It skips `expected/`, `simulation/`, `__pycache__/` and
 > *Why do I see ZERO TESTS when I can see test files?*
 
 If the checkout only has runner self-tests, the default project
-selection is empty. Run `./tests/run-tests.sh --self-test` to
+selection is empty. Run `./bin/run-tests --self-test` to
 check the runner.
 
 The launcher sets `PYTHONPYCACHEPREFIX` to this checkout’s
@@ -85,13 +88,13 @@ output.
 
 ```sh
 mkdir -p .cache/test-runner
-./tests/run-tests.sh --self-test 2> .cache/test-runner/progress.log
+./bin/run-tests --self-test 2> .cache/test-runner/progress.log
 ```
 
 ## Enable Tab completion
 
 **Source the completion script** for your shell to enable
-suggestions in the current session.
+suggestions for both launchers in the current session.
 
 **Zsh**
 
@@ -105,8 +108,16 @@ source ./tools/test-runner/shell/completions/run-tests.zsh
 source ./tools/test-runner/shell/completions/run-tests.bash
 ```
 
-Type `./tests/run-tests.sh --mo` and press **Tab** to complete
+Type `./bin/run-tests --mo` and press **Tab** to complete
 `--mock-test`. Use `tests/` to browse project directories.
+
+If the launcher path contains spaces, escape each one with a
+backslash for **Tab** completion. For example, type
+`/tmp/my\ checkout/bin/run-tests --mo` and press **Tab**.
+If you quote the whole path, the command still runs. Bash and
+Zsh may still complete filenames, but they won’t offer the
+runner’s suggestions for flags and test directories.
+
 After switching worktrees, source the script again from the
 new root. Suggestions come from the checkout you last sourced.
 
@@ -147,8 +158,8 @@ class ReportTests(Scenario):
             self.assertEqual(0, len(results))
 ```
 
-Run `./tests/run-tests.sh tests/reports` from the root or
-`./run-tests.sh tests/reports` from `tests/`. Look for
+Run `./bin/run-tests tests/reports` from the root or
+`../bin/run-tests tests/reports` from `tests/`. Look for
 `Reports - Empty report - Contains no results` with both steps
 marked `OK`.
 
@@ -165,10 +176,11 @@ the manual and both completion scripts from the repository root.
 PYTHONPATH=tools/test-runner python3 -B -m shell.cli
 ```
 
-Run `./tests/run-tests.sh --self-test` to check that the files
+Run `./bin/run-tests --self-test` to check that the files
 match the command definitions.
 
 [update]: #update-the-manual-and-completions
-[launcher]: ../../../tests/run-tests.sh
+[launcher]: ../../../bin/run-tests
+[original launcher]: ../../../tests/run-tests.sh
 [self]: ../../../tests/test-runner/
 [cli]: ../../../tools/test-runner/shell/cli.py
