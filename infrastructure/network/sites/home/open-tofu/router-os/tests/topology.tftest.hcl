@@ -1,0 +1,194 @@
+mock_provider "routeros" {}
+
+variables {
+  wan_ip_configuration = {
+    address_cidr = "192.0.2.2/24"
+    gateway      = "192.0.2.1"
+  }
+
+  vlan_ids = {
+    for name in yamldecode(file("tests/vlan-names.yaml")) :
+    name => yamldecode(file("../../vlans/${name}.yaml")).vlan_id
+  }
+}
+
+run "home" {
+  command = plan
+
+  variables {
+    router_address  = "192.0.2.1"
+    router_ca_file  = "unused.pem"
+    router_username = "offline"
+  }
+
+  assert {
+    condition = (
+      module.switching.bridge_name == "switch-bridge" &&
+      module.switching.wan_interface_name == "port_1_wan"
+    )
+    error_message = "Routing needs the LAN bridge and WAN on port 1."
+  }
+
+  assert {
+    condition = (
+      toset(keys(local.vlan_ids)) ==
+      toset(yamldecode(file("tests/vlan-names.yaml")))
+    )
+    error_message = "Match tests/vlan-names.yaml to the root VLANs."
+  }
+
+  assert {
+    condition = local.vlan_gateway_cidrs == {
+      for name, id in local.vlan_ids : name => "10.10.${id}.1/24"
+    }
+    error_message = "Each VLAN needs its own .1 gateway with /24."
+  }
+
+  assert {
+    condition = alltrue([
+      for key, host in {
+        personal-workstation = ["trusted", "10.10.90.10", "dhcp"]
+
+        access-point   = ["management", "10.10.99.2", "dhcp"]
+        proxmox-server = ["management", "10.10.99.10", "static"]
+
+        vm-identity = ["servers", "10.10.40.10", "static"]
+        vm-proxmox-backup-server = [
+          "servers",
+          "10.10.40.11",
+          "static",
+        ]
+        vm-home-assistant = ["servers", "10.10.40.12", "dhcp"]
+        } : [
+        local.vlan_manifests[host[0]].devices[key].ip_address,
+        local.vlan_manifests[host[0]].devices[key].address_assignment,
+      ] == [host[1], host[2]]
+    ])
+    error_message = "Check WI-0004 host addresses and assignments."
+  }
+}
+
+# Inspect the actual resources inside switching without exporting
+# test data from the module. Use the same seven home manifests.
+run "bridge" {
+  command = plan
+  module { source = "./switching" }
+
+  assert {
+    condition = {
+      for port in routeros_interface_ethernet.ports :
+      port.factory_name => port.name if !port.disabled
+      } == {
+      ether1 = "port_1_wan"
+      ether2 = "port_2_access_point"
+      ether3 = "port_3_personal_workstation"
+      ether4 = "port_4_proxmox_server"
+      ether8 = "port_8_work_laptop"
+    }
+    error_message = "Check physical port assignments and spare ports."
+  }
+
+  assert {
+    condition = (
+      routeros_interface_ethernet.ports["port_7_unused"].disabled &&
+      routeros_interface_ethernet.ports["port_7_unused"].factory_name
+      == "ether7"
+    )
+    error_message = "Physical port 7 must stay disabled."
+  }
+
+  assert {
+    condition = (
+      routeros_interface_bridge.lan.vlan_filtering &&
+      alltrue([
+        for port in routeros_interface_bridge_port.lan :
+        port.ingress_filtering && port.bridge == output.bridge_name
+      ])
+    )
+    error_message = "Check VLAN and ingress filtering."
+  }
+
+  # Current AP exception only. Replace port 2's PVID check with
+  # a tagged-only admission check after the AP transition.
+  assert {
+    condition = {
+      for port in routeros_interface_bridge_port.lan :
+      port.interface => tonumber(port.pvid)
+      } == {
+      port_2_access_point         = 10
+      port_3_personal_workstation = 90
+      port_4_proxmox_server       = 99
+      port_8_work_laptop          = 50
+    }
+    error_message = "Check LAN membership and PVIDs. Exclude WAN."
+  }
+
+  assert {
+    condition = alltrue([
+      for port in routeros_interface_bridge_port.lan :
+      port.frame_types == (
+        contains([90, 50], tonumber(port.pvid))
+        ? "admit-only-untagged-and-priority-tagged"
+        : "admit-all"
+      )
+    ])
+    error_message = "Only the AP and Proxmox currently accept tags."
+  }
+
+  assert {
+    condition = {
+      for entry in routeros_interface_bridge_vlan.lan :
+      tostring(one(entry.vlan_ids)) => toset(entry.tagged)
+      if entry.bridge == output.bridge_name
+      } == {
+      "10" = toset(["switch-bridge"])
+      "20" = toset(["switch-bridge", "port_2_access_point"])
+      "30" = toset([
+        "switch-bridge",
+        "port_2_access_point",
+        "port_4_proxmox_server",
+      ])
+      "40" = toset(["switch-bridge", "port_4_proxmox_server"])
+      "50" = toset(["switch-bridge", "port_2_access_point"])
+      "90" = toset(["switch-bridge"])
+      "99" = toset(["switch-bridge", "port_2_access_point"])
+    }
+    error_message = "Check bridge, AP and Proxmox tagged membership."
+  }
+}
+
+run "routing" {
+  command = plan
+  module { source = "./routing" }
+
+  variables {
+    bridge_name        = "switch-bridge"
+    wan_interface_name = "port_1_wan"
+    vlan_gateway_cidrs = {
+      for name in yamldecode(file("tests/vlan-names.yaml")) :
+      name =>
+      "${yamldecode(file("../../vlans/${name}.yaml")).gateway}/24"
+    }
+  }
+
+  assert {
+    condition = {
+      for name, vlan in routeros_interface_vlan.lan :
+      name => tonumber(vlan.vlan_id)
+      if vlan.interface == var.bridge_name &&
+      vlan.name == "vlan-${name}"
+    } == { for name, id in var.vlan_ids : name => id }
+    error_message = "Check VLAN names, IDs and parent bridge."
+  }
+
+  assert {
+    condition = {
+      for gateway in routeros_ip_address.vlan_gateway :
+      gateway.interface => gateway.address
+      } == {
+      for name, id in var.vlan_ids :
+      "vlan-${name}" => "10.10.${id}.1/24"
+    }
+    error_message = "Each VLAN interface needs its own .1/24 address."
+  }
+}
