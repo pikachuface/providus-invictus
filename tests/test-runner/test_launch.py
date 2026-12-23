@@ -29,6 +29,7 @@ class NetworkTests(unittest.TestCase):
 """
 
 IMPORT_TRAP = 'raise RuntimeError("Simulated import failure")'
+LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
 
 
 class LauncherTests(unittest.TestCase):
@@ -70,22 +71,73 @@ class LauncherTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def run_shell(self, *arguments):
-        source = Path(__file__).resolve().parents[1] / "run-tests.sh"
-        launcher = self.project / "tests/run-tests.sh"
-        shutil.copy(source, launcher)
+    def run_shell(self, *arguments, launcher="tests/run-tests.sh"):
+        repository = Path(__file__).resolve().parents[2]
+        destination = self.project / launcher
+        destination.parent.mkdir(exist_ok=True)
+        shutil.copy(repository / launcher, destination)
 
         environment = os.environ.copy()
         environment.pop("PYTHONDONTWRITEBYTECODE", None)
         environment["PYTHONPYCACHEPREFIX"] = str(self.other_cache)
 
         return subprocess.run(
-            [launcher, *arguments],
+            [destination, *arguments],
             cwd=self.outside,
             env=environment,
             capture_output=True,
             encoding="utf-8",
         )
+
+    def test_shell_help_and_usage(self):
+        """Shell help - Names the command without running tests"""
+        self.write("tests/test_trap.py", IMPORT_TRAP)
+
+        for launcher in LAUNCHERS:
+            usage = f"usage: '{self.project / launcher}'"
+            for flag in ("-h", "--help"):
+                with self.subTest(launcher=launcher, flag=flag):
+                    run = self.run_shell(flag, launcher=launcher)
+                    self.assertEqual(0, run.returncode, run.stderr)
+                    self.assertIn(usage, run.stdout)
+                    self.assertFalse(self.report.exists())
+
+            with self.subTest(launcher=launcher):
+                run = self.run_shell("--unknown", launcher=launcher)
+                self.assertEqual(2, run.returncode)
+                self.assertIn(usage, run.stderr)
+                self.assertFalse(self.report.exists())
+
+    def test_shell_empty_selection(self):
+        """Empty project - Quotes the invoked command and manual"""
+        manual = self.runner / "shell/run-tests.1"
+
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell(launcher=launcher)
+                self.assertEqual(1, run.returncode, run.stderr)
+                command = f"'{self.project / launcher}'"
+                self.assertIn(f"{command} --help", run.stdout)
+                self.assertIn(f"{command} --self-test", run.stdout)
+                self.assertIn(f"man '{manual}'", run.stdout)
+
+    def test_shell_passes_selected_directories(self):
+        """External call - Keeps both paths and failure status"""
+        self.write("tests/home lab/test_ports.py", PASSING_TEST)
+        self.write("tests/site/test_route.py", FAILING_TEST)
+        self.write("tests/other/test_trap.py", IMPORT_TRAP)
+
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell(
+                    "tests/home lab",
+                    "tests/site",
+                    launcher=launcher,
+                )
+                self.assertEqual(1, run.returncode, run.stderr)
+                self.assertIn("test_ports.py  PASS", run.stdout)
+                self.assertIn("Simulated gateway failure", run.stdout)
+                self.assertNotIn("test_trap.py", run.stdout)
 
     def test_shell_scopes_bytecode_to_this_checkout(self):
         """Shell launcher - Keeps bytecode in this checkout"""

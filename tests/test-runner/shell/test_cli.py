@@ -1,9 +1,12 @@
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from discovery.paths import REPOSITORY
@@ -81,7 +84,9 @@ class ArgumentTests(unittest.TestCase):
         self.assertIn(f"'{launcher}'", help_text)
         self.assertIn("--mock-test", help_text)
         self.assertIn("--self-test", help_text)
-        self.assertIn(".cache/test-runner/overview.md", help_text)
+        # argparse can wrap the report path after the hyphen.
+        unwrapped = help_text.replace("-\n", "-")
+        self.assertIn(".cache/test-runner/overview.md", unwrapped)
         self.assertNotIn("tests/results/", help_text)
 
 
@@ -150,6 +155,13 @@ class EmptySelectionTests(unittest.TestCase):
 
 
 class GeneratedHelpTests(unittest.TestCase):
+    def test_manual_lists_both_launchers(self):
+        """Manual - Either command accepts the same arguments"""
+        page = cli.render_man_page()
+
+        for launcher in (r"bin/run\-tests", r"tests/run\-tests.sh"):
+            self.assertIn(launcher, page)
+
     def test_hidden_report_path_is_text(self):
         """Manual - A leading dot cannot start a roff command"""
         source = cli.man_text(".cache/test-runner/overview.md")
@@ -191,3 +203,45 @@ class GeneratedHelpTests(unittest.TestCase):
             self.assertIn(flag, bash_words)
             entry = f"{flag}:{description}"
             self.assertIn(entry, files["run-tests.zsh"])
+
+
+class CompletionTests(unittest.TestCase):
+    def registrations(self, shell, options, query):
+        if not shutil.which(shell):
+            self.skipTest(f"{shell} is unavailable")
+
+        folder = REPOSITORY / "tools/test-runner/shell/completions"
+        script = folder / f"run-tests.{shell}"
+        command = 'source "$1" || exit 1\n' + query
+        with TemporaryDirectory() as home:
+            run = subprocess.run(
+                [shell, *options, "-c", command, shell, script],
+                cwd=home,
+                env={"HOME": home, "PATH": os.environ["PATH"]},
+                capture_output=True,
+                encoding="utf-8",
+            )
+        self.assertEqual(0, run.returncode, run.stderr)
+        return run.stdout
+
+    def test_bash_registration(self):
+        """Bash - Registers completion for both commands"""
+        entries = self.registrations(
+            "bash",
+            ["--noprofile", "--norc"],
+            "complete -p run-tests run-tests.sh",
+        )
+
+        for name in ("run-tests", "run-tests.sh"):
+            self.assertIn(f"-F _complete_run_tests {name}\n", entries)
+
+    def test_zsh_registration(self):
+        """Zsh - Registers completion for both commands"""
+        entries = self.registrations(
+            "zsh",
+            ["-f"],
+            'print -rl -- "${_comps[run-tests]}" '
+            '"${_comps[run-tests.sh]}"',
+        )
+
+        self.assertEqual("_complete_run_tests\n" * 2, entries)

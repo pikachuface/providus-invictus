@@ -29,7 +29,8 @@ _complete_run_tests() {
 @DIRECTORIES@
     COMPREPLY+=("${matches[@]}")
 }
-complete -o filenames -o nospace -F _complete_run_tests run-tests.sh
+complete -o filenames -o nospace -F _complete_run_tests \
+    @LAUNCHERS@
 '''
 
 ZSH = r'''
@@ -55,7 +56,7 @@ _complete_run_tests() {
 @DIRECTORIES@
     compadd -S / -- "${matches[@]}"
 }
-compdef _complete_run_tests run-tests.sh
+compdef _complete_run_tests @LAUNCHERS@
 '''
 
 DIRECTORIES = r'''    local root=$_run_tests_root prefix= dir item
@@ -85,7 +86,7 @@ DIRECTORIES = r'''    local root=$_run_tests_root prefix= dir item
     done'''
 
 
-def completion_files(flags, regenerate):
+def completion_files(flags, regenerate, launchers):
     header = "# Regenerate from the repository root with\n"
     header += f"# {regenerate}\n"
     fixtures = "|".join(
@@ -102,12 +103,14 @@ def completion_files(flags, regenerate):
     ]
     bash = (
         BASH.replace("@FLAGS@", " ".join(flags))
+        .replace("@LAUNCHERS@", " ".join(launchers))
         .replace("@DIRECTORIES@", folders)
         .replace("@LOWER@", "${item,,}")
         .replace("@SLASH@", "/")
     )
     zsh = (
         ZSH.replace("@FLAGS@", "\n".join(descriptions))
+        .replace("@LAUNCHERS@", " ".join(launchers))
         .replace("@DIRECTORIES@", folders)
         .replace("@LOWER@", "${(L)item}")
         .replace("@SLASH@", "")
