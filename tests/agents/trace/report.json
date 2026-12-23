@@ -1,0 +1,107 @@
+{
+  "title": "Explain the parcel count",
+  "repository": "example/shop",
+  "base": "be37e35a91567b28f0b28838f8eb776715299b1b",
+  "head": "c757dd705cb379bf49eeda00620e1fa22798e959",
+  "limitations": [
+    "Discovery incomplete. No deployment evidence."
+  ],
+  "sessions": [
+    {
+      "id": "lead",
+      "name": "Coordinator",
+      "thread": "thread-a",
+      "parent": null,
+      "mapping": "Selected root",
+      "coverage": "Follow-up only"
+    },
+    {
+      "id": "review",
+      "name": "Reviewer · Shipping · Parcel count",
+      "thread": "thread-b",
+      "parent": "lead",
+      "mapping": "Verified by the case author against assignment",
+      "coverage": "Request and recheck"
+    }
+  ],
+  "observations": [
+    {
+      "id": "request",
+      "origin": "request",
+      "session": "review",
+      "line": 2,
+      "timestamp": "2026-01-02T10:00:00Z",
+      "kind": "finding",
+      "provenance": "original",
+      "disclosure": "excerpt",
+      "text": "Count all parcels.",
+      "focus": "all parcels",
+      "text_sha256": "5e89fa442b61c54fdd37dd6ebf098f4942cdfee99c57118afad5434b78c2e338",
+      "observed": "assistant message"
+    },
+    {
+      "id": "advice",
+      "origin": "advice",
+      "session": "lead",
+      "line": 4,
+      "timestamp": "2026-01-02T10:10:00Z",
+      "kind": "assignment sent",
+      "provenance": "original",
+      "disclosure": "complete",
+      "text": "Use the size of the parcel list.",
+      "focus": "",
+      "text_sha256": "c3f85a42a661eb92d0b398ec2e66236de892c7b417853ba3fe069b8ca5101c16",
+      "observed": "assistant message"
+    },
+    {
+      "id": "check",
+      "origin": "check",
+      "session": "review",
+      "line": 8,
+      "timestamp": null,
+      "kind": "review conclusion",
+      "provenance": "original",
+      "disclosure": "excerpt",
+      "text": "Parcel count looks correct.",
+      "focus": "",
+      "text_sha256": "68ed61bd8ec3197b8848abe2196c8f22370202d53c0c42e07f1298f103e4cbbd",
+      "observed": "assistant message"
+    }
+  ],
+  "changes": [
+    {
+      "id": "count",
+      "title": "Count parcels per order",
+      "revision": "c757dd705cb379bf49eeda00620e1fa22798e959",
+      "parent": "be37e35a91567b28f0b28838f8eb776715299b1b",
+      "path": "shipping.py",
+      "side": "new",
+      "line": 2,
+      "diff": "@@ -1,2 +1,2 @@\n def count(order):\n-    return 1\n+    return len(order.parcels)\n",
+      "links": [
+        {
+          "observation": "request",
+          "label": "Requested by reviewer",
+          "relationship": "reviewed",
+          "reviewer": "Case author",
+          "uncertainty": "The review concerned an earlier revision."
+        },
+        {
+          "observation": "advice",
+          "label": "Coordinator guidance",
+          "relationship": "reviewed",
+          "reviewer": "Case author",
+          "uncertainty": "Developer motivation unknown."
+        },
+        {
+          "observation": "check",
+          "label": "Rechecked by reviewer",
+          "relationship": "reviewed",
+          "reviewer": "Case author",
+          "uncertainty": "No owner approval recorded."
+        }
+      ],
+      "diff_sha256": "88cda0450f0349edf87bad0dd73b5a50cb24f2ecfbf7ae3566ca062ab8f300f9"
+    }
+  ]
+}
