@@ -1,6 +1,6 @@
 from html import escape
 
-from ..models.diffs import diff_rows
+from ...models.diffs import diff_rows
 from .sources import preview, record_description
 
 

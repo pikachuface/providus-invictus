@@ -2,8 +2,12 @@ from base64 import b64encode
 from hashlib import sha256
 from unittest import TestCase
 
-from tests.agents.trace.rendering.page import Page, load_report, view
-from tools.agents.trace.rendering.page import render_report
+from tests.agents.trace.views.documents.page import (
+    Page,
+    load_report,
+    view,
+)
+from tools.agents.trace.views.documents.page import render_report
 
 
 class ReportTests(TestCase):

@@ -41,7 +41,7 @@ def generate(action, source):
         validate(report)
         return json.dumps(report, ensure_ascii=False, indent=2) + "\n"
 
-    from .rendering.page import render_report
+    from .views.documents.page import render_report
 
     validate(data)
     return render_report(data)
