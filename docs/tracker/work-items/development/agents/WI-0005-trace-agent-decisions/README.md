@@ -23,8 +23,9 @@ each live in a different conversation.
 
 The independent design recheck cleared all blockers. The owner
 approved building one offline generator for a self-contained HTML
-report. PR 1 checks passed in the working tree. The full report
-and timed trial are pending.
+report. Implementation checks passed in the working tree for
+[PR 1 (#30)][first] and PR 2. **The timed trial with an unfamiliar
+human reader is still pending.**
 
 Use PR #29 (`cf37222..314e5f6`) for the private trial. Select
 permitted records explicitly before tracing relationships,
@@ -75,30 +76,54 @@ requests. The highlight was visible at 112,000 characters.
 
 ## PR 2 — Complete the trial
 
-Cover all five commits with the same evidence in **Changes**,
-**Agents**, **Activity** and **Instructions**.
+The coordinator checked **11 selected changes across all five
+commits** in PR #29. [Explore the same evidence][guide] in
+**Changes**, **Agents**, **Activity** and **Instructions**.
 
-- [ ] Show the four verified child agents even when discovery
+- [x] Show the four verified child agents even when discovery
   misses them. Flag gaps and uncertain event order after replay.
-- [ ] Distinguish sent assignments, received prompts, historical
+- [x] Distinguish sent assignments, received prompts, historical
   briefs, source conventions and later reconstructions. Mark
   omissions and redactions.
-- [ ] Separate requested, configured and observed model and
+- [x] Separate requested, configured and observed model and
   reasoning effort. Count each measurement for selected work
   once. Exclude synthetic samples and flag unattributed usage.
-- [ ] Append the later traceability investigation and confirm
+- [x] Append the later traceability investigation and confirm
   identical usage for the selected work.
-- [ ] Distinguish reported success, observed output, review and
+- [x] Distinguish reported success, observed output, review and
   independent reruns. Show the revision, command, tests selected,
   how many ran, results and gaps. Zero tests give no coverage.
   A passing duplicate MAC test alone cannot identify which
   validation rule rejected the input.
-- [ ] Open the file in Firefox with networking disabled and inputs
+- [x] Open the file in Firefox with networking disabled and inputs
   unavailable. Test search, links and browser history. Expand a
   100,000-character brief at the matching instruction.
-- [ ] Ask an unfamiliar reader about the VLAN test fixture change.
+
+The report showed observed settings for all four child agents.
+It marked sent assignments and requested settings as unavailable
+and flagged uncertain event order in the coordinator’s replayed
+history. Convention passages matched both the pinned Git revision
+and the original text the agents received.
+
+Token counts matched for all five selected intervals and stayed
+unchanged after later activity was appended. The report gave no
+total cost. It distinguished claims, observed execution, review
+rechecks and an independent rerun.
+
+With only the HTML file available in isolated Firefox, the
+coordinator verified all four views, search, every internal link
+and browser history. A 106,136-character historical excerpt opened
+at the matching instruction.
+
+**AI proxy only** — A fresh reviewer agent saw only the question
+and an unedited image of the opening Firefox viewport and identified
+all three roles **2.8 seconds** after the image became available.
+
+- [ ] Ask an unfamiliar human reader about the VLAN test fixture
+  change.
   Within **30 seconds** of opening the report, they correctly
   identify who requested the behaviour, who suggested the approach
   and who checked the result, without identifiers or coaching.
 
 [guide]: ../../../../../../tools/agents/trace/README.md
+[first]: https://github.com/pikachuface/magnum-opus/pull/30
