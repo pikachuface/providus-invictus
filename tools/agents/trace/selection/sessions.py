@@ -4,8 +4,8 @@ from collections import defaultdict
 from hashlib import sha256
 from mmap import ACCESS_READ, mmap
 
-from ..evidence.activity import ANNOTATIONS
-from ..evidence.fields import (
+from ..models.activity import ANNOTATIONS
+from ..models.fields import (
     Invalid,
     digest,
     fields,
@@ -15,7 +15,7 @@ from ..evidence.fields import (
     require,
     text,
 )
-from ..evidence.usage import account
+from ..models.usage import account
 from .git import attach_diffs, verify_convention
 
 

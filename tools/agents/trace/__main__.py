@@ -19,8 +19,8 @@ else:
 
 Use the full path to the launcher from outside its checkout."""
 
-from .evidence.fields import Invalid, read_json
-from .evidence.validation import validate
+from .models.fields import Invalid, read_json
+from .models.validation import validate
 
 
 def write_private(path, content):

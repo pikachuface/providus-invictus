@@ -4,9 +4,9 @@ import os
 import re
 import subprocess
 
-from ..evidence.activity import convention_passage
-from ..evidence.diffs import HEADER, contains_change, diff_fingerprint
-from ..evidence.fields import (
+from ..models.activity import convention_passage
+from ..models.diffs import HEADER, contains_change, diff_fingerprint
+from ..models.fields import (
     Invalid,
     require,
     revision,
