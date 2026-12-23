@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: in-review
 ---
 
 # Organise work, knowledge and records (WI-0006)
@@ -18,58 +18,60 @@ and follow a decision back to the evidence available at the time.
 
 ## Where we stand
 
-The layout is agreed. The first PR covers this work item and
-the [project organisation convention][organisation]. For now,
-[start in `documents/`][today].
+[PR #40][first] covers the [project organisation convention][rule]
+and this work item. The migration is ready for review on
+`documents/structure/WI-0006-separate-work-knowledge-records`.
+Start at [Magnum Opus documents][entry]. Only the image path
+changed in the root letter.
 
-**Next** — Move the documents in a second PR and work through
-one real change from both starting points. Keep the root README
-as a letter and update only its image path.
+**Awaiting owner approval.** Start with [WI-0005][item] to see
+what still needs testing. Then start with [PR #39][pr] to check
+whether you can find the original decision and its evidence.
 
 ## Agreed layout
 
-The **planned** entry point is `documents/README.md`.
+The [decision to build one offline report][decision] predates
+the Trace layout change. Keeping that decision beside the item
+lets several PRs refer to it without moving or copying it.
 
-- **Work** — Save ideas in `work/ideas/` and current plans in
-  `work/items/`. Keep each item’s ID and path stable as its
-  status changes. File documentation drafts with the item or
-  in `work/proposals/` when there’s no item yet.
-- **Knowledge** — Maintain conventions, guides, reference,
-  foot-guns and agent instructions under `knowledge/`. Compile
-  only `conventions/` and `.agent-instructions/` within it.
-- **Records** — Save audits in `records/audits/`. Add a summary
-  under `records/pull-requests/` when the outcome, trade-offs or
-  verification would otherwise be hard to find. Leave full
-  discussions and reviews on GitHub.
-
-A decision can predate the first PR and shape several others.
-Record it alongside the work item as soon as it’s made. In each
-relevant PR summary, link to that decision and say what the PR
-implemented, changed or checked. A single PR can serve several
-items.
-
-Keep raw diagnostics, sessions and [Trace cases][trace] private.
-Include only safe summaries and approved references. Say what
-the evidence covers and what’s uncertain. Distinguish instructions
-an agent received from a brief rebuilt later.
+- [Work][work] keeps the current plan with the item. Its ID and
+  path stay the same as its status changes.
+- [Knowledge][knowledge] holds the guidance that applies today.
+  Only `conventions/` and `.agent-instructions/` supply briefs.
+- [Records][records] holds audits and selected PR summaries.
+  Full discussions stay on GitHub. Raw diagnostics, sessions
+  and [Trace cases][trace] stay private.
 
 ## Check the result
 
-Use the worked example to check the migration.
+Local checks at `a716069` covered navigation and compilation.
+The Trace results come from the review at `22c966a`.
 
-- [ ] Read just the item overview. Identify the goal, progress,
-  open decisions and next step.
-- [ ] Start from the PR number. Find the result, verification
-  limits and original decision. Follow the item back to the PR.
-- [ ] Find both the WI-0002 drafts and the unattached
-  `architect-examples` notes from one starting point.
-- [ ] Check local links and the root image.
-- [ ] [Rebuild the briefs][build] and compare role assignments,
-  examples and source links before and after the move. Confirm
-  that drafts and historical records stay out of the briefs.
+- [x] Read [WI-0005][item] alone. The goal, implementation checks
+  and pending 30-second trial with a human reader are visible.
+- [x] Find [PR #39][pr] by number. Follow its result, limits and
+  original decision. Follow the item back to the PR.
+- [x] Find both WI-0002 drafts and both unattached
+  `architect-examples` notes under [Open drafts][drafts].
+- [x] Check local links, headings and the unchanged root image.
+- [x] [Rebuild the briefs][build] offline. Compared with `1b16140`,
+  the 11 briefs retained the same 48 source IDs, 213 assignments
+  and example code. Source links resolved at the new paths.
+  All 22 [compiler tests][tests] passed, including exclusion of
+  drafts in both locations and historical records.
 
-[organisation]:
+[first]: https://github.com/pikachuface/magnum-opus/pull/40
+[rule]:
   ../../../../../knowledge/conventions/architecture/project-organisation.md
-[today]: ../../../../../README.md
+[entry]: ../../../../../README.md
+[work]: ../../../../README.md
+[knowledge]: ../../../../../knowledge/README.md
+[records]: ../../../../../records/README.md
+[item]: ../../agents/WI-0005-trace-agent-decisions/README.md
+[decision]:
+  ../../agents/WI-0005-trace-agent-decisions/history.md#the-offline-decision
+[pr]: ../../../../../records/pull-requests/0039/README.md
+[drafts]: ../../../../proposals/README.md#open-drafts
 [trace]: ../../../../../../tools/agents/trace/README.md
 [build]: ../../../../../knowledge/guides/development/agent-instructions.md
+[tests]: ../../../../../../tests/agents/docs/
