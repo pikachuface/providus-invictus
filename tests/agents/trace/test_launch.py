@@ -7,6 +7,10 @@ from tests.agents.trace.fixtures.trial import EXCLUDED, ROOT, Trial
 
 
 LAUNCHER = ROOT / "bin/trace"
+LEGACY_USAGE = """Usage: python3 -m tools.agents.trace
+    select CASE.json EVIDENCE.json
+    render EVIDENCE.json REPORT.html
+"""
 
 
 class LauncherTests(Trial):
@@ -34,9 +38,35 @@ class LauncherTests(Trial):
                 self.assertIn(render, result.stdout)
                 self.assertEqual(result.stderr, "")
 
-        legacy = self.run_trace("--help")
-        self.assertEqual(legacy.returncode, 0, legacy.stderr)
-        self.assertIn("python3 -m tools.agents.trace", legacy.stdout)
+    def test_module_help(self):
+        """Module help - Preserve the original usage on stdout"""
+        result = self.run_trace("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, LEGACY_USAGE)
+        self.assertEqual(result.stderr, "")
+
+    def test_module_usage(self):
+        """Module errors - Preserve the original usage on stderr"""
+        result = self.run_trace("unknown", EXCLUDED, "output")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, LEGACY_USAGE)
+
+    def test_module_from_tools(self):
+        """Package imports - Run agents.trace from tools alone"""
+        environment = self.environment.copy()
+        del environment["PYTHONPATH"]
+
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "agents.trace", "--help"],
+            cwd=ROOT / "tools",
+            env=environment,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, LEGACY_USAGE)
+        self.assertEqual(result.stderr, "")
 
     def test_usage(self):
         """Usage - Reject malformed commands without echoing paths"""

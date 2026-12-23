@@ -6,19 +6,19 @@ import sys
 from pathlib import Path
 
 if __package__:
-    COMMAND = "python3 -m tools.agents.trace"
+    USAGE = """Usage: python3 -m tools.agents.trace
+    select CASE.json EVIDENCE.json
+    render EVIDENCE.json REPORT.html"""
 else:
     # Find tools.agents.trace without importing from the caller.
     checkout_root = Path(__file__).resolve().parents[3]
     sys.path.insert(0, str(checkout_root))
-    COMMAND = "./bin/trace"
+    __package__ = "tools.agents.trace"
+    USAGE = """Usage: ./bin/trace select CASE.json EVIDENCE.json
+       ./bin/trace render EVIDENCE.json REPORT.html"""
 
-from tools.agents.trace.evidence.fields import Invalid, read_json
-from tools.agents.trace.evidence.validation import validate
-
-
-USAGE = f"""Usage: {COMMAND} select CASE.json EVIDENCE.json
-       {COMMAND} render EVIDENCE.json REPORT.html"""
+from .evidence.fields import Invalid, read_json
+from .evidence.validation import validate
 
 
 def write_private(path, content):
@@ -33,13 +33,13 @@ def write_private(path, content):
 def generate(action, source):
     data = read_json(source.read_bytes())
     if action == "select":
-        from tools.agents.trace.selection.sessions import select
+        from .selection.sessions import select
 
         report = select(data, source.parent)
         validate(report)
         return json.dumps(report, ensure_ascii=False, indent=2) + "\n"
 
-    from tools.agents.trace.rendering.page import render_report
+    from .rendering.page import render_report
 
     validate(data)
     return render_report(data)
