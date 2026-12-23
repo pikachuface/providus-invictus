@@ -1,6 +1,7 @@
 import json
 from stat import S_IMODE
 
+from tests.agents.trace.fixtures.activity import ActivityTrial, tokens
 from tests.agents.trace.fixtures.trial import EXCLUDED, Trial, message
 
 
@@ -278,3 +279,30 @@ class SessionTests(Trial):
         self.source.write_bytes(b"\r\n".join(lines))
 
         self.assertEqual(self.accepted(), self.report)
+
+
+class NativeMeasurementTests(ActivityTrial):
+    def test_nested_measurements(self):
+        """Usage - Apply disclosure and origin to nested counters"""
+        for key in ("info", "total_token_usage", "last_token_usage"):
+            for flag in ("hidden", "synthetic", "metadata"):
+                with self.subTest(key=key, flag=flag):
+                    name = f"{key}-{flag}.json"
+                    self.output = self.directory / name
+                    record = tokens(120, 20)
+                    info = record["payload"]["info"]
+                    counter = info if key == "info" else info[key]
+                    if flag == "metadata":
+                        counter[flag] = {"is_synthetic": True}
+                    else:
+                        counter[flag] = True
+                    raw = json.dumps(record).encode()
+                    self.replace_record(self.sample, raw)
+
+                    if flag == "hidden":
+                        self.rejected()
+                        continue
+
+                    observations = self.accepted()["observations"]
+                    usage = observations[-2]["usage"]
+                    self.assertIsNone(usage["counted"])
