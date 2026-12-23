@@ -114,8 +114,9 @@ Type `./bin/run-tests --mo` and press **Tab** to complete
 If the launcher path contains spaces, escape each one with a
 backslash for **Tab** completion. For example, type
 `/tmp/my\ checkout/bin/run-tests --mo` and press **Tab**.
-Quoting the whole path works for running the command, but
-Bash and Zsh won’t suggest completions.
+If you quote the whole path, the command still runs. Bash and
+Zsh may still complete filenames, but they won’t offer the
+runner’s suggestions for flags and test directories.
 
 After switching worktrees, source the script again from the
 new root. Suggestions come from the checkout you last sourced.

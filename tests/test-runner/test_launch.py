@@ -1,5 +1,6 @@
 import os
 import py_compile
+import shlex
 import shutil
 import subprocess
 import sys
@@ -37,7 +38,7 @@ class LauncherTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.outside = Path(temporary.name)
-        self.project = self.outside / "test project"
+        self.project = self.outside / "owner's project"
         self.other_cache = self.outside / "other project"
         repository = Path(__file__).resolve().parents[2]
         self.runner = self.project / "tools/test-runner"
@@ -94,7 +95,8 @@ class LauncherTests(unittest.TestCase):
         self.write("tests/test_trap.py", IMPORT_TRAP)
 
         for launcher in LAUNCHERS:
-            usage = f"usage: '{self.project / launcher}'"
+            command = shlex.quote(str(self.project / launcher))
+            usage = f"usage: {command}"
             for flag in ("-h", "--help"):
                 with self.subTest(launcher=launcher, flag=flag):
                     run = self.run_shell(flag, launcher=launcher)
@@ -110,16 +112,16 @@ class LauncherTests(unittest.TestCase):
 
     def test_shell_empty_selection(self):
         """Empty project - Quotes the invoked command and manual"""
-        manual = self.runner / "shell/run-tests.1"
+        manual = shlex.quote(str(self.runner / "shell/run-tests.1"))
 
         for launcher in LAUNCHERS:
             with self.subTest(launcher=launcher):
                 run = self.run_shell(launcher=launcher)
                 self.assertEqual(1, run.returncode, run.stderr)
-                command = f"'{self.project / launcher}'"
+                command = shlex.quote(str(self.project / launcher))
                 self.assertIn(f"{command} --help", run.stdout)
                 self.assertIn(f"{command} --self-test", run.stdout)
-                self.assertIn(f"man '{manual}'", run.stdout)
+                self.assertIn(f"man {manual}", run.stdout)
 
     def test_shell_passes_selected_directories(self):
         """External call - Keeps both paths and failure status"""
