@@ -37,8 +37,9 @@ def read_json(raw):
         raise Invalid("Expected valid UTF-8 JSON with unique keys.")
 
 
-def fields(item, names):
+def fields(item, names, optional=""):
     expected = set(names.split())
+    expected.update(key for key in optional.split() if key in item)
     require(isinstance(item, dict) and set(item) == expected,
             "Check the required fields. Extra fields are forbidden.")
 
@@ -79,12 +80,36 @@ def revision(value):
             "Use full lowercase Git commit IDs.")
 
 
-def validate_anchor(change):
-    revision(change["revision"])
-    path = text(change["path"])
+def repository_path(value):
+    path = text(value)
     parts = PurePosixPath(path)
     require(not parts.is_absolute() and ".." not in parts.parts
             and parts.parts and str(parts) == path
             and path.isprintable(), "Use a repository-relative path.")
+
+
+def validate_anchor(change):
+    revision(change["revision"])
+    repository_path(change["path"])
     require(change["side"] in ("new", "old"), "Choose new or old.")
     position(change["line"])
+
+
+def check_metadata(item, thread):
+    for metadata in (item, item.get("metadata")):
+        if metadata is None:
+            continue
+        require(isinstance(metadata, dict), "Invalid metadata.")
+        require(metadata.get("thread_id", thread) == thread,
+                "Selected thread identity conflicts with mapping.")
+        for flag in ("is_meta", "hidden", "is_hidden", "is_internal"):
+            require(metadata.get(flag, False) is False,
+                    "Hidden or ambiguous evidence.")
+        for flag in ("visible", "is_visible"):
+            require(metadata.get(flag, True) is True,
+                    "Hidden or ambiguous evidence.")
+        require(metadata.get("visibility", "visible") == "visible",
+                "Unsupported visibility.")
+        channels = (None, "final", "commentary")
+        require(metadata.get("channel") in channels,
+                "Unsupported message channel.")
