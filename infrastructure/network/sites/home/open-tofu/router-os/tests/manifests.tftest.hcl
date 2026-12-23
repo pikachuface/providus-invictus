@@ -249,8 +249,8 @@ run "null_device_address" {
         devices = {
           smart-plug-monitors = {
             ip_address         = null
-            address_assignment = "dhcp"
             mac_address        = "XX:XX:XX:XX:XX:XX"
+            address_assignment = "dhcp"
           }
         }
       }
