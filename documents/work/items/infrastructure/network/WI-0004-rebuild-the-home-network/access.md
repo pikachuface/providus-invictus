@@ -194,7 +194,13 @@ Check that administration works independently of Wi-Fi and the servers.
 
 ## Test the policy
 
-Repeat the checks with real clients and fresh connections.
+In a future isolated lab, check the normal AP link on **port 2**.
+Verify that the bridge admits frames tagged 10, 20, 30, 50 and 99
+into their respective VLANs and rejects untagged frames and those
+tagged 40 or 90.
+
+Check routed firewall permissions separately. Use real clients
+and fresh connections for the following checks.
 
 - On Personal, configure a Home Assistant automation, reach MQTT
   and submit a print. Verify that database, router and hypervisor

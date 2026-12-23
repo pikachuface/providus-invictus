@@ -81,8 +81,9 @@ In the **home** run, check `module.switching`.
 
 - Find `port_2_access_point` in the bridge ports. Expect
   `frame_types = "admit-only-vlan-tagged"`, `ingress_filtering = true`
-  and no Personal PVID (10). Check the bridge has
-  `vlan_filtering = true`.
+  and **no configured PVID**. Any explicit value, including 10
+  or 99, fails this check. RouterOS may report a default at
+  runtime. Check the bridge has `vlan_filtering = true`.
 - In the bridge VLAN entries, look for `port_2_access_point` in
   `tagged` on **10, 20, 30, 50 and 99 only**. It must be absent
   from 40 and 90 and from every `untagged` list.
