@@ -35,6 +35,7 @@ class PrivateFileTests(TestCase):
         self.assertFalse(target.exists())
 
         target.write_text("Original")
+
         with self.assertRaises(FileExistsError):
             write_private(self.output, "Replacement")
         self.assertTrue(self.output.is_symlink())

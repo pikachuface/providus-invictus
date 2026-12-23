@@ -5,6 +5,7 @@ class FeedbackTests(Trial):
     def test_input_errors(self):
         """Feedback - Keep file names and input out of errors"""
         source = self.directory / f"{EXCLUDED}.json"
+
         for content, detail in [
             (None, "Check file locations and permissions."),
             (EXCLUDED, "Expected valid UTF-8 JSON with unique keys."),

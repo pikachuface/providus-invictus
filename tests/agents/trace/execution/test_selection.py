@@ -32,7 +32,11 @@ class ConventionTests(ActivityTrial):
         self.sample["record_sha256"] = "0" * 64
         detail = "Convention passage missing from the pinned file."
 
-        for disclosure in ("excerpt", "withheld", "unavailable"):
+        for disclosure in (
+            "excerpt",
+            "withheld",
+            "unavailable",
+        ):
             with self.subTest(disclosure=disclosure):
                 self.brief["disclosure"] = disclosure
                 location = "JSONL line 4. "

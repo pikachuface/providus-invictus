@@ -13,8 +13,8 @@ LAUNCHER_USAGE = """Usage: ./bin/trace select CASE.json EVIDENCE.json
 Use the full path to the launcher from outside its checkout."""
 
 OUTPUT_EXISTS = "Choose a new output file."
-FILE_ERROR = "Check file locations and permissions."
-INPUT_ERROR = "Check the input format and local dependencies."
+FILE_ERROR    = "Check file locations and permissions."
+INPUT_ERROR   = "Check the input format and local dependencies."
 
 
 def show_usage(*, module_mode, error=False):
