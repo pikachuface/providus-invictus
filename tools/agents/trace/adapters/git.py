@@ -1,11 +1,10 @@
 """Find a changed line in a pinned commit without a checkout."""
 
 import os
-import re
 import subprocess
 
 from ..models.activity import convention_passage
-from ..models.diffs import HEADER, contains_change, diff_fingerprint
+from ..models.diffs import diff_fingerprint, selected_hunk
 from ..models.fields import (
     Invalid,
     require,
@@ -53,24 +52,15 @@ def check_commit(value):
 
 
 def verify_convention(entry):
+    if "convention" not in entry:
+        return
+
     passage = convention_passage(entry)
     source = entry["convention"]
     check_commit(source["revision"])
     blob = f'{source["revision"]}:{source["path"]}'
     require(passage.encode() in git("cat-file", "blob", blob),
             "Convention passage missing from the pinned file.")
-
-
-def selected_hunk(patch, side, line):
-    for hunk in re.split(r"(?m)(?=^@@ -)", patch.decode())[1:]:
-        # The function name after @@ may be outside the selection.
-        header = HEADER.match(hunk)
-        require(header, "Unsupported Git hunk header.")
-        _, _, body = hunk.partition("\n")
-        diff = header[0] + "\n" + body
-        if contains_change(diff, side, line):
-            return diff
-    raise Invalid("Select a changed line on the chosen side.")
 
 
 def attach_diff(change, base, head):

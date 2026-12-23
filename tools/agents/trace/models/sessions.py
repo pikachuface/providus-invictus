@@ -1,22 +1,33 @@
 """Match reviewed passages against individual native JSONL lines."""
 
-from collections import defaultdict
 from hashlib import sha256
-from mmap import ACCESS_READ, mmap
 
-from ..models.activity import ANNOTATIONS
-from ..models.fields import (
+from .activity import ANNOTATIONS
+from .fields import (
     Invalid,
     digest,
     fields,
-    index,
     position,
     read_json,
     require,
     text,
 )
-from ..models.usage import account
-from .git import attach_diffs, verify_convention
+
+
+def register_thread(threads, path, thread):
+    text(thread)
+    require(threads.setdefault(path, thread) == thread,
+            "One source cannot identify different threads.")
+
+
+def group_entry(pending, sources, entry):
+    line = entry["line"]
+    position(line)
+    source = sources[entry["session"]]
+    group = pending[source].setdefault(line, [])
+    require(not group or group[0]["origin"] == entry["origin"],
+            "One source record cannot have multiple origins.")
+    group.append(entry)
 
 
 def check_metadata(item, thread):
@@ -110,8 +121,6 @@ def retained(entry, observed=None, timestamp=None, **metadata):
         if key in entry:
             result[key] = entry[key]
     result.update(metadata)
-    if "convention" in result:
-        verify_convention(result)
     return result
 
 
@@ -162,115 +171,35 @@ def native_metadata(entry, record, timestamp, thread):
 
 
 def match(entry, raw, thread):
-    line = entry["line"]
-    try:
-        require(entry["record_sha256"] == sha256(raw).hexdigest(),
-                "Record fingerprint mismatch.")
-        disclosure = entry["disclosure"]
-        if disclosure == "withheld":
-            return retained(entry)
+    require(entry["record_sha256"] == sha256(raw).hexdigest(),
+            "Record fingerprint mismatch.")
+    disclosure = entry["disclosure"]
+    if disclosure == "withheld":
+        return retained(entry)
 
-        record = read_json(raw)
-        payload = record["payload"]
-        check_metadata(record, thread)
-        check_metadata(payload, thread)
-        timestamp = record.get("timestamp")
-        require(entry.get("timestamp", timestamp) == timestamp,
-                "Timestamp mismatch.")
-        if "turn" in entry or "usage" in entry:
-            return native_metadata(entry, record, timestamp, thread)
+    record = read_json(raw)
+    payload = record["payload"]
+    check_metadata(record, thread)
+    check_metadata(payload, thread)
+    timestamp = record.get("timestamp")
+    require(entry.get("timestamp", timestamp) == timestamp,
+            "Timestamp mismatch.")
+    if "turn" in entry or "usage" in entry:
+        return native_metadata(entry, record, timestamp, thread)
 
-        require(record["type"] == "response_item",
-                "Expected a response item.")
-        observed, parts = permitted_fields(
-            payload, disclosure, thread
-        )
-        passage = text(entry["text"])
-        if payload["type"] == "custom_tool_call":
-            require(passage != payload["input"],
-                    "Select only the relevant part of the edit.")
-        require(any(passage in part for part in parts),
-                "Passage not found in a permitted field.")
-        if disclosure == "complete":
-            require(parts == [passage],
-                    "Use an excerpt for partial messages.")
+    require(record["type"] == "response_item",
+            "Expected a response item.")
+    observed, parts = permitted_fields(
+        payload, disclosure, thread
+    )
+    passage = text(entry["text"])
+    if payload["type"] == "custom_tool_call":
+        require(passage != payload["input"],
+                "Select only the relevant part of the edit.")
+    require(any(passage in part for part in parts),
+            "Passage not found in a permitted field.")
+    if disclosure == "complete":
+        require(parts == [passage],
+                "Use an excerpt for partial messages.")
 
-        return retained(entry, observed, timestamp)
-    except Invalid as error:
-        raise Invalid(f"JSONL line {line}. {error}")
-    except (KeyError, TypeError):
-        raise Invalid(f"JSONL line {line}. Check record fields.")
-
-
-def selected_lines(path, lines):
-    # Locate delimiters without copying any intervening records.
-    with path.open("rb") as stream:
-        with mmap(stream.fileno(), 0, access=ACCESS_READ) as data:
-            start = 0
-            for number in range(1, max(lines) + 1):
-                if start >= len(data):
-                    raise Invalid("Missing selected JSONL line.")
-                end = data.find(b"\n", start)
-                if end < 0:
-                    end = len(data)
-                if number in lines:
-                    yield number, data[start:end].removesuffix(b"\r")
-                start = end + 1
-
-
-def extract(sessions, directory, entries):
-    sources = {}
-    threads = {}
-    for key, session in sessions.items():
-        source = session.get("source")
-        if source is None:
-            continue
-        path = (directory / text(source)).resolve()
-        thread = text(session["thread"])
-        require(threads.setdefault(path, thread) == thread,
-                "One source cannot identify different threads.")
-        sources[key] = path
-
-    selected = {}
-    pending = defaultdict(dict)
-    for entry in entries:
-        if entry["disclosure"] == "unavailable":
-            selected[entry["id"]] = retained(entry)
-            continue
-
-        line = entry["line"]
-        position(line)
-        source = sources[entry["session"]]
-        group = pending[source].setdefault(line, [])
-        require(not group or group[0]["origin"] == entry["origin"],
-                "One source record cannot have multiple origins.")
-        group.append(entry)
-
-    for path, lines in pending.items():
-        for number, raw in selected_lines(path, lines):
-            for entry in lines[number]:
-                result = match(entry, raw, threads[path])
-                selected[entry["id"]] = result
-    return [selected[entry["id"]] for entry in entries]
-
-
-def select(case, directory):
-    require(case["reviewed"] is True,
-            "Review the selected content before inclusion.")
-    sessions = index(case["sessions"])
-    entries = index(case["observations"])
-    observations = extract(sessions, directory, entries.values())
-
-    account(observations, sessions)
-
-    report = case.copy()
-    del report["reviewed"]
-    report["observations"] = observations
-    report["sessions"] = [
-        {key: value for key, value in session.items()
-         if key != "source"}
-        for session in sessions.values()
-    ]
-    report["changes"] = [dict(change) for change in case["changes"]]
-    attach_diffs(report)
-    return report
+    return retained(entry, observed, timestamp)

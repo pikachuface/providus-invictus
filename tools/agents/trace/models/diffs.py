@@ -3,7 +3,7 @@
 import json
 import re
 
-from .fields import digest
+from .fields import Invalid, digest, require
 
 
 HEADER = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -35,6 +35,18 @@ def contains_change(diff, side, line):
         if side == "old" and old == line and row.startswith("-"):
             return True
     return False
+
+
+def selected_hunk(patch, side, line):
+    for hunk in re.split(r"(?m)(?=^@@ -)", patch.decode())[1:]:
+        # The function name after @@ may be outside the selection.
+        header = HEADER.match(hunk)
+        require(header, "Unsupported Git hunk header.")
+        _, _, body = hunk.partition("\n")
+        diff = header[0] + "\n" + body
+        if contains_change(diff, side, line):
+            return diff
+    raise Invalid("Select a changed line on the chosen side.")
 
 
 def diff_fingerprint(change):

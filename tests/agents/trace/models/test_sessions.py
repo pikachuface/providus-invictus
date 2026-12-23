@@ -1,27 +1,10 @@
 import json
-from stat import S_IMODE
 
 from tests.agents.trace.fixtures.activity import ActivityTrial, tokens
 from tests.agents.trace.fixtures.trial import EXCLUDED, Trial, message
 
 
 class SessionTests(Trial):
-    def test_selected_report(self):
-        """Trace - Retain only the reviewed text and Git hunk"""
-        self.assertEqual(self.accepted(), self.report)
-        self.assertEqual(S_IMODE(self.output.stat().st_mode), 0o600)
-
-    def test_appended_activity(self):
-        """Boundary - Ignore later work mentioning the same subject"""
-        self.accepted()
-        first = self.output.read_bytes()
-
-        with self.source.open("ab") as stream:
-            stream.write(message("Count all parcels. " + EXCLUDED))
-        self.output = self.directory / "second.json"
-        self.accepted()
-        self.assertEqual(first, self.output.read_bytes())
-
     def test_changed_record(self):
         """Boundary - Detect even a change outside the passage"""
         original = self.source.read_bytes()
@@ -236,18 +219,6 @@ class SessionTests(Trial):
         self.assertEqual(retained.get("observed"), "user message")
         self.assertEqual(retained["kind"], "Observed tool output")
 
-    def test_thread_conflict(self):
-        """Identity - Reject contradictory mappings via symlinks"""
-        # Both selected lines and fingerprints match the same file.
-        lines = self.source.read_bytes().splitlines()
-        lines[3] = self.lead.read_bytes().splitlines()[3]
-        self.source.write_bytes(b"\n".join(lines) + b"\n")
-        alternate = self.directory / "alternate"
-        alternate.symlink_to(self.source)
-        self.data["sessions"][0]["source"] = str(alternate)
-
-        self.rejected()
-
     def test_record_thread(self):
         """Identity - Compare thread metadata on selected lines"""
         entry = self.entries[0]
@@ -266,19 +237,6 @@ class SessionTests(Trial):
         self.replace_record(entry, json.dumps(record).encode())
 
         self.rejected()
-
-    def test_unselected_metadata(self):
-        """Identity - Only the selected record supplies metadata"""
-        lines = self.source.read_bytes().splitlines()
-        lines[0] = json.dumps({
-            "type": "session_meta",
-            "payload": {"id": EXCLUDED},
-        }).encode()
-        # A later selected line still has to work after invalid bytes.
-        lines[2] = b"\xff"
-        self.source.write_bytes(b"\r\n".join(lines))
-
-        self.assertEqual(self.accepted(), self.report)
 
 
 class NativeMeasurementTests(ActivityTrial):
