@@ -3,7 +3,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[2] / "fixtures"
 
 
 def load_report(name="report.json"):

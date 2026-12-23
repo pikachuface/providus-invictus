@@ -1,7 +1,10 @@
 from unittest import TestCase
 
-from tests.agents.trace.rendering.page import activity_report, view
-from tools.agents.trace.rendering.page import render_report
+from tests.agents.trace.views.documents.page import (
+    activity_report,
+    view,
+)
+from tools.agents.trace.views.documents.page import render_report
 
 
 class AgentsTests(TestCase):
