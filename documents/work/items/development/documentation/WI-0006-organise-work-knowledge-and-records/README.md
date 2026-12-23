@@ -1,5 +1,5 @@
 ---
-status: in-review
+status: closed
 ---
 
 # Organise work, knowledge and records (WI-0006)
@@ -18,15 +18,11 @@ and follow a decision back to the evidence available at the time.
 
 ## Where we stand
 
-[PR #40][first] covers the [project organisation convention][rule]
-and this work item. The migration is ready for review on
-`documents/structure/WI-0006-separate-work-knowledge-records`.
-Start at [Magnum Opus documents][entry]. Only the image path
-changed in the root letter.
-
-**Awaiting owner approval.** Start with [WI-0005][item] to see
-what still needs testing. Then start with [PR #39][pr] to check
-whether you can find the original decision and its evidence.
+**Both PRs merged into `main`.** [PR #40][first] added this item
+and updated the [project organisation convention][rule] at
+`75f95e9`. [PR #41][migration] moved the documentation into
+[work, knowledge and records][entry] at `faca097`. Only the
+image path changed in the root letter.
 
 ## Agreed layout
 
@@ -61,6 +57,7 @@ The Trace results come from the review at `22c966a`.
   drafts in both locations and historical records.
 
 [first]: https://github.com/pikachuface/magnum-opus/pull/40
+[migration]: https://github.com/pikachuface/magnum-opus/pull/41
 [rule]:
   ../../../../../knowledge/conventions/architecture/project-organisation.md
 [entry]: ../../../../../README.md
