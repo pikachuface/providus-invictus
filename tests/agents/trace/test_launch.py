@@ -7,6 +7,11 @@ from tests.agents.trace.fixtures.trial import EXCLUDED, ROOT, Trial
 
 
 LAUNCHER = ROOT / "bin/trace"
+LAUNCHER_USAGE = """Usage: ./bin/trace select CASE.json EVIDENCE.json
+       ./bin/trace render EVIDENCE.json REPORT.html
+
+Use the full path to the launcher from outside its checkout.
+"""
 LEGACY_USAGE = """Usage: python3 -m tools.agents.trace
     select CASE.json EVIDENCE.json
     render EVIDENCE.json REPORT.html
@@ -27,15 +32,11 @@ class LauncherTests(Trial):
 
     def test_help(self):
         """Help - Show both commands without reading evidence"""
-        select = "./bin/trace select CASE.json EVIDENCE.json"
-        render = "./bin/trace render EVIDENCE.json REPORT.html"
-
         for flag in ("-h", "--help"):
             with self.subTest(flag=flag):
                 result = self.launch(flag)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(select, result.stdout)
-                self.assertIn(render, result.stdout)
+                self.assertEqual(result.stdout, LAUNCHER_USAGE)
                 self.assertEqual(result.stderr, "")
 
     def test_slashless_launcher(self):
@@ -93,8 +94,7 @@ class LauncherTests(Trial):
                 result = self.launch(*args)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
-                self.assertIn("./bin/trace", result.stderr)
-                self.assertNotIn(EXCLUDED, result.stderr)
+                self.assertEqual(result.stderr, LAUNCHER_USAGE)
 
     def test_selection(self):
         """Selection - Use the caller's Git and case-relative logs"""

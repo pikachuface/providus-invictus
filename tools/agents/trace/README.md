@@ -22,10 +22,18 @@ mkdir -p -m 700 .local/trace
 
 ## Generate a private report
 
-Keep the case and evidence in a private local directory with mode
-`0700`. Keep the case file at `0600`. Git ignores `.local/`, but
-that alone gives no privacy. Review passages, labels, identities,
-timestamps and **the entire selected Git hunk** before inclusion.
+For a review of this checkout, the commands below use the
+private `.local/trace` directory you created above. Keep its mode
+at `0700` and the case file at `0600`.
+
+This checkout's `.gitignore` covers `.local/` at its root.
+In another repository, `git add` can stage files in `.local/`
+even at `0600`. Keep the case, session files, evidence and HTML
+report in a private directory **outside that working tree**.
+Use absolute paths for all four.
+
+Review passages, labels, identities, timestamps and **the entire
+selected Git hunk** before inclusion.
 Omit secrets, private reasoning, hidden instructions, unrelated
 work, transport details and unnecessary environment data. The
 tool checks the selection mechanically. It cannot decide which
@@ -241,7 +249,7 @@ The retained `usage` object adds `total`, `last`, `counted` and
 `reason`. A null `counted` means unattributed. Individual samples
 do not establish total PR consumption or cost.
 
-Run `tests/run-tests.sh tests/agents/trace` for the synthetic
+Run `./bin/run-tests tests/agents/trace` for the synthetic
 checks.
 
 [example]: ../../../tests/agents/trace/fixtures/report.json

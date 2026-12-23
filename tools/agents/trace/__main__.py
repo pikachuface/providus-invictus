@@ -15,7 +15,9 @@ else:
     sys.path.insert(0, str(checkout_root))
     __package__ = "tools.agents.trace"
     USAGE = """Usage: ./bin/trace select CASE.json EVIDENCE.json
-       ./bin/trace render EVIDENCE.json REPORT.html"""
+       ./bin/trace render EVIDENCE.json REPORT.html
+
+Use the full path to the launcher from outside its checkout."""
 
 from .evidence.fields import Invalid, read_json
 from .evidence.validation import validate
