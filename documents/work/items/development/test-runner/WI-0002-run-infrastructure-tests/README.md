@@ -25,6 +25,9 @@ commands and examples.
 **Deferred** — Run OpenTofu when the first infrastructure suite
 needs it. Use simulated results until then.
 
+See the [draft warnings](proposals/) about stale bytecode and
+shell completion after switching worktrees.
+
 ## Implementation
 
 The [runner] and its [self-tests] share the same layout.
