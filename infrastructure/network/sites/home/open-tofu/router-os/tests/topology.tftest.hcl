@@ -128,17 +128,19 @@ run "bridge" {
     error_message = "Check LAN ports and frame types. Exclude WAN."
   }
 
+  # Match the numeric type of the omitted PVID in the mock plan.
+  # RouterOS may report a default at runtime.
   assert {
     condition = {
       for port in routeros_interface_bridge_port.lan :
       port.interface => tonumber(port.pvid)
-      if port.frame_types != "admit-only-vlan-tagged"
       } == {
+      port_2_access_point         = tonumber(null)
       port_3_personal_workstation = 90
       port_4_proxmox_server       = 99
       port_8_work_laptop          = 50
     }
-    error_message = "Check PVIDs on ports accepting untagged traffic."
+    error_message = "Check LAN PVIDs. Leave the AP's PVID unset."
   }
 
   assert {
