@@ -42,7 +42,11 @@ class LauncherTests(Trial):
     def test_slashless_launcher(self):
         """Help - Run sh trace from the launcher's directory"""
         result = subprocess.run(
-            ["/bin/sh", LAUNCHER.name, "--help"],
+            [
+                "/bin/sh",
+                LAUNCHER.name,
+                "--help"
+            ],
             cwd=LAUNCHER.parent,
             env=self.environment,
             capture_output=True,
@@ -72,7 +76,13 @@ class LauncherTests(Trial):
         del environment["PYTHONPATH"]
 
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "agents.trace", "--help"],
+            [
+                sys.executable,
+                "-B",
+                "-m",
+                "agents.trace",
+                "--help"
+            ],
             cwd=ROOT / "tools",
             env=environment,
             capture_output=True,

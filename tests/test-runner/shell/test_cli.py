@@ -158,7 +158,6 @@ class GeneratedHelpTests(unittest.TestCase):
     def test_manual_lists_both_launchers(self):
         """Manual - Either command accepts the same arguments"""
         page = cli.render_man_page()
-
         for launcher in (r"bin/run\-tests", r"tests/run\-tests.sh"):
             self.assertIn(launcher, page)
 
@@ -215,7 +214,14 @@ class CompletionTests(unittest.TestCase):
         command = 'source "$1" || exit 1\n' + query
         with TemporaryDirectory() as home:
             run = subprocess.run(
-                [shell, *options, "-c", command, shell, script],
+                [
+                    shell,
+                    *options,
+                    "-c",
+                    command,
+                    shell,
+                    script
+                ],
                 cwd=home,
                 env={"HOME": home, "PATH": os.environ["PATH"]},
                 capture_output=True,
@@ -231,7 +237,6 @@ class CompletionTests(unittest.TestCase):
             ["--noprofile", "--norc"],
             "complete -p run-tests run-tests.sh",
         )
-
         for name in ("run-tests", "run-tests.sh"):
             self.assertIn(f"-F _complete_run_tests {name}\n", entries)
 
@@ -243,5 +248,4 @@ class CompletionTests(unittest.TestCase):
             'print -rl -- "${_comps[run-tests]}" '
             '"${_comps[run-tests.sh]}"',
         )
-
         self.assertEqual("_complete_run_tests\n" * 2, entries)
