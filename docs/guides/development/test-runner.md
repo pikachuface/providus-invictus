@@ -110,6 +110,13 @@ source ./tools/test-runner/shell/completions/run-tests.bash
 
 Type `./bin/run-tests --mo` and press **Tab** to complete
 `--mock-test`. Use `tests/` to browse project directories.
+
+If the launcher path contains spaces, escape each one with a
+backslash for **Tab** completion. For example, type
+`/tmp/my\ checkout/bin/run-tests --mo` and press **Tab**.
+Quoting the whole path works for running the command, but
+Bash and Zsh won’t suggest completions.
+
 After switching worktrees, source the script again from the
 new root. Suggestions come from the checkout you last sourced.
 
