@@ -38,6 +38,19 @@ class LauncherTests(Trial):
                 self.assertIn(render, result.stdout)
                 self.assertEqual(result.stderr, "")
 
+    def test_slashless_launcher(self):
+        """Help - Run sh trace from the launcher's directory"""
+        result = subprocess.run(
+            ["/bin/sh", LAUNCHER.name, "--help"],
+            cwd=LAUNCHER.parent,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("./bin/trace select", result.stdout)
+        self.assertEqual(result.stderr, "")
+
     def test_module_help(self):
         """Module help - Preserve the original usage on stdout"""
         result = self.run_trace("--help")
