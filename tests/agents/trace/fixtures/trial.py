@@ -10,7 +10,7 @@ from unittest import TestCase
 
 
 EXAMPLE = Path(__file__).with_name("report.json")
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[4]
 MODULE = "tools.agents.trace"
 EXCLUDED = "excluded-synthetic-marker"
 

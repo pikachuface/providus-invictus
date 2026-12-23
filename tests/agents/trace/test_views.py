@@ -13,7 +13,7 @@ def view(html, name):
 
 class ViewTests(TestCase):
     def setUp(self):
-        fixture = Path(__file__).with_name("activity.json")
+        fixture = Path(__file__).parent / "fixtures" / "activity.json"
         self.report = json.loads(fixture.read_text("utf-8"))
         self.records = {
             r["id"]: r for r in self.report["observations"]

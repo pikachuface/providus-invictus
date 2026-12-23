@@ -30,7 +30,7 @@ class Page(HTMLParser):
 
 class ReportTests(TestCase):
     def setUp(self):
-        fixture = Path(__file__).with_name("report.json")
+        fixture = Path(__file__).parent / "fixtures" / "report.json"
         self.report = json.loads(fixture.read_text("utf-8"))
         self.change = self.report["changes"][0]
         self.request = self.report["observations"][0]

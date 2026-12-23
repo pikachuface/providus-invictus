@@ -5,9 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-from .evidence import select
-from .report import validate
-from .validation import Invalid, read_json
+from .evidence.fields import Invalid, read_json
+from .evidence.validation import validate
 
 
 USAGE = """Usage: python3 -m tools.agents.trace
@@ -27,6 +26,8 @@ def write_private(path, content):
 def generate(action, source):
     data = read_json(source.read_bytes())
     if action == "select":
+        from .selection.sessions import select
+
         report = select(data, source.parent)
         validate(report)
         return json.dumps(report, ensure_ascii=False, indent=2) + "\n"

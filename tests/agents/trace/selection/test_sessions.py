@@ -1,10 +1,10 @@
 import json
 from stat import S_IMODE
 
-from tests.agents.trace.fixture import EXCLUDED, Trial, message
+from tests.agents.trace.fixtures.trial import EXCLUDED, Trial, message
 
 
-class SelectionTests(Trial):
+class SessionTests(Trial):
     def test_selected_report(self):
         """Trace - Retain only the reviewed text and Git hunk"""
         self.assertEqual(self.accepted(), self.report)
@@ -166,26 +166,6 @@ class SelectionTests(Trial):
         self.assertEqual(origins, {"request", "advice", "check"})
         self.assertEqual(report["changes"], self.report["changes"])
 
-    def test_broken_relationships(self):
-        """Origins - Reject misleading or unresolved references"""
-        link = self.selected["links"][0]
-        session = self.data["sessions"][0]
-        for item, key, value in [
-            (session, "parent", "review"),
-            (self.entries[0], "origin", "missing"),
-            (link, "reviewer", ""),
-            (link, "observation", "missing"),
-            (link, "relationship", "assumed"),
-        ]:
-            with self.subTest(key=key):
-                original = item[key]
-                item[key] = value
-                self.rejected()
-                item[key] = original
-
-        self.selected["links"].append(link)
-        self.rejected()
-
     def test_whole_command(self):
         """Disclosure - An excerpt must not copy a whole command"""
         entry = self.entries[0]
@@ -273,14 +253,6 @@ class SelectionTests(Trial):
         record = json.loads(message(entry["text"]))
         record["thread_id"] = "another-thread"
         self.replace_record(entry, json.dumps(record).encode())
-
-        self.rejected()
-
-    def test_focus(self):
-        """Focus - Overlapping matches are ambiguous"""
-        entry = self.entries[0]
-        entry.update(text="aaa", focus="aa")
-        self.replace_record(entry, message("aaa"))
 
         self.rejected()
 

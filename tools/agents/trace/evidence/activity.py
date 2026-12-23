@@ -2,8 +2,7 @@
 
 from graphlib import CycleError, TopologicalSorter
 
-from .changes import check_commit, git
-from .validation import (
+from .fields import (
     Invalid,
     fields,
     repository_path,
@@ -36,15 +35,6 @@ def convention_passage(entry):
     require(passage in entry["text"],
             "Convention passage missing from the selected text.")
     return passage
-
-
-def verify_convention(entry):
-    passage = convention_passage(entry)
-    source = entry["convention"]
-    check_commit(source["revision"])
-    blob = f'{source["revision"]}:{source["path"]}'
-    require(passage.encode() in git("cat-file", "blob", blob),
-            "Convention passage missing from the pinned file.")
 
 
 def validate_instruction(entry):

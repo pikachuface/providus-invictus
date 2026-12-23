@@ -4,7 +4,7 @@ from html import escape
 from pathlib import Path
 from string import Template
 
-from .changes import diff_rows
+from .evidence.diffs import diff_rows
 from .sources import preview, record_description, source_dialog
 from .views import Explorer
 

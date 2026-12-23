@@ -2,37 +2,7 @@
 
 from collections import defaultdict
 
-from .validation import check_metadata, fields, require, text
-
-
-def synthetic(item):
-    for data in (item, item.get("metadata") or {}):
-        for flag in ("synthetic", "is_synthetic"):
-            if data.get(flag, False) is not False:
-                return True
-    return False
-
-
-def selected_usage(selection, record, thread):
-    fields(selection, "previous basis")
-    payload = record["payload"]
-    require(record["type"] == "event_msg" and
-            payload["type"] == "token_count",
-            "Expected a native token count.")
-    info = payload.get("info") or {}
-    total = info.get("total_token_usage") or {}
-    last = info.get("last_token_usage") or {}
-    for item in (info, total, last):
-        check_metadata(item, thread)
-
-    levels = (record, payload, info, total, last)
-    measured = not any(synthetic(item) for item in levels)
-    return {
-        "previous": selection["previous"],
-        "basis": selection["basis"],
-        "total": total.get("total_tokens") if measured else None,
-        "last": last.get("total_tokens") if measured else None,
-    }
+from .fields import fields, require, text
 
 
 def interval(entry, previous, highest, ambiguous):

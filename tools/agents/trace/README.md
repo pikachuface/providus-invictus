@@ -11,7 +11,7 @@ leaves existing permissions alone.
 ```sh
 mkdir -p -m 700 .local/trace
 python3 -m tools.agents.trace render \
-  tests/agents/trace/report.json .local/trace/example.html
+  tests/agents/trace/fixtures/report.json .local/trace/example.html
 ```
 
 ## Generate a private report
@@ -233,5 +233,5 @@ do not establish total PR consumption or cost.
 Run `tests/run-tests.sh tests/agents/trace` for the synthetic
 checks.
 
-[example]: ../../../tests/agents/trace/report.json
-[activity]: ../../../tests/agents/trace/activity.json
+[example]: ../../../tests/agents/trace/fixtures/report.json
+[activity]: ../../../tests/agents/trace/fixtures/activity.json
