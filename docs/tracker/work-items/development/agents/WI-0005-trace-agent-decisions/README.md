@@ -23,7 +23,8 @@ each live in a different conversation.
 
 The independent design recheck cleared all blockers. The owner
 approved building one offline generator for a self-contained HTML
-report. Implementation checks and the timed trial are pending.
+report. PR 1 checks passed in the working tree. The full report
+and timed trial are pending.
 
 Use PR #29 (`cf37222..314e5f6`) for the private trial. Select
 permitted records explicitly before tracing relationships,
@@ -38,28 +39,39 @@ Keep private material out of Git. Use synthetic records in tests.
 
 ## PR 1 — Trace the VLAN fixture
 
-Open directly on **Changes**. Link each handoff to the relevant
-diff and the evidence behind it.
+[Generate the report][guide] and open it directly on **Changes**.
+Link each handoff to the relevant diff and the evidence behind it.
 
-- [ ] Compare the inline HCL in `002c749` with the `lease_macs`
+The coordinator independently checked the private report against
+the original and revised Git hunks. It covered **five changes and
+14 observations**, with explicit limits on coverage. The findings
+were distinct, with the editor’s patch and review recorded.
+
+- [x] Compare the inline HCL in `002c749` with the `lease_macs`
   fixture shared by both MAC tests in `6dd9b9b`. Show the
   reviewer’s request for a test with two distinct valid MACs
   separately from the coordinator’s suggestion to use a fixture.
-- [ ] Attribute the required DHCP checks separately. Show who
+- [x] Attribute the required DHCP checks separately. Show who
   rechecked `314e5f6`, what they reviewed and what they concluded.
   Keep owner approval separate.
-- [ ] Identify the editor only with corroborating edit evidence
+- [x] Identify the editor only with corroborating edit evidence
   or an explicitly reviewed attribution. A commit alone leaves
   the editor unknown.
-- [ ] Group copies under one origin. Distinguish direct references
+- [x] Group copies under one origin. Distinguish direct references
   from reviewed interpretations. Show conflicts and leave
   unsupported motives unknown.
-- [ ] Reject changes inside a selected range. Append the later
-  traceability investigation and confirm identical HTML, links,
-  search results and usage.
-- [ ] Feed in malformed records and hostile markup. Check that
+- [x] Reject changes inside a selected range. Append the later
+  traceability investigation and confirm identical selected
+  evidence, HTML, links and search results.
+- [x] Feed in malformed records and hostile markup. Check that
   excluded text never reaches files, indexes or diagnostics,
   markup stays inert and the report makes no external requests.
+
+Synthetic tests covered copied origins, changed and malformed
+records and hidden messages. In Firefox offline, the private file
+passed checks for Back, Forward, empty results and restoring the
+filter. Hostile synthetic text stayed inert with zero resource
+requests. The highlight was visible at 112,000 characters.
 
 ## PR 2 — Complete the trial
 
@@ -74,6 +86,8 @@ Cover all five commits with the same evidence in **Changes**,
 - [ ] Separate requested, configured and observed model and
   reasoning effort. Count each measurement for selected work
   once. Exclude synthetic samples and flag unattributed usage.
+- [ ] Append the later traceability investigation and confirm
+  identical usage for the selected work.
 - [ ] Distinguish reported success, observed output, review and
   independent reruns. Show the revision, command, tests selected,
   how many ran, results and gaps. Zero tests give no coverage.
@@ -86,3 +100,5 @@ Cover all five commits with the same evidence in **Changes**,
   Within **30 seconds** of opening the report, they correctly
   identify who requested the behaviour, who suggested the approach
   and who checked the result, without identifiers or coaching.
+
+[guide]: ../../../../../../tools/agents/trace/README.md
