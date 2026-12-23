@@ -1,64 +1,81 @@
 "use strict";
 
 const byId = id => document.getElementById(id);
-const links = [...document.querySelectorAll("nav a")];
 const search = byId("search");
-const sourceLinks = article =>
-  [...article.querySelectorAll("[data-source]")];
+const tabs = document.querySelectorAll(".views a");
+const articles = document.querySelectorAll("article");
+let links = [];
+let current;
 
-function filterChanges() {
+function filterView() {
   const term = search.value.trim().toLowerCase();
   const matches = text => text.toLowerCase().includes(term);
   let count = 0;
   for (const link of links) {
-    const article = byId(link.hash.slice(1));
-    const found = !term || matches(article.textContent) ||
-      sourceLinks(article).some(source =>
+    const item = byId(link.hash.slice(1));
+    const sources = [...item.querySelectorAll("[data-source]")];
+    const found = !term || matches(item.textContent) ||
+      sources.some(source =>
         matches(byId(source.dataset.source).textContent)
       );
     link.hidden = !found;
     // Keep the selection so clearing the filter restores its diff.
-    if (link.hasAttribute("aria-current")) article.hidden = !found;
+    const otherChange = current === "changes" &&
+      !link.hasAttribute("aria-current");
+    item.hidden = !found || otherChange;
     if (found) count++;
   }
   document.querySelector("output").textContent =
     term ? count + " of " + links.length : links.length;
-  document.querySelector("nav p").hidden = count > 0;
+  document.querySelector("nav p").hidden = !term || count > 0;
 }
 
-search.addEventListener("input", filterChanges);
+search.addEventListener("input", filterView);
 search.addEventListener("keydown", event => {
   if (event.key === "Enter") {
     links.find(link => !link.hidden)?.click();
   }
 });
 
-function showChange(article) {
+function showView(article, item) {
   const changed = article.hidden;
-  for (const link of links) {
-    const view = byId(link.hash.slice(1));
-    view.hidden = view !== article;
-    if (view.hidden) {
-      link.removeAttribute("aria-current");
-      continue;
-    }
-    link.setAttribute("aria-current", "page");
-    if (link.hidden) {
-      search.value = "";
-      filterChanges();
+  const view = article.dataset.view;
+  if (current !== view) {
+    current = view;
+    search.value = "";
+    for (const tab of tabs) {
+      const active = tab.dataset.view === view;
+      const list = byId(tab.dataset.view + "-list");
+      list.hidden = !active;
+      if (active) {
+        links = [...list.querySelectorAll("a")];
+        tab.setAttribute("aria-current", "page");
+      } else {
+        tab.removeAttribute("aria-current");
+      }
     }
   }
 
-  if (!changed) return;
+  for (const page of articles) page.hidden = page !== article;
+  for (const link of links) {
+    if (link.hash.slice(1) === item.id) {
+      link.setAttribute("aria-current", "location");
+      if (link.hidden) search.value = "";
+    } else {
+      link.removeAttribute("aria-current");
+    }
+  }
+  filterView();
+
+  if (!changed || view !== "changes") return;
   const diff = article.querySelector("pre");
   const line = diff.querySelector(".target");
   if (line) {
     diff.scrollTop = line.offsetTop - diff.clientHeight / 2;
   }
-  if (location.hash) article.querySelector("h2").focus();
 }
 
-function showSource(article, source, canGoBack) {
+function showSource(item, source, canGoBack) {
   const copies = source.closest("details");
   if (copies) copies.open = true;
   const dialog = byId(source.dataset.source);
@@ -71,7 +88,7 @@ function showSource(article, source, canGoBack) {
   function close(event) {
     event.preventDefault();
     if (canGoBack) history.back();
-    else location.replace("#" + article.id);
+    else location.replace("#" + item.id);
   }
 
   dialog.oncancel = close;
@@ -81,17 +98,23 @@ function showSource(article, source, canGoBack) {
 // Only follow anchors generated for this case. Fragments never
 // become selectors, markup or paths to resources.
 function navigate(event) {
-  document.querySelector("dialog[open]")?.close();
+  const opened = document.querySelector("dialog[open]");
+  opened?.close();
   const target = byId(location.hash.slice(1));
-  const article = target?.closest("article") ||
-    document.querySelector("article");
-  showChange(article);
+  const article = target?.closest("article") || articles[0];
+  const item = target?.closest(".entry") || article;
+  showView(article, item);
 
-  const source = target?.querySelector(":scope > .source a");
   // A direct link has no preceding change in the browser history.
-  if (source) showSource(article, source, Boolean(event));
+  if (target?.dataset.source) {
+    showSource(item, target, Boolean(event));
+  } else if (!opened && location.hash) {
+    const heading = article.querySelector("h2");
+    const focus = item === article ? heading : item;
+    focus.focus({preventScroll: true});
+    focus.scrollIntoView({block: "start"});
+  }
 }
 
 window.addEventListener("hashchange", navigate);
-filterChanges();
 navigate();

@@ -137,7 +137,101 @@ evidence or a labelled reviewed association. A command request
 does not establish success. Record the reviewer's conclusion
 separately from owner approval.
 
+Link changes to observations with source text or an explicit
+gap. Turn settings and usage belong in **Agents** and cannot
+serve as direct change evidence or carry an `order` annotation.
+
+## Explore selected activity
+
+The [activity example][activity] shows the retained fields.
+Use the same commands as above. All additions are optional.
+Keep the observations in the order you want to present them.
+The case author supplies the annotations below. Selection
+checks their structure and specific source facts.
+
+### Instructions and order
+
+Use `instruction` on a message. Give a brief and task from one
+record separate IDs, the same line, fingerprint and origin.
+Keep a missing sent assignment as `sent` with `unavailable`
+disclosure. For reconstructed material, always use the instruction
+label `reconstruction`, even when the text is withheld or missing.
+A received message alone cannot prove who sent it.
+
+| Instruction | Source for visible text |
+| --- | --- |
+| `sent` | Assistant message or selected `exec` input |
+| `received`, `historical brief` | User message |
+| `source convention` | Message with a pinned convention |
+| `reconstruction` | Message with reconstructed provenance |
+
+To compare an instruction with a convention, add `convention`
+with `revision`, `path` and `passage`. Selection checks for the
+exact passage in both the permitted text and that Git blob.
+This establishes a text match. It cannot establish motivation.
+
+A line locates a record in its source. For reconstructed
+history it may only identify the replay position. Add an
+`order` only with independent evidence. For example, use
+`{"after": "request", "basis": "The reply quotes the request."}`.
+The earlier ID must be selected. Circular claims are rejected.
+
+### Checks
+
+Add one reviewed `check` per observation. Give the `revision`
+or working-tree qualification, `command`, `tests` selected,
+execution `count`, `result` and remaining `gaps`. Use strings
+except for the count, a non-negative integer. Use `null` for
+unknown commands, tests or counts. Zero means no coverage.
+
+- `claim` records a result reported in a message.
+- `review` records a static review in a message. Use null count.
+- `output` and `rerun` require observed tool output. Use `rerun`
+  only when you verified an independent run.
+
+The tool checks the record type. You interpret the command,
+counts, scope and outcome. Preserve conflicting accounts.
+
+### Settings and token usage
+
+A session may include `requested` and `configured`, each with
+`model`, `effort` and a reviewed `basis`. Use `null` for unknown
+values. Keep the requested settings and snapshot separate.
+
+For native metadata, select a line and fingerprint as usual.
+Set `disclosure` to `excerpt`, leave `text` and `focus` empty,
+and add one of these selectors.
+
+- `"turn": true` reads only model and effort from `turn_context`
+  alongside the usual locator and timestamp.
+- `"usage": {"previous": null, "basis": "Baseline only."}`
+  selects an `event_msg` token count without attributing it.
+- `"usage": {"previous": "baseline", "basis": "Selected run only."}`
+  asserts that the interval since that observation belongs
+  entirely to selected work in the original thread.
+
+**Verify the interval yourself.** If it includes excluded work
+or its scope is uncertain, use null for `previous` and explain
+why. Selection never inspects skipped records for context.
+
+The generator reads `total_tokens` from `total_token_usage` and
+`last_token_usage` under `payload.info`. It counts only the last
+measurement when adjacent selected original samples in the
+same session have compatible positive counters and the increase
+matches that measurement. It checks in source order. Copies,
+synthetic samples, resets, repeated totals and unmatched spans
+stay unattributed. If several session aliases supply original
+measurements for one thread, all its intervals stay unattributed.
+Their line numbers cannot establish a shared order. Hidden
+metadata, including flags on individual counters, fails selection.
+Rendering rechecks the calculation.
+
+The retained `usage` object adds `total`, `last`, `counted` and
+`reason`. A null `counted` means unattributed. Individual samples
+do not establish total PR consumption or cost.
+
 Run `tests/run-tests.sh tests/agents/trace` for the synthetic
 checks.
 
 [example]: ../../../tests/agents/trace/report.json
+[activity]: ../../../tests/agents/trace/activity.json

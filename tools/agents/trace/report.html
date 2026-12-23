@@ -6,14 +6,14 @@
   default-src 'none'; base-uri 'none'; form-action 'none';
   style-src 'sha256-$style_hash'; script-src 'sha256-$script_hash'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Changes · $title</title>
+<title>Offline review · $title</title>
 <style>$style</style>
 </head>
 <body>
 <header>
   <div>
     <div class="eyebrow">Offline review</div>
-    <strong>$title</strong>
+    <h1>$title</h1>
   </div>
   <div>
     $repository<br>
@@ -25,20 +25,28 @@
   </details>
 </header>
 <div class="workspace">
-  <nav aria-label="Changes">
+  <nav aria-label="Explore the review">
+    <div class="views">
+      <a href="#change-1" data-view="changes">Changes</a>
+      <a href="#agents" data-view="agents">Agents</a>
+      <a href="#activity" data-view="activity">Activity</a>
+      <a href="#instructions" data-view="instructions">
+        Instructions</a>
+    </div>
     <div class="row">
-      <h1>Changes</h1>
+      <label for="search">Filter this view</label>
       <output for="search" aria-live="polite"></output>
     </div>
-    <label for="search">Filter files, diffs and evidence</label>
     <input id="search" type="search" autocomplete="off"
            spellcheck="false">
-    <div class="list">$navigation</div>
-    <p hidden>No matches. Clear the filter to see all changes.</p>
+    <div class="list" id="changes-list">$navigation</div>
+    $indexes
+    <p hidden>No matches. Clear the filter to see all records.</p>
   </nav>
   <main>
     <noscript>Enable JavaScript to navigate this report.</noscript>
     $changes
+    $pages
   </main>
 </div>
 $dialogs

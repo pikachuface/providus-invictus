@@ -4,9 +4,12 @@ from collections import defaultdict
 from hashlib import sha256
 from mmap import ACCESS_READ, mmap
 
+from .activity import ANNOTATIONS, verify_convention
 from .changes import attach_diffs
+from .usage import account, selected_usage
 from .validation import (
     Invalid,
+    check_metadata,
     digest,
     fields,
     index,
@@ -15,26 +18,6 @@ from .validation import (
     require,
     text,
 )
-
-
-def check_metadata(item, thread):
-    for metadata in (item, item.get("metadata")):
-        if metadata is None:
-            continue
-        require(isinstance(metadata, dict), "Invalid metadata.")
-        require(metadata.get("thread_id", thread) == thread,
-                "Selected thread identity conflicts with mapping.")
-        for flag in ("is_meta", "hidden", "is_hidden", "is_internal"):
-            require(metadata.get(flag, False) is False,
-                    "Hidden or ambiguous evidence.")
-        for flag in ("visible", "is_visible"):
-            require(metadata.get(flag, True) is True,
-                    "Hidden or ambiguous evidence.")
-        require(metadata.get("visibility", "visible") == "visible",
-                "Unsupported visibility.")
-        channels = (None, "final", "commentary")
-        require(metadata.get("channel") in channels,
-                "Unsupported message channel.")
 
 
 def message_parts(payload, disclosure, thread):
@@ -76,18 +59,21 @@ def permitted_fields(payload, disclosure, thread):
     raise Invalid("Unsupported evidence type.")
 
 
-def retained(entry, observed=None, timestamp=None):
+def retained(entry, observed=None, timestamp=None, **metadata):
     names = (
         "id origin session line kind provenance disclosure "
         "text focus timestamp"
     )
     if entry["disclosure"] != "unavailable":
         names += " record_sha256"
-    fields({"timestamp": None, **entry}, names)
+    fields({"timestamp": None, **entry}, names, ANNOTATIONS)
     if observed is None:
+        require("turn" not in entry and "usage" not in entry,
+                "Omit unavailable metadata.")
         require(entry.get("timestamp") is None,
                 "Omit timestamps for withheld or unavailable data.")
-    return {
+    passage = entry["text"]
+    result = {
         "id": entry["id"],
         "origin": entry["origin"],
         "session": entry["session"],
@@ -97,10 +83,33 @@ def retained(entry, observed=None, timestamp=None):
         "observed": observed,
         "provenance": entry["provenance"],
         "disclosure": entry["disclosure"],
-        "text": entry["text"],
+        "text": passage,
         "focus": entry["focus"],
-        "text_sha256": digest(entry["text"]) if observed else None,
+        "text_sha256": digest(passage) if passage else None,
     }
+    for key in ("instruction", "convention", "order", "check"):
+        if key in entry:
+            result[key] = entry[key]
+    result.update(metadata)
+    if "convention" in result:
+        verify_convention(result)
+    return result
+
+
+def native_metadata(entry, record, timestamp, thread):
+    payload = record["payload"]
+    if "turn" in entry:
+        require(entry["turn"] is True and "usage" not in entry and
+                record["type"] == "turn_context",
+                "Expected a native turn context.")
+        turn = {
+            "model": payload.get("model"),
+            "effort": payload.get("effort"),
+        }
+        return retained(entry, "turn context", timestamp, turn=turn)
+
+    usage = selected_usage(entry["usage"], record, thread)
+    return retained(entry, "token count", timestamp, usage=usage)
 
 
 def match(entry, raw, thread):
@@ -113,11 +122,17 @@ def match(entry, raw, thread):
             return retained(entry)
 
         record = read_json(raw)
-        require(record["type"] == "response_item",
-                "Expected a response item.")
         payload = record["payload"]
         check_metadata(record, thread)
         check_metadata(payload, thread)
+        timestamp = record.get("timestamp")
+        require(entry.get("timestamp", timestamp) == timestamp,
+                "Timestamp mismatch.")
+        if "turn" in entry or "usage" in entry:
+            return native_metadata(entry, record, timestamp, thread)
+
+        require(record["type"] == "response_item",
+                "Expected a response item.")
         observed, parts = permitted_fields(
             payload, disclosure, thread
         )
@@ -131,9 +146,6 @@ def match(entry, raw, thread):
             require(parts == [passage],
                     "Use an excerpt for partial messages.")
 
-        timestamp = record.get("timestamp")
-        require(entry.get("timestamp", timestamp) == timestamp,
-                "Timestamp mismatch.")
         return retained(entry, observed, timestamp)
     except Invalid as error:
         raise Invalid(f"JSONL line {line}. {error}")
@@ -199,6 +211,8 @@ def select(case, directory):
     sessions = index(case["sessions"])
     entries = index(case["observations"])
     observations = extract(sessions, directory, entries.values())
+
+    account(observations, sessions)
 
     report = case.copy()
     del report["reviewed"]

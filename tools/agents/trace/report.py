@@ -2,7 +2,14 @@
 
 from datetime import datetime
 
+from .activity import (
+    ANNOTATIONS,
+    settings,
+    validate_annotations,
+    validate_order,
+)
 from .changes import contains_change, diff_fingerprint
+from .usage import account
 from .validation import (
     digest,
     fields,
@@ -18,7 +25,11 @@ from .validation import (
 
 def validate_sessions(sessions):
     for session in sessions.values():
-        fields(session, "id name thread parent mapping coverage")
+        fields(session, "id name thread parent mapping coverage",
+               "requested configured")
+        for key in ("requested", "configured"):
+            if key in session:
+                settings(session[key], snapshot=True)
         for key in ("name", "thread", "mapping", "coverage"):
             text(session[key])
         seen = set()
@@ -32,7 +43,8 @@ def validate_sessions(sessions):
 
 def validate_observation(entry, sessions, observations):
     fields(entry, "id origin session line timestamp kind provenance "
-                  "observed disclosure text focus text_sha256")
+                  "observed disclosure text focus text_sha256",
+           ANNOTATIONS)
     require(entry["session"] in sessions, "Unknown session.")
     origin = entry["origin"]
     require(origin in observations and
@@ -53,6 +65,7 @@ def validate_observation(entry, sessions, observations):
     else:
         require(entry["line"] is None, "Unexpected source line.")
 
+    metadata = validate_annotations(entry)
     if disclosure in ("unavailable", "withheld"):
         require(entry["text"] == entry["focus"] == "" and
                 entry["text_sha256"] is None and
@@ -63,6 +76,8 @@ def validate_observation(entry, sessions, observations):
 
     if entry["timestamp"] is not None:
         datetime.fromisoformat(text(entry["timestamp"]))
+    if metadata:
+        return
     require(disclosure in ("complete", "excerpt", "redacted"),
             "Unknown disclosure.")
     messages = ("user message", "assistant message")
@@ -101,6 +116,9 @@ def validate_change(change, observations):
                      "uncertainty")
         require(link["observation"] in observations,
                 "Unknown linked observation.")
+        target = observations[link["observation"]]
+        require("usage" not in target and "turn" not in target,
+                "Link source evidence instead of agent metadata.")
         require(link["observation"] not in linked,
                 "Link an observation only once per change.")
         linked.add(link["observation"])
@@ -126,5 +144,7 @@ def validate(report):
     observations = index(report["observations"])
     for entry in observations.values():
         validate_observation(entry, sessions, observations)
+    validate_order(observations)
+    account(observations.values(), sessions, verify=True)
     for change in index(report["changes"]).values():
         validate_change(change, observations)

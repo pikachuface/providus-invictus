@@ -37,7 +37,7 @@ header {
   flex-wrap: wrap;
   font-size: .9rem;
 }
-header strong { font-size: 1.1rem }
+header h1 { font-size: 1.1rem }
 header code, .eyebrow { color: #9eebe2 }
 .eyebrow {
   text-transform: uppercase;
@@ -47,14 +47,6 @@ header code, .eyebrow { color: #9eebe2 }
 }
 header details[open] { width: 100% }
 header :focus-visible { outline-color: #ffd573 }
-.sessions {
-  display: grid;
-  grid-template-columns:
-    repeat(auto-fit, minmax(min(18rem,100%),1fr));
-  gap: 1rem;
-  margin-top: 1rem;
-}
-
 .workspace {
   display: grid;
   grid-template-columns: clamp(14rem, 19vw, 19rem) minmax(0, 1fr);
@@ -78,7 +70,23 @@ label, nav p, output {
   font-size: .85rem;
   color: var(--muted);
 }
-nav label { margin-top: 1rem }
+.views {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: .25rem;
+  margin-bottom: 1rem;
+}
+.views a {
+  text-align: center;
+  font-size: .85rem;
+  font-weight: 650;
+  padding: .5rem .15rem;
+  border-radius: .35rem;
+  background: #eef4fa;
+  text-decoration: none;
+}
+.views a[aria-current] { color: white; background: var(--accent) }
+.views a:hover { text-decoration: underline }
 nav input, button {
   font: inherit;
   color: inherit;
@@ -104,7 +112,7 @@ nav input { min-width: 0; margin: .25rem 0 .65rem }
   color: var(--accent);
   background: #def4f0;
 }
-.list code {
+.list code, .list small {
   display: block;
   margin-top: .2rem;
   color: var(--muted);
@@ -112,7 +120,33 @@ nav input { min-width: 0; margin: .25rem 0 .65rem }
 }
 
 main { padding: 1.25rem clamp(1rem, 2vw, 2rem) }
-article { scroll-margin-top: 1.25rem }
+h2, .entry { scroll-margin-top: 1rem }
+.note { margin: .5rem 0 1rem; color: var(--muted) }
+.entry {
+  max-width: 62rem;
+  margin: .75rem 0;
+  padding: 1rem 1.2rem;
+  font-size: .92rem;
+}
+.entry h3 { margin-bottom: .2rem; color: var(--accent) }
+.entry h4 { margin: .75rem 0 .25rem; font-size: .92rem }
+.entry small { display: block; color: var(--muted) }
+.entry blockquote { padding: .5rem .8rem; background: #f3f6f9 }
+.entry .source, .related:not(:empty) { margin-top: .55rem }
+.related { border-top: var(--edge); padding-top: .45rem }
+.related:empty { display: none }
+.entry dl {
+  margin: .5rem 0;
+  display: grid;
+  grid-template-columns: minmax(6rem, 23%) 1fr;
+  gap: .3rem .6rem;
+}
+.entry dt { font-weight: 600; color: var(--muted) }
+.entry dd { margin: 0 }
+.entry dd code { white-space: pre-wrap }
+.entry:target { border-color: var(--accent) }
+.entry div[id] { padding-block: .35rem }
+.entry :target { background: #fff4d6 }
 .path { margin: .35rem 0 1rem; color: var(--muted) }
 .comparison {
   display: grid;
@@ -120,7 +154,7 @@ article { scroll-margin-top: 1.25rem }
   gap: 1.25rem;
   align-items: start;
 }
-.patch, .card, dialog {
+.patch, .card, .entry, dialog {
   background: white;
   border: var(--edge);
   border-radius: .6rem;
