@@ -1,5 +1,5 @@
 ---
-status: planned
+status: in-progress
 ---
 
 # Rebuild the home network (WI-0004)
@@ -8,9 +8,10 @@ Recover the MikroTik RB5009UG+S+IN from factory defaults with one
 command on the Linux workstation. Keep local networking, DNS and
 administration available when the internet or the servers are down.
 
-**Core design agreed. Implementation and live verification are pending.**
-Prove a fresh login on **port 3** before enabling default-deny rules.
-There is no separate recovery port.
+**VLAN validation passed offline.** The recovery command does
+not exist yet. Keep one Ethernet cable on **port 3** throughout
+recovery. Prove a fresh login there before enabling default-deny
+rules. There is no separate recovery port.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -26,8 +27,16 @@ There is no separate recovery port.
 
 ## Resume the work
 
-Use these three parts of the same work item to find the decision
-behind a change. Each marks proposals and unresolved details.
+**Next, revise the VLAN fixtures in a separate test-only PR.**
+The owner chose inline HCL with comments and named steps.
+Each input stays beside its expected result, so you can review
+the case without opening another data file. Keep all 21 cases,
+the validation rules and production configuration unchanged.
+
+Then finish essential switching and routing, followed by firewall
+rules and NAT, then DHCP and DNS. Rehearse [recovery][lab]
+on an isolated RouterOS CHR VM on KVM before moving on to Proxmox,
+Talos Linux and Kubernetes.
 
 | When you need to… | Read |
 | --- | --- |
@@ -41,30 +50,51 @@ job. External DNS, public certificate renewal and remote access
 have their own dependencies. A failure there must leave a local
 way to administer the network.
 
-**Next up is Proxmox recovery and provisioning.** Keep Proxmox
-reachable on port 4 with the VMs offline. The Kubernetes VMs will
-run **Talos Linux** on VLAN 40. The [server manifest][servers] still
-uses K3s names. Revisit those names when provisioning the VMs.
+Keep Proxmox reachable on port 4 with the VMs offline. The
+Kubernetes VMs will run **Talos Linux** on VLAN 40. Revisit the
+K3s names in the [server manifest][servers] when provisioning
+the VMs.
 
 ## Repository baseline
 
-The [home VLANs and RouterOS configuration][home] at `b112e27`
-matched `origin/main` at `5466dd6` when checked. The live router,
-access point (AP) and advertised routes remain unverified.
+[PR #29][validation] merged into `main` at `d03051b`. The tracked
+[home configuration][home] was unchanged at `faca097`. The
+coordinator ran the [offline checks][offline] in a disposable,
+network-isolated copy with OpenTofu 1.13.11, the local RouterOS
+provider 1.99.1 and a read-only lockfile. `fmt -check -recursive`
+and `validate` passed. `test` reported **21 passed, 0 failed**
+across 18 manifest runs and 3 [mocked topology runs][topology].
+
+Child module tests supply their own inputs and can miss a swapped
+argument in the root. The coordinator confirmed the expected
+bridge ports, all VLAN IDs and gateway bindings in the
+[verbose mocked root plan][wiring].
+
+The coordinator reran each of the 16 negative cases separately
+without `expect_failures` in disposable test files. Each diagnostic
+matched the intended fault.
+
+No CHR or hardware tests ran. The live router, access point (AP),
+advertised routes and recovery procedure remain unverified.
 
 - [The RouterOS root][root] wires switching and routing. The
-  [VLAN loader][loader] reads seven [manifests][vlans]. DHCP,
-  operational DNS, firewall and system policies still need wiring.
-- The [bridge][bridge] already assigns port 3 to Trusted and
-  [port 7 is disabled][ports]. Port 2 still accepts untagged
-  Personal traffic. The target AP link uses tagged traffic only.
-- Earlier review reported that the seven manifests passed offline
-  checks. Six DHCP reservations still have placeholder MACs.
-  Cover malformed subnets, duplicate VLAN IDs and null DHCP range
-  endpoints before relying on validation.
+  [VLAN loader][loader] reads seven [manifests][vlans]. Firewall
+  rules, NAT, DHCP, operational DNS and system policies still
+  need implementation and wiring.
+- The [bridge][bridge] assigns port 3 to Trusted 90 and port 4
+  to untagged Management 99. Port 4 also carries [tagged VLANs
+  30 and 40][tags] for Proxmox VMs. [Port 7 is disabled][ports].
+  Port 2 still accepts untagged Personal traffic. The target AP
+  link uses tagged traffic only.
+- The [manifest tests][cases] now cover malformed subnets,
+  duplicate VLAN IDs and null DHCP range endpoints. Six DHCP
+  reservations still pass [validation][rules] with placeholder
+  MAC addresses. Replace them with verified addresses before
+  creating leases.
 - PRs #9 and #10 merged into earlier parent branches. The module
   renames (`50b475f`) and DHCP validation, service wiring and
-  interface output (`f391789`) were outside that main baseline.
+  interface output (`f391789`) were absent from the earlier
+  baseline (`b112e27`, matching `5466dd6` for the home files).
   Review what to reuse before duplicating or restoring either
   change. Retain the current module boundaries unless a concrete
   problem warrants changing them.
@@ -72,8 +102,10 @@ access point (AP) and advertised routes remain unverified.
 ## Owner decisions
 
 On 21 December 2026 the owner agreed to the DNS and certificate
-proposals and asked for this handoff. Use the latest decisions
-below where they supersede earlier alternatives.
+proposals and authorised documentation only for that handoff.
+The owner later agreed to resume WI-0004 with offline validation
+and a fixture review. **Any live work requires explicit owner
+approval.**
 
 | Topic | Decision |
 | --- | --- |
@@ -84,8 +116,9 @@ below where they supersede earlier alternatives.
 | DNS and certificates | Use Cloudflare over HTTPS and local records. The router retrieves renewals from `vm-identity`. |
 | Operations | Prioritise traffic by purpose without fixed caps. Check the stable channel daily at 06:00 Prague time and install automatically. |
 
-The owner authorised documentation only. Review and approve the
-proposed changes before implementation.
+Port 3 stays on Trusted permanently. The earlier proposals for
+wired 802.1X to switch workstation VLANs and for recovery on
+port 7 are out of scope. Wi-Fi authentication remains separate.
 
 ## Open questions
 
@@ -110,8 +143,8 @@ Resolve each before implementing the affected part.
 
 Keep these ideas separate from the first working LAN.
 
-- Dedicated recovery on port 7 and dynamic workstation VLANs using
-  wired 802.1X. Wi-Fi authentication remains a separate decision.
+- Keep traffic prioritisation, monitoring and certificate
+  automation off the critical path wherever practical.
 - Tailscale routing, remote permissions and client DNS. Reuse local
   URLs remotely without granting Trusted access automatically.
   Separate policy and state in `infrastructure/network/tailscale/`
@@ -143,6 +176,14 @@ revision and any unverified behaviour with this work item.
       unresolved findings and obtain owner approval before rollout.
 
 [home]: ../../../../../../infrastructure/network/sites/home/
+[validation]: https://github.com/pikachuface/magnum-opus/pull/29
+[offline]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
+[wiring]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#review-changes-to-module-inputs
+[rules]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/validation.tf
+[cases]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/tests/manifests.tftest.hcl
+[topology]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/tests/topology.tftest.hcl
+[tags]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/vlans.tf
+[lab]: recovery.md#prove-the-rebuild
 [root]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/main.tf
 [loader]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/vlans.tf
 [vlans]: ../../../../../../infrastructure/network/sites/home/vlans/
