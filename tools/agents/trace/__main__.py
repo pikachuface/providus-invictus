@@ -32,7 +32,7 @@ def generate(action, source):
         validate(report)
         return json.dumps(report, ensure_ascii=False, indent=2) + "\n"
 
-    from .renderer import render_report
+    from .rendering.page import render_report
 
     validate(data)
     return render_report(data)
