@@ -193,7 +193,7 @@ checks after a cold start without the servers.
 [mirror]: https://opentofu.org/docs/cli/commands/providers/mirror/
 [backup]: https://manual.mikrotik.com/docs/getting-started/configuration-management/backup/
 [state]: https://opentofu.org/docs/language/state/
-[tools]: ../../../../../conventions/architecture/project-organisation.md#keep-repository-tools-self-contained
+[tools]: ../../../../../knowledge/conventions/architecture/project-organisation.md#keep-repository-tools-self-contained
 [adoption]: https://help.ui.com/hc/en-us/articles/204909754-Remote-Adoption-Layer-3
 [unifi-ports]: https://help.ui.com/hc/en-us/articles/218506997-Required-Ports-Reference
 [unifi]: https://help.ui.com/hc/en-us/articles/34210126298775-Self-Hosting-UniFi

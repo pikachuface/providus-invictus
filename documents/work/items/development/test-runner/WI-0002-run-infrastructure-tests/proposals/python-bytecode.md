@@ -9,3 +9,6 @@ allows reads, so Python ran the old assertion.
 
 Use a fresh bytecode cache for test imports on each run.
 The runner then reported `AssertionError: 4 != 5`.
+
+Proposed destination
+`documents/knowledge/foot-guns/technologies/python-bytecode.md`

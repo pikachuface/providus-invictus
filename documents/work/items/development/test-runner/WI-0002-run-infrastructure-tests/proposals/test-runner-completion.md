@@ -18,3 +18,6 @@ source ./tools/test-runner/shell/completions/run-tests.zsh
 ```
 
 After we sourced the script in B, Tab offered `tests/alpine/`.
+
+Proposed destination
+`documents/knowledge/foot-guns/technologies/test-runner-completion.md`

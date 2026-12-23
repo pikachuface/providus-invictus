@@ -20,7 +20,7 @@ and follow a decision back to the evidence available at the time.
 
 The layout is agreed. The first PR covers this work item and
 the [project organisation convention][organisation]. For now,
-[start in `docs/`][today].
+[start in `documents/`][today].
 
 **Next** — Move the documents in a second PR and work through
 one real change from both starting points. Keep the root README
@@ -69,7 +69,7 @@ Use the worked example to check the migration.
   that drafts and historical records stay out of the briefs.
 
 [organisation]:
-  ../../../../../conventions/architecture/project-organisation.md
+  ../../../../../knowledge/conventions/architecture/project-organisation.md
 [today]: ../../../../../README.md
 [trace]: ../../../../../../tools/agents/trace/README.md
-[build]: ../../../../../guides/development/agent-instructions.md
+[build]: ../../../../../knowledge/guides/development/agent-instructions.md

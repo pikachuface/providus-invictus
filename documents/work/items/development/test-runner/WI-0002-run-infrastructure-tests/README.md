@@ -57,7 +57,7 @@ compare the manual and completions with the command definitions.
 - [x] Load local suites even if a dependency ships `tests/`.
 - [x] Preserve step diagnostics through skipped cleanup.
 
-[guide]: ../../../../../guides/development/test-runner.md
+[guide]: ../../../../../knowledge/guides/development/test-runner.md
 [runner]: ../../../../../../tools/test-runner/
 [self-tests]: ../../../../../../tests/test-runner/
 [launch]: ../../../../../../tests/test-runner/test_launch.py

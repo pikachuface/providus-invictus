@@ -35,6 +35,6 @@ its sources.
 - [ ] Have the owner review all 11 briefs and approve the role
       assignments.
 
-[guide]: ../../../../../guides/development/agent-instructions.md
+[guide]: ../../../../../knowledge/guides/development/agent-instructions.md
 [check]:
- ../../../../../guides/development/agent-instructions.md#check-a-brief
+ ../../../../../knowledge/guides/development/agent-instructions.md#check-a-brief

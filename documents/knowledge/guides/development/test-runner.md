@@ -180,7 +180,7 @@ Run `./bin/run-tests --self-test` to check that the files
 match the command definitions.
 
 [update]: #update-the-manual-and-completions
-[launcher]: ../../../bin/run-tests
-[original launcher]: ../../../tests/run-tests.sh
-[self]: ../../../tests/test-runner/
-[cli]: ../../../tools/test-runner/shell/cli.py
+[launcher]: ../../../../bin/run-tests
+[original launcher]: ../../../../tests/run-tests.sh
+[self]: ../../../../tests/test-runner/
+[cli]: ../../../../tools/test-runner/shell/cli.py
