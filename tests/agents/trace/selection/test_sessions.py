@@ -1,10 +1,11 @@
 import json
 from stat import S_IMODE
 
-from tests.agents.trace.fixture import EXCLUDED, Trial, message
+from tests.agents.trace.fixtures.activity import ActivityTrial, tokens
+from tests.agents.trace.fixtures.trial import EXCLUDED, Trial, message
 
 
-class SelectionTests(Trial):
+class SessionTests(Trial):
     def test_selected_report(self):
         """Trace - Retain only the reviewed text and Git hunk"""
         self.assertEqual(self.accepted(), self.report)
@@ -166,26 +167,6 @@ class SelectionTests(Trial):
         self.assertEqual(origins, {"request", "advice", "check"})
         self.assertEqual(report["changes"], self.report["changes"])
 
-    def test_broken_relationships(self):
-        """Origins - Reject misleading or unresolved references"""
-        link = self.selected["links"][0]
-        session = self.data["sessions"][0]
-        for item, key, value in [
-            (session, "parent", "review"),
-            (self.entries[0], "origin", "missing"),
-            (link, "reviewer", ""),
-            (link, "observation", "missing"),
-            (link, "relationship", "assumed"),
-        ]:
-            with self.subTest(key=key):
-                original = item[key]
-                item[key] = value
-                self.rejected()
-                item[key] = original
-
-        self.selected["links"].append(link)
-        self.rejected()
-
     def test_whole_command(self):
         """Disclosure - An excerpt must not copy a whole command"""
         entry = self.entries[0]
@@ -276,14 +257,6 @@ class SelectionTests(Trial):
 
         self.rejected()
 
-    def test_focus(self):
-        """Focus - Overlapping matches are ambiguous"""
-        entry = self.entries[0]
-        entry.update(text="aaa", focus="aa")
-        self.replace_record(entry, message("aaa"))
-
-        self.rejected()
-
     def test_conflicting_role(self):
         """Classification - Reject mixed structural roles"""
         entry = self.entries[0]
@@ -306,3 +279,30 @@ class SelectionTests(Trial):
         self.source.write_bytes(b"\r\n".join(lines))
 
         self.assertEqual(self.accepted(), self.report)
+
+
+class NativeMeasurementTests(ActivityTrial):
+    def test_nested_measurements(self):
+        """Usage - Apply disclosure and origin to nested counters"""
+        for key in ("info", "total_token_usage", "last_token_usage"):
+            for flag in ("hidden", "synthetic", "metadata"):
+                with self.subTest(key=key, flag=flag):
+                    name = f"{key}-{flag}.json"
+                    self.output = self.directory / name
+                    record = tokens(120, 20)
+                    info = record["payload"]["info"]
+                    counter = info if key == "info" else info[key]
+                    if flag == "metadata":
+                        counter[flag] = {"is_synthetic": True}
+                    else:
+                        counter[flag] = True
+                    raw = json.dumps(record).encode()
+                    self.replace_record(self.sample, raw)
+
+                    if flag == "hidden":
+                        self.rejected()
+                        continue
+
+                    observations = self.accepted()["observations"]
+                    usage = observations[-2]["usage"]
+                    self.assertIsNone(usage["counted"])

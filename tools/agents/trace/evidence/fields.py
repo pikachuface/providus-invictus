@@ -93,23 +93,3 @@ def validate_anchor(change):
     repository_path(change["path"])
     require(change["side"] in ("new", "old"), "Choose new or old.")
     position(change["line"])
-
-
-def check_metadata(item, thread):
-    for metadata in (item, item.get("metadata")):
-        if metadata is None:
-            continue
-        require(isinstance(metadata, dict), "Invalid metadata.")
-        require(metadata.get("thread_id", thread) == thread,
-                "Selected thread identity conflicts with mapping.")
-        for flag in ("is_meta", "hidden", "is_hidden", "is_internal"):
-            require(metadata.get(flag, False) is False,
-                    "Hidden or ambiguous evidence.")
-        for flag in ("visible", "is_visible"):
-            require(metadata.get(flag, True) is True,
-                    "Hidden or ambiguous evidence.")
-        require(metadata.get("visibility", "visible") == "visible",
-                "Unsupported visibility.")
-        channels = (None, "final", "commentary")
-        require(metadata.get("channel") in channels,
-                "Unsupported message channel.")

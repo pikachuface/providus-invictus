@@ -1,75 +1,21 @@
-from base64 import b64encode
-from hashlib import sha256
 from html import escape
-from pathlib import Path
-from string import Template
 
-from .changes import diff_rows
-from .sources import preview, record_description, source_dialog
-from .views import Explorer
+from ..evidence.diffs import diff_rows
+from .sources import preview, record_description
 
 
-ASSETS = Path(__file__).parent
 SHORT_REVISION = 10
 
 
-def render_report(report: dict) -> str:
-    """Render a validated, reviewed case for offline use."""
-    explorer = Explorer(report)
+def render_changes(changes, explorer):
     navigation = []
-    changes = []
-    for index, change in enumerate(report["changes"], 1):
+    articles = []
+    for index, change in enumerate(changes, 1):
         anchor = f"change-{index}"
         navigation.append(change_link(change, anchor))
         cards = evidence_cards(change["links"], anchor, explorer)
-        changes.append(change_view(change, anchor, cards))
-
-    dialogs = []
-    # Keep one copy of each linked source across all related diffs.
-    for record in explorer.events:
-        session = explorer.sessions[record["session"]]
-        source = explorer.source(record)
-        dialogs.append(source_dialog(source, record, session))
-
-    indexes, pages = explorer.render()
-
-    style = (ASSETS / "report.css").read_text("utf-8")
-    script = (ASSETS / "report.js").read_text("utf-8")
-    template = Template((ASSETS / "report.html").read_text("utf-8"))
-    return template.substitute(
-        style=style,
-        script=script,
-        style_hash=asset_hash(style),
-        script_hash=asset_hash(script),
-        title=escape(report["title"]),
-        repository=escape(report["repository"]),
-        base=escape(report["base"][:SHORT_REVISION]),
-        head=escape(report["head"][:SHORT_REVISION]),
-        coverage=coverage(report),
-        indexes=indexes,
-        pages=pages,
-        navigation="".join(navigation),
-        changes="".join(changes),
-        dialogs="".join(dialogs),
-    )
-
-
-def asset_hash(text):
-    digest = sha256(text.encode("utf-8")).digest()
-    return b64encode(digest).decode("ascii")
-
-
-def coverage(report):
-    notes = "".join(
-        f"<li>{escape(note)}</li>" for note in report["limitations"]
-    )
-    return f"""
-    <ul>{notes}</ul>
-    <p>Links are grouped by origin. Their order does not establish
-    when events occurred. A session identifies where a record was
-    found. A commit alone cannot identify who edited a file.</p>
-    <p>Base <code>{escape(report['base'])}</code><br>
-       Head <code>{escape(report['head'])}</code></p>"""
+        articles.append(change_view(change, anchor, cards))
+    return "".join(navigation), "".join(articles)
 
 
 def change_link(change, anchor):

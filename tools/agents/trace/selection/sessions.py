@@ -4,12 +4,9 @@ from collections import defaultdict
 from hashlib import sha256
 from mmap import ACCESS_READ, mmap
 
-from .activity import ANNOTATIONS, verify_convention
-from .changes import attach_diffs
-from .usage import account, selected_usage
-from .validation import (
+from ..evidence.activity import ANNOTATIONS
+from ..evidence.fields import (
     Invalid,
-    check_metadata,
     digest,
     fields,
     index,
@@ -18,6 +15,28 @@ from .validation import (
     require,
     text,
 )
+from ..evidence.usage import account
+from .git import attach_diffs, verify_convention
+
+
+def check_metadata(item, thread):
+    for metadata in (item, item.get("metadata")):
+        if metadata is None:
+            continue
+        require(isinstance(metadata, dict), "Invalid metadata.")
+        require(metadata.get("thread_id", thread) == thread,
+                "Selected thread identity conflicts with mapping.")
+        for flag in ("is_meta", "hidden", "is_hidden", "is_internal"):
+            require(metadata.get(flag, False) is False,
+                    "Hidden or ambiguous evidence.")
+        for flag in ("visible", "is_visible"):
+            require(metadata.get(flag, True) is True,
+                    "Hidden or ambiguous evidence.")
+        require(metadata.get("visibility", "visible") == "visible",
+                "Unsupported visibility.")
+        channels = (None, "final", "commentary")
+        require(metadata.get("channel") in channels,
+                "Unsupported message channel.")
 
 
 def message_parts(payload, disclosure, thread):
@@ -94,6 +113,36 @@ def retained(entry, observed=None, timestamp=None, **metadata):
     if "convention" in result:
         verify_convention(result)
     return result
+
+
+def synthetic(item):
+    for data in (item, item.get("metadata") or {}):
+        for flag in ("synthetic", "is_synthetic"):
+            if data.get(flag, False) is not False:
+                return True
+    return False
+
+
+def selected_usage(selection, record, thread):
+    fields(selection, "previous basis")
+    payload = record["payload"]
+    require(record["type"] == "event_msg" and
+            payload["type"] == "token_count",
+            "Expected a native token count.")
+    info = payload.get("info") or {}
+    total = info.get("total_token_usage") or {}
+    last = info.get("last_token_usage") or {}
+    for item in (info, total, last):
+        check_metadata(item, thread)
+
+    levels = (record, payload, info, total, last)
+    measured = not any(synthetic(item) for item in levels)
+    return {
+        "previous": selection["previous"],
+        "basis": selection["basis"],
+        "total": total.get("total_tokens") if measured else None,
+        "last": last.get("total_tokens") if measured else None,
+    }
 
 
 def native_metadata(entry, record, timestamp, thread):

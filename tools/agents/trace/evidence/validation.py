@@ -8,9 +8,8 @@ from .activity import (
     validate_annotations,
     validate_order,
 )
-from .changes import contains_change, diff_fingerprint
-from .usage import account
-from .validation import (
+from .diffs import contains_change, diff_fingerprint
+from .fields import (
     digest,
     fields,
     index,
@@ -21,6 +20,7 @@ from .validation import (
     text,
     validate_anchor,
 )
+from .usage import account
 
 
 def validate_sessions(sessions):

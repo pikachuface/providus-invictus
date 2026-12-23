@@ -1,7 +1,7 @@
-from tests.agents.trace.fixture import EXCLUDED, Trial
+from tests.agents.trace.fixtures.trial import EXCLUDED, Trial
 
 
-class ChangeTests(Trial):
+class GitTests(Trial):
     def test_hunk(self):
         """Changes - Select a deletion and omit a distant edit"""
         middle = b"unchanged\n" * 12
