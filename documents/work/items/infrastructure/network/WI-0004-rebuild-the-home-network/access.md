@@ -33,11 +33,13 @@ Keep bridge VLAN filtering and ingress filtering enabled.
 | 8 | Work laptop | Work 50 | Reject client VLAN tags |
 
 Keep the router's bridge interface in the VLANs it routes.
-Preserve untagged Proxmox bootstrap access. Update the [AP setup
-notes][ap-notes] when the [tagged-only AP link](recovery.md#recover-the-access-point)
-is implemented. A missing Wi-Fi tag must never put visitors on
-Personal. A device able to send tags on that cable could still
-reach permitted VLANs, so physical access matters.
+Preserve untagged Proxmox bootstrap access. See the [AP setup
+notes][ap-notes] for normal operation and the separate proposal
+for [factory adoption](recovery.md#recover-the-access-point).
+
+A missing Wi-Fi tag must never put visitors on Personal. A device
+able to send tags on that cable could still reach permitted VLANs,
+so physical access matters.
 
 ## Use the workstation port
 
@@ -213,7 +215,7 @@ Repeat the checks with real clients and fresh connections.
 [ports]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/ports.tf
 [bridge]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf
 [tags]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/vlans.tf
-[ap-notes]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md
+[ap-notes]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#access-point-on-port-2
 [personal]: ../../../../../../infrastructure/network/sites/home/vlans/personal.yaml
 [guests]: ../../../../../../infrastructure/network/sites/home/vlans/guests.yaml
 [iot]: ../../../../../../infrastructure/network/sites/home/vlans/home-automation.yaml
