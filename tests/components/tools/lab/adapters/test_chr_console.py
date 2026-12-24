@@ -5,7 +5,6 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from tools.lab.adapters import chr_console
-from tools.lab.adapters.chr_console import ProofRefused
 from tools.lab.models.chr_interfaces import addresses
 
 
@@ -27,7 +26,7 @@ def command(text, result):
     return text + b"\r", reply
 
 
-def login():
+def login(result=MARKER.encode()):
     return [
         (b"admin+ct250w\r", b"admin+ct250w\r\nPassword: "),
         (
@@ -41,7 +40,7 @@ def login():
             b"\r\n\r\r\r\x1b[9999Bnew password> ",
         ),
         (b"\x03", b"\rnew password> \r\n\r" + PROMPT),
-        command(PROOF, MARKER.encode()),
+        command(PROOF, result),
     ]
 
 
@@ -114,8 +113,16 @@ class Dialogue:
 
 
 class ConsoleTests(TestCase):
+    def assert_refused(self, steps, goal="authenticated"):
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            event, _ = Dialogue(steps).verify(goal)
+        self.assertEqual(event, "console failed")
+        self.assertEqual(output.getvalue(), "")
+
     def test_refusal_is_distinct_from_transport_errors(self):
-        self.assertFalse(issubclass(ProofRefused, ValueError))
+        refusal = chr_console.ProofRefused
+        self.assertFalse(issubclass(refusal, ValueError))
 
     def test_invalid_goal_or_stale_assignment_prevents_input(self):
         guest = Mock()
@@ -135,9 +142,9 @@ class ConsoleTests(TestCase):
         dialogue.fragment = 1
         allowance = sum(len(reply) for _, reply in steps)
 
-        remaining = dialogue.verify(remaining=allowance)
+        outcome = dialogue.verify(remaining=allowance)
 
-        self.assertEqual(remaining, 0)
+        self.assertEqual(outcome, ("authenticated", 0))
         self.assertFalse(dialogue.steps)
         self.assertFalse(MARKER.encode() in PROOF)
 
@@ -147,11 +154,17 @@ class ConsoleTests(TestCase):
         proof = b':put ("fedcba98" . "76543210")'
         steps[-1] = command(proof, second.encode())
 
-        self.assertIsNotNone(Dialogue(steps).verify(marker=second))
+        allowance = sum(len(reply) for _, reply in steps)
+        outcome = Dialogue(steps).verify(
+            marker=second, remaining=allowance
+        )
+        self.assertEqual(outcome, ("authenticated", 0))
 
         steps[-1] = command(proof, MARKER.encode())
-        with self.assertRaises(ProofRefused):
-            Dialogue(steps).verify(marker=second)
+        outcome = Dialogue(steps).verify(
+            marker=second, remaining=allowance
+        )
+        self.assertEqual(outcome, ("console failed", 0))
 
     def test_identification_uses_one_budget_and_no_output(self):
         steps = identification()
@@ -162,9 +175,9 @@ class ConsoleTests(TestCase):
         output = io.StringIO()
 
         with redirect_stdout(output), redirect_stderr(output):
-            remaining = dialogue.verify("identified", allowance)
+            outcome = dialogue.verify("identified", allowance)
 
-        self.assertEqual(remaining, spare)
+        self.assertEqual(outcome, ("identified", spare))
         self.assertFalse(dialogue.steps)
         self.assertFalse(output.getvalue())
 
@@ -194,12 +207,10 @@ class ConsoleTests(TestCase):
                 request, reply = steps[index]
                 for wrong in (reply + b"x", PROMPT, PROMPT + reply):
                     invalid = steps[:index] + [(request, wrong)]
-                    with self.assertRaises(ProofRefused):
-                        Dialogue(invalid).verify()
+                    self.assert_refused(invalid)
 
         request, reply = steps[0]
-        with self.assertRaises(ProofRefused):
-            Dialogue([(request, b"private" + reply)]).verify()
+        self.assert_refused([(request, b"private" + reply)])
 
     def test_echo_or_stale_result_cannot_prove_login(self):
         steps = login()
@@ -214,11 +225,7 @@ class ConsoleTests(TestCase):
             b"private" + reply,
             reply + b"x",
         ):
-            dialogue = Dialogue(steps + [(request, invalid)])
-            with self.assertRaises(ProofRefused) as error:
-                dialogue.verify()
-            self.assertFalse(MARKER in str(error.exception))
-            self.assertFalse("private" in str(error.exception))
+            self.assert_refused(steps + [(request, invalid)])
 
     def test_bad_inventory_or_dhcp_cannot_prove_identity(self):
         rows = inventory()
@@ -237,9 +244,7 @@ class ConsoleTests(TestCase):
         ):
             steps = identification()
             steps[index] = step
-            with self.assertRaises(ProofRefused) as error:
-                Dialogue(steps).verify("identified")
-            self.assertFalse("02:" in str(error.exception))
+            self.assert_refused(steps, "identified")
 
     def test_control_eof_precedes_even_pending_output(self):
         dialogue = Dialogue(login())
@@ -278,8 +283,8 @@ class ConsoleTests(TestCase):
         steps.append((request, reply + b"x"))
         dialogue = Dialogue(steps)
         dialogue.fragment = len(reply)
-        with self.assertRaisesRegex(ProofRefused, "pending"):
-            dialogue.verify()
+        outcome = dialogue.verify(remaining=allowance + 1)
+        self.assertEqual(outcome, ("console failed", 0))
 
         dialogue = Dialogue(steps)
         dialogue.fragment = len(reply)

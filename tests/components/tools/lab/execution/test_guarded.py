@@ -293,6 +293,46 @@ print("console failed")
         self.assertEqual(self.scenario.before_boot.call_count, 2)
         self.assertEqual(self.scenario.disposed.call_count, 2)
 
+    def wrong_marker(self, *, eof):
+        proof = f"""\
+sys.path.insert(0, {str(REPOSITORY)!r})
+from unittest.mock import patch
+from tests.components.tools.lab.adapters import test_chr_console
+from tools.lab.adapters import worker
+from tools.lab.models.chr_interfaces import addresses
+
+marker = test_chr_console.MARKER
+steps = test_chr_console.login(b"fedcba9876543210")
+dialogue = test_chr_console.Dialogue(steps)
+dialogue.control = sys.stdin
+dialogue.pending = worker.CHR_PROMPT
+dialogue.eof_after_last_reply = {eof}
+with patch.object(worker.select, "select", dialogue.select):
+    worker.wait_for_chr(
+        dialogue.guest, marker, addresses(marker), sys.argv[1]
+    )
+"""
+        return self.worker(proof)
+
+    def test_serial_eof_after_wrong_marker_keeps_grant(self):
+        goal = "authenticated"
+        with (
+            self.wrong_marker(eof=False),
+            self.assertRaisesRegex(
+                RuntimeError, "console failed.*disposal=confirmed"
+            ),
+        ):
+            controller.rehearse(self.scenario, console=goal)
+        self.scenario.disposed.assert_called_once_with()
+
+        self.scenario.disposed.reset_mock()
+        with (
+            self.wrong_marker(eof=True),
+            self.assertRaisesRegex(RuntimeError, "unconfirmed"),
+        ):
+            controller.rehearse(self.scenario, console=goal)
+        self.scenario.disposed.assert_not_called()
+
     def test_only_confirmed_console_failure_releases_grant(self):
         with (
             self.worker("print('console failed', flush=True)"),

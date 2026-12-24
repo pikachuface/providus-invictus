@@ -424,10 +424,6 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
         if readable is None:
             return
 
-        if pending == "console failed":
-            print(pending, flush=True)
-            return
-
         if serial in readable:
             chunk = serial.read(SERIAL_READ_BYTES)
             if not chunk:
@@ -441,6 +437,8 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
 
         if pending:
             print(pending, flush=True)
+            if pending != goal:
+                return
             pending = None
             continue
 
@@ -455,19 +453,20 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
         from tools.lab.adapters import chr_console
 
         # Recheck control and guest liveness before either event.
-        try:
-            unused = chr_console.verify(
-                guest, marker, addresses, goal, remaining
-            )
-        except chr_console.ProofRefused:
-            pending = "console failed"
-            continue
-        if unused is None:
+        outcome = chr_console.verify(
+            guest, marker, addresses, goal, remaining
+        )
+        if outcome is None:
             return
+        event, unused = outcome
+        if type(event) is not str or event not in (
+            goal, chr_console.CONSOLE_FAILURE
+        ):
+            raise ValueError("Invalid CHR console event.")
         if type(unused) is not int or not 0 <= unused <= remaining:
             raise ValueError("Invalid CHR serial allowance.")
         remaining = unused
-        pending = goal
+        pending = event
 
 
 def stop(guest):

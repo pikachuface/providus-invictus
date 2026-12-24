@@ -6,6 +6,7 @@ import sys
 from tools.lab.models import chr_interfaces
 
 
+CONSOLE_FAILURE = "console failed"
 LOGIN = b"admin+ct250w"
 PASSWORD = LOGIN + b"\r\nPassword: "
 LICENCE = b"\r\nDo you want to see the software license? [Y/n]: "
@@ -152,4 +153,6 @@ def verify(guest, marker, addresses, goal, remaining):
         console.check(timeout=0)
     except _Cancelled:
         return None
-    return console.remaining
+    except ProofRefused:
+        return CONSOLE_FAILURE, console.remaining
+    return goal, console.remaining

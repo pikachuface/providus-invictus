@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from tests.components.tools.lab.adapters.test_chr_console import login
 from tools.lab.adapters import chr_console, worker
 from tools.lab.models import chr_interfaces
 
@@ -468,6 +469,38 @@ class ChrFixture(WorkerFixture):
 
 
 class ChrTests(ChrFixture):
+    def check_refusal_drain(self, trailing, expected):
+        steps = login(b"fedcba9876543210")
+        chunks = [CHR_PROMPT]
+        events = [[]]
+        for _, reply in steps:
+            events.extend([[], [self.serial]])
+            chunks.append(reply)
+        allowance = sum(map(len, chunks))
+        self.console([CHR_PROMPT], *events, [self.serial])
+        self.serial.read.side_effect = chunks + [trailing]
+        self.guest.stdin.write.side_effect = len
+
+        with (
+            patch.object(worker, "SERIAL_LIMIT_BYTES", allowance),
+            self.assertRaisesRegex(ValueError, expected),
+        ):
+            worker.run(MARKER, "", "authenticated")
+
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        writes = self.guest.stdin.write.call_count
+        self.assertEqual(writes, len(steps))
+        self.guest.stdin.close.assert_called_once()
+        self.serial.close.assert_called_once()
+        self.guest.terminate.assert_called_once()
+        self.guest.wait.assert_called_once()
+
+    def test_serial_eof_after_wrong_marker_blocks_confirmation(self):
+        self.check_refusal_drain(b"", "serial output closed")
+
+    def test_extra_byte_after_wrong_marker_blocks_confirmation(self):
+        self.check_refusal_drain(b"x", "serial output limit")
+
     def test_serial_eof_during_login_reaps_without_confirmation(self):
         banner = b"private\x1bc" + CHR_PROMPT
         self.console([banner], [], [], [self.serial])
@@ -609,8 +642,9 @@ class ConsoleTests(ChrFixture):
         super().setUp()
         self.addresses = chr_interfaces.addresses(MARKER)
         self.verify = self.stack.enter_context(
-            patch.object(chr_console, "verify", return_value=1024)
+            patch.object(chr_console, "verify")
         )
+        self.verify.return_value = ("identified", 1024)
 
     def assert_disposed(self):
         self.guest.stdin.close.assert_called_once()
@@ -622,6 +656,7 @@ class ConsoleTests(ChrFixture):
     def test_authentication_gets_remaining_bytes_after_prompt(self):
         banner = b"private\x1bc" + CHR_PROMPT
         self.console([banner[:-1], banner[-1:]])
+        self.verify.return_value = ("authenticated", 1024)
 
         code = worker.run(MARKER, "", "authenticated")
 
@@ -725,18 +760,20 @@ class ConsoleTests(ChrFixture):
 
     def test_rejection_reports_only_failure_then_disposal(self):
         self.console([CHR_PROMPT], [], [self.serial])
-        self.verify.side_effect = chr_console.ProofRefused("private")
+        self.serial.read.side_effect = [CHR_PROMPT, b"private"]
+        self.verify.return_value = ("console failed", 1024)
 
         code = worker.run(MARKER, "", "identified")
 
         self.assertEqual(code, 0)
         expected = "verified\nconsole failed\nclosed\n"
         self.assertEqual(self.output.getvalue(), expected)
+        self.assertEqual(self.serial.read.call_count, 2)
         self.assert_disposed()
 
     def test_control_eof_wins_over_rejection(self):
         self.console([CHR_PROMPT], [], [self.source])
-        self.verify.side_effect = chr_console.ProofRefused("private")
+        self.verify.return_value = ("console failed", 1024)
 
         worker.run(MARKER, "", "identified")
 
@@ -746,7 +783,7 @@ class ConsoleTests(ChrFixture):
 
     def test_rejection_with_bad_exit_never_confirms_disposal(self):
         self.console([CHR_PROMPT])
-        self.verify.side_effect = chr_console.ProofRefused("private")
+        self.verify.return_value = ("console failed", 1024)
         self.guest.wait.return_value = 7
 
         with self.assertRaisesRegex(ValueError, "exit status"):
@@ -780,7 +817,7 @@ class ConsoleTests(ChrFixture):
 
         def proof(*args):
             self.guest.poll.return_value = 0
-            return 1024
+            return "authenticated", 1024
 
         self.verify.side_effect = proof
         with self.assertRaisesRegex(ValueError, "before shutdown"):
@@ -793,7 +830,7 @@ class ConsoleTests(ChrFixture):
             [CHR_PROMPT], [], [], [self.serial], [self.serial]
         )
         self.serial.read.side_effect = [CHR_PROMPT, CHR_PROMPT, b"x"]
-        self.verify.return_value = len(CHR_PROMPT)
+        self.verify.return_value = ("identified", len(CHR_PROMPT))
 
         with self.assertRaisesRegex(ValueError, "limit"):
             worker.run(MARKER, "", "identified")
@@ -805,10 +842,20 @@ class ConsoleTests(ChrFixture):
 
     def test_dialogue_cannot_increase_the_serial_budget(self):
         self.console([CHR_PROMPT])
-        self.verify.return_value = 64 * 1024
+        self.verify.return_value = ("identified", 64 * 1024)
 
         with self.assertRaisesRegex(ValueError, "allowance"):
             worker.run(MARKER, "", "identified")
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.guest.wait.assert_called_once()
+
+    def test_dialogue_cannot_publish_private_text(self):
+        self.console([CHR_PROMPT])
+        self.verify.return_value = ("private", 1024)
+
+        with self.assertRaisesRegex(ValueError, "event") as error:
+            worker.run(MARKER, "", "identified")
+        self.assertNotIn("private", str(error.exception))
         self.assertEqual(self.output.getvalue(), "verified\n")
         self.guest.wait.assert_called_once()
 
