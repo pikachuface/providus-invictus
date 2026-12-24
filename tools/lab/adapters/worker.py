@@ -17,6 +17,9 @@ PORTS = (2, 3, 4)
 NETWORK = "/proc/self/ns/net"
 STANDARD_FDS = {0, 1, 2}
 CHILD_TIMEOUT_SECONDS = 2
+CHR_BIOS = "/bios.bin"
+CHR_DISK = "/disk.raw"
+CHR_MEMORY_MIB = 512
 
 # Linux x86-64, linux/if_tun.h and struct ifreq.
 TUNSETIFF      = 0x400454CA
@@ -38,7 +41,7 @@ class Refused(Exception):
     """The specific synthetic wiring fault was detected."""
 
 
-def validate(marker, fault):
+def validate(marker, fault, mode=None):
     if type(marker) is not str or not re.fullmatch(
         "[0-9a-f]{16}", marker
     ):
@@ -47,6 +50,8 @@ def validate(marker, fault):
         "", "extra-link", "swap"
     ):
         raise ValueError("Unknown synthetic fault.")
+    if mode is not None and (mode != "chr" or fault):
+        raise ValueError("Expected CHR without synthetic faults.")
 
 
 def status():
@@ -291,28 +296,48 @@ def sealed_firmware(stack, marker):
     return fd
 
 
-def guest_arguments(bios, taps):
-    args = [
+def qemu_arguments(bios_path, serial):
+    return [
         "/usr/bin/qemu-system-x86_64",
         "-no-user-config",
         "-nodefaults",
         "-no-reboot",
         "-machine", "pc,accel=kvm",
-        "-bios", f"/proc/self/fd/{bios}",
+        "-bios", bios_path,
         "-display", "none",
-        "-serial", "none",
+        "-serial", serial,
         "-monitor", "none",
         "-parallel", "none",
-        "-chardev", "stdio,id=marker,signal=off",
-        "-device",
-        f"isa-debugcon,chardev=marker,iobase={DEBUG_PORT:#x}",
     ]
+
+
+def tap_arguments(taps):
+    args = []
     for port, fd in zip(PORTS, taps):
         args.extend([
             "-netdev", f"tap,id=port{port},fd={fd},vhost=off",
             "-device", f"e1000,netdev=port{port},romfile=,rombar=0",
         ])
     return args
+
+
+def guest_arguments(bios, taps):
+    args = qemu_arguments(f"/proc/self/fd/{bios}", "none")
+    args.extend([
+        "-chardev", "stdio,id=marker,signal=off",
+        "-device",
+        f"isa-debugcon,chardev=marker,iobase={DEBUG_PORT:#x}",
+    ])
+    return args + tap_arguments(taps)
+
+
+def chr_arguments(taps):
+    args = qemu_arguments(CHR_BIOS, "stdio")
+    args.extend([
+        "-m", str(CHR_MEMORY_MIB),
+        "-drive", f"format=raw,if=ide,file={CHR_DISK}",
+    ])
+    return args + tap_arguments(taps)
 
 
 def check_marker(actual, marker, status):
@@ -338,6 +363,53 @@ def wait_for_shutdown(guest, marker):
         raise ValueError("Expected control pipe closure.")
 
 
+# The fresh console prompt ends in a space, without a newline.
+CHR_PROMPT = b"MikroTik 7.24.8 (long-term)\r\r\nCHR Login: "
+# CHR resets the terminal (ESC c) just before the banner.
+CHR_PROMPTS = (b"\n" + CHR_PROMPT, b"\x1bc" + CHR_PROMPT)
+PROMPT_BYTES = max(len(prompt) for prompt in CHR_PROMPTS)
+SERIAL_READ_BYTES = 4096
+SERIAL_LIMIT_BYTES = 64 * 1024
+
+
+def wait_for_chr(guest):
+    serial = guest.stdout
+    remaining = SERIAL_LIMIT_BYTES
+    # Treat the start of the stream as the start of a line.
+    tail = b"\n"
+    ready = False
+
+    while True:
+        # Drain queued bytes and check for cancellation before
+        # accepting a prompt that could end at a read boundary.
+        prompt = not ready and tail.endswith(CHR_PROMPTS)
+        timeout = 0 if prompt else None
+        readable, _, _ = select.select(
+            [sys.stdin, serial], [], [], timeout
+        )
+        if sys.stdin in readable:
+            if sys.stdin.buffer.read(1):
+                raise ValueError("Expected control pipe closure.")
+            return
+        if guest.poll() is not None:
+            raise ValueError("CHR exited before shutdown.")
+
+        if serial in readable:
+            chunk = serial.read(SERIAL_READ_BYTES)
+            if not chunk:
+                raise ValueError("CHR serial output closed.")
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise ValueError("CHR serial output limit exceeded.")
+            if not ready:
+                tail = (tail + chunk)[-PROMPT_BYTES:]
+            continue
+
+        if prompt:
+            print("ready", flush=True)
+            ready = True
+
+
 def stop(guest):
     guest.stdout.close()
     status = guest.poll()
@@ -356,29 +428,43 @@ def stop(guest):
         raise ValueError(f"Unexpected guest exit status {status}.")
 
 
-def run(marker, fault):
-    validate(marker, fault)
+def boot(stack, marker, taps, mode):
+    if mode == "chr":
+        args = chr_arguments(taps)
+        descriptors = tuple(taps)
+    else:
+        bios = sealed_firmware(stack, marker)
+        args = guest_arguments(bios, taps)
+        descriptors = (bios, *taps)
+
+    if not authorised("verified", b"boot\n"):
+        return
+    guest = subprocess.Popen(
+        args,
+        env={},
+        close_fds=True,
+        pass_fds=descriptors,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=0,
+    )
+    stack.callback(stop, guest)
+    if mode == "chr":
+        wait_for_chr(guest)
+    else:
+        wait_for_shutdown(guest, marker)
+
+
+def run(marker, fault, mode=None):
+    validate(marker, fault, mode)
     check_sandbox()
     try:
         with ExitStack() as stack:
             taps = wire(stack, fault)
             if taps is not None:
                 drop_privileges()
-                bios = sealed_firmware(stack, marker)
-                args = guest_arguments(bios, taps)
-                if authorised("verified", b"boot\n"):
-                    guest = subprocess.Popen(
-                        args,
-                        env={},
-                        close_fds=True,
-                        pass_fds=(bios, *taps),
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL,
-                        bufsize=0,
-                    )
-                    stack.callback(stop, guest)
-                    wait_for_shutdown(guest, marker)
+                boot(stack, marker, taps, mode)
     except Refused as refusal:
         if str(refusal) != fault:
             raise ValueError("Unrequested wiring fault.")
