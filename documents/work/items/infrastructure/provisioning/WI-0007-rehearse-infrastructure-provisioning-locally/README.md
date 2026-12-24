@@ -7,11 +7,11 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**All 10 KVM scenarios passed at `500e8c4` with zero skips.**
+**All 10 KVM scenarios passed again at `e34c494` with zero skips.**
 Both MikroTik Cloud Hosted Router (CHR) guests reached the
 login prompt. The lab [stopped and reaped][results] both
-QEMU processes.
-Console provisioning and traffic checks still need approval.
+QEMU processes. Console provisioning and traffic checks
+still need approval.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -74,10 +74,15 @@ PR #56 covered the runner and synthetic checks only.
 
 An ordinary user ran the checks from a clean archive of
 `500e8c4`. All 17 manifests passed offline verification, as did
-all 98 [lab component tests][offline lab tests]. The KVM run
-then covered eight [diskless cases][vm] and two CHR boots.
+all 98 [lab component tests][offline lab tests]. All eight
+[diskless cases][vm] and both CHR boots passed with zero skips.
 
-**Isolation.** The run used extra user, PID, mount and
+**After review.** From clean archives of `e34c494`, we verified
+17 manifests. All 213 component tests (including 103 lab tests)
+and 376 separate runner checks passed with zero skips. The KVM
+rerun reproduced the observations below for both CHR boots.
+
+**Isolation.** Both runs used extra user, PID, mount and
 disconnected network namespaces. `MAGNUM_OPUS_LAB_SSD` pointed
 to a temporary dedicated bind mount under `/tmp` containing the
 verified source image. Only the lab could see the mount. No
@@ -89,16 +94,25 @@ relay when a fresh guest reached the same prompt. Neither guest
 received input. We didn’t test graceful RouterOS shutdown.
 
 An observer sampled both QEMU processes. Each had its own
-loopback-only network namespace,
-three TAPs, an empty environment, no effective capabilities,
-`/dev/null` as input, a pipe for output, a read-only BIOS and
-a distinct private 128 MiB disk.
+loopback-only network namespace, three TAPs, an empty environment
+and no effective capabilities. Each used `/dev/null` for input,
+a pipe for output, a read-only BIOS and a distinct private
+128 MiB disk.
 
 **Cleanup.** No CHR processes, run directories or pending markers
 remained after exit. The [source image][image] SHA-256 was
 unchanged.
 
-The checks stopped at the prompt. Factory interface mapping,
+**Separate fault checks on a disposable copy of `e34c494`.**
+After the observer saw QEMU open its disk, we killed the relay
+before the prompt. The expected error reported `last=verified`,
+`reason=launcher lost` and `disposal=confirmed`. A fresh boot
+succeeded and cleanup removed both disks.
+
+Replacing the granted directory before handoff prevented writes
+to either directory. The runner kept the cleanup marker.
+
+No check went beyond the login prompt. Factory interface mapping,
 provisioning, forwarding and physical recovery remain unverified.
 
 ## Next decision
