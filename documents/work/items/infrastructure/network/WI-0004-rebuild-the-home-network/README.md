@@ -8,10 +8,10 @@ Recover the MikroTik RB5009UG+S+IN from factory defaults with one
 command on the Linux workstation. Keep local networking, DNS and
 administration available when the internet or the servers are down.
 
-**VLAN validation passed offline.** The recovery command does
-not exist yet. Keep one Ethernet cable on **port 3** throughout
-recovery. Prove a fresh login there before enabling default-deny
-rules. There is no separate recovery port.
+**VLAN validation and the port 2 checks passed offline.** The
+recovery command does not exist yet. Keep one Ethernet cable on
+**port 3** throughout recovery. Prove a fresh login there before
+enabling default-deny rules. There is no separate recovery port.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -27,14 +27,15 @@ rules. There is no separate recovery port.
 
 ## Resume the work
 
-**Next, revise the VLAN fixtures in a separate test-only PR.**
-The owner chose inline HCL with comments and named steps.
-Each input stays beside its expected result, so you can review
-the case without opening another data file. Keep all 21 cases,
-the validation rules and production configuration unchanged.
+**Next, check for gaps in essential switching and routing.**
+Compare the [RouterOS root][root] and [mocked root plan][wiring]
+with the [network design](access.md). Report any gaps before
+moving on to firewall rules and NAT. Owner approval covered the
+tagged-only access point (AP) link in normal operation and its
+offline checks. Further implementation needs separate approval.
+[Factory adoption][adoption] remains a proposal.
 
-Then finish essential switching and routing, followed by firewall
-rules and NAT, then DHCP and DNS. Rehearse [recovery][lab]
+DHCP and DNS follow firewall rules and NAT. Rehearse [recovery][lab]
 on an isolated RouterOS CHR VM on KVM before moving on to Proxmox,
 Talos Linux and Kubernetes.
 
@@ -74,7 +75,24 @@ The coordinator reran each of the 16 negative cases separately
 without `expect_failures` in disposable test files. Each diagnostic
 matched the intended fault.
 
-No CHR or hardware tests ran. The live router, access point (AP),
+[PR #43][fixtures] merged at `10737b6`. All 21 tests passed
+offline. Only the [manifest fixtures][cases] changed. The owner
+chose inline HCL with comments and named steps so each input
+stays beside its expected result. The validation rules and
+router configuration stayed unchanged.
+
+At `8b9436b`, `fmt -check -recursive`, `validate` and **all 21
+tests passed** in the same offline environment. The coordinator
+compared the configured attributes of all 38 resources in both
+[mocked root plans][wiring] (`10737b6` and `8b9436b`) and verified
+every bridge port and all seven VLAN interfaces and gateways.
+
+Only [port 2][ap] changed. At `10737b6` the bridge assigned
+untagged traffic to Personal. At `8b9436b` the configuration
+admits only VLAN-tagged frames on port 2, omits its Personal
+PVID and adds it to the tagged members of VLAN 10.
+
+No CHR or live tests ran. The live router and AP settings,
 advertised routes and recovery procedure remain unverified.
 
 - [The RouterOS root][root] wires switching and routing. The
@@ -84,8 +102,6 @@ advertised routes and recovery procedure remain unverified.
 - The [bridge][bridge] assigns port 3 to Trusted 90 and port 4
   to untagged Management 99. Port 4 also carries [tagged VLANs
   30 and 40][tags] for Proxmox VMs. [Port 7 is disabled][ports].
-  Port 2 still accepts untagged Personal traffic. The target AP
-  link uses tagged traffic only.
 - The [manifest tests][cases] now cover malformed subnets,
   duplicate VLAN IDs and null DHCP range endpoints. Six DHCP
   reservations still pass [validation][rules] with placeholder
@@ -177,6 +193,9 @@ revision and any unverified behaviour with this work item.
 
 [home]: ../../../../../../infrastructure/network/sites/home/
 [validation]: https://github.com/pikachuface/magnum-opus/pull/29
+[fixtures]: https://github.com/pikachuface/magnum-opus/pull/43
+[ap]: access.md#connect-the-ports
+[adoption]: recovery.md#recover-the-access-point
 [offline]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
 [wiring]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#review-changes-to-module-inputs
 [rules]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/validation.tf

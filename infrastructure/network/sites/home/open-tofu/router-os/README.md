@@ -2,9 +2,36 @@
 
 RouterOS configuration managed with OpenTofu.
 
-The access point uses untagged traffic for the personal network.
-Set its management VLAN in UniFi to match the
-[management manifest](../../vlans/management.yaml).
+<details open>
+<summary><strong>Contents</strong></summary>
+
+- [Access point on port 2](#access-point-on-port-2)
+- [Check the home VLANs offline](#check-the-home-vlans-offline)
+  - [Review module inputs](#review-changes-to-module-inputs)
+
+</details>
+
+## Access point on port 2
+
+The [bridge](switching/bridge.tf) expects **tagged traffic only**
+from the UniFi access point (AP) in normal operation.
+
+Before rollout, compare the AP’s actual UniFi settings with the
+[tagged VLANs](switching/vlans.tf). Live checks and rollout each
+require explicit owner approval.
+
+- **Wi-Fi** — The AP must tag traffic for Personal 10, Guests 20,
+  Home Automation 30 and Work 50.
+- **AP management** — The AP must tag its own traffic on
+  [Management 99](../../vlans/management.yaml).
+
+If the AP sends Personal traffic untagged, **Personal Wi-Fi
+clients will lose network access**. Untagged management traffic
+would also leave the AP unreachable over this link. Resolve any
+mismatch before rollout.
+
+Temporary untagged access for [factory adoption][adoption] is
+a separate proposal. The normal configuration has no such mode.
 
 ## Check the home VLANs offline
 
@@ -36,8 +63,7 @@ The negative tests reuse [the same rules](validation.tf) through
 a symlink in `tests/manifests/`. The topology tests mock RouterOS
 and inspect the root, bridge ports, VLANs and gateway addresses.
 
-These checks cannot prove live connectivity. Port 2 still accepts
-untagged Personal traffic pending the tagged-only AP change.
+These checks cannot verify the AP’s settings or live connectivity.
 The six `XX:XX:XX:XX:XX:XX` placeholders pass offline validation.
 Replace them with verified MAC addresses before creating leases.
 
@@ -51,7 +77,21 @@ inspect the mocked root plan in the same disposable copy.
 offline_tofu test -verbose -filter=tests/topology.tftest.hcl
 ```
 
-In the **home** run, check `module.switching` for port 3 PVID 90,
-port 4 PVID 99 and port 4 tagged on VLANs 30 and 40 only. Under
-`module.routing`, match each `vlan-<name>` to its manifest ID and
-check each `vlan_gateway` binds `10.10.<ID>.1/24` to that interface.
+In the **home** run, check `module.switching`.
+
+- Find `port_2_access_point` in the bridge ports. Expect
+  `frame_types = "admit-only-vlan-tagged"`, `ingress_filtering = true`
+  and **no configured PVID**. Any explicit value, including 10
+  or 99, fails this check. RouterOS may report a default at
+  runtime. Check the bridge has `vlan_filtering = true`.
+- In the bridge VLAN entries, look for `port_2_access_point` in
+  `tagged` on **10, 20, 30, 50 and 99 only**. It must be absent
+  from 40 and 90 and from every `untagged` list.
+- Check port 3 PVID 90, port 4 PVID 99 and port 4 tagged on
+  VLANs 30 and 40 only.
+
+Under `module.routing`, match each `vlan-<name>` to its manifest
+ID and check each `vlan_gateway` binds `10.10.<ID>.1/24` to
+that interface.
+
+[adoption]: ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/recovery.md#recover-the-access-point

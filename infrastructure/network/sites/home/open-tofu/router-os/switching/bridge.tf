@@ -8,8 +8,9 @@ resource "routeros_interface_bridge" "lan" {
 locals {
   bridge_ports = {
     port_2_access_point = {
-      vlan_for_untagged_traffic = var.vlan_ids.personal # Personal
-      frame_types               = "admit-all"
+      # Personal now requires a tag like every other AP VLAN.
+      vlan_for_untagged_traffic = null
+      frame_types               = "admit-only-vlan-tagged"
     }
 
     port_3_personal_workstation = {
