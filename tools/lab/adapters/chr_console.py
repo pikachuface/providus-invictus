@@ -56,7 +56,7 @@ class _Console:
         self.guest = guest
         self.remaining = remaining
 
-    def check(self, timeout):
+    def _serial_ready(self, timeout):
         serial = self.guest.stdout
         ready, _, _ = select.select(
             [sys.stdin, serial], [], [], timeout
@@ -67,10 +67,17 @@ class _Console:
             raise _Cancelled
         if self.guest.poll() is not None:
             raise ValueError("CHR exited during verification.")
-        if timeout == 0 and serial in ready:
+        return serial in ready
+
+    def require_quiet(self):
+        if self._serial_ready(timeout=0):
             # A readable pipe may signal EOF instead of extra data.
             self.read(1)
             raise ProofRefused("Unexpected pending CHR output.")
+
+    def wait_for_reply(self):
+        self._serial_ready(timeout=None)
+        return self.read(self.remaining + 1)
 
     def read(self, size):
         chunk = self.guest.stdout.read(size)
@@ -82,7 +89,7 @@ class _Console:
         return chunk
 
     def exchange(self, request, ending):
-        self.check(timeout=0)
+        self.require_quiet()
         if self.remaining < len(ending):
             raise ValueError("CHR serial output limit exceeded.")
         if self.guest.stdin.write(request) != len(request):
@@ -92,8 +99,7 @@ class _Console:
         # the worker's remaining byte allowance, including echoes.
         reply = bytearray()
         while True:
-            self.check(timeout=None)
-            chunk = self.read(self.remaining + 1)
+            chunk = self.wait_for_reply()
 
             previous_size = len(reply)
             reply.extend(chunk)
@@ -139,7 +145,10 @@ def _identify(console, addresses):
 
 
 def verify(guest, marker, addresses, goal, remaining):
-    """Start after the versioned login prompt. EOF cancels proof."""
+    """Start after the versioned login prompt.
+
+    Control pipe EOF cancels the proof. Serial EOF is an error.
+    """
     if goal not in ("authenticated", "identified"):
         raise ValueError("Invalid CHR console goal.")
     if addresses != chr_interfaces.addresses(marker):
@@ -150,7 +159,7 @@ def verify(guest, marker, addresses, goal, remaining):
         _authenticate(console, marker)
         if goal == "identified":
             _identify(console, addresses)
-        console.check(timeout=0)
+        console.require_quiet()
     except _Cancelled:
         return None
     except ProofRefused:

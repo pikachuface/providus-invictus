@@ -453,6 +453,8 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
         from tools.lab.adapters import chr_console
 
         # Recheck control and guest liveness before either event.
+        # Keep success and refusal pending until we drain the console
+        # again. EOF or excess output must still prevent confirmation.
         outcome = chr_console.verify(
             guest, marker, addresses, goal, remaining
         )
