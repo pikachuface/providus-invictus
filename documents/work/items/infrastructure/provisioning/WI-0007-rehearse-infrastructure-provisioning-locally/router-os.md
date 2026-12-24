@@ -1,7 +1,7 @@
 # RouterOS rehearsal
 
-Use a disposable MikroTik Cloud Hosted Router (CHR) to find
-which factory interface name belongs to each hardware role.
+Use a disposable MikroTik Cloud Hosted Router (CHR) to verify
+that each hardware role matches one factory Ethernet interface.
 
 **Approval ends at read-only identification and disposal.** See
 [WI-0007][progress] for progress. Console configuration, the
@@ -56,8 +56,10 @@ neither OpenTofu nor traffic checks.
 
 ## Identify the interfaces
 
-Use the [console cases][console] to check [first login][chr]
-and interface identity independently of the prompt-only tests.
+Run the [console cases][console]. In the results, look for *Prove
+login with a fresh console command* and *Match nine roles and the
+WAN DHCP client*. These check [first login][chr] and interface
+identity independently of the prompt-only tests.
 
 Give each of the [nine hardware roles][hardware] one `e1000`
 adapter with a unique, locally administered MAC address generated
@@ -77,9 +79,12 @@ backend**. The stand-in represents a role only.
    found for `port_1_wan`. Only then report `identified`,
    request a stop through the relay and confirm disposal.
 
-Use the observed names. Neither TAP order nor an `ether1`
-label alone proves which adapter represents WAN. This check
-doesn’t need a lease, a packet exchange or configuration writes.
+The [inventory command][inventory] reads only `/interface/ethernet`.
+It excludes bridges, VLANs and other non-Ethernet interfaces.
+The worker checks the names internally. The report doesn’t list
+them. Neither TAP order nor an `ether1` label alone proves which
+adapter represents WAN. The check needs no lease, packet exchange
+or configuration writes.
 
 ## Connect three virtual cables
 
@@ -145,9 +150,6 @@ at lines 63–64. The runner skipped the bridge and routing checks.
 **Before console writes**, verify the expected fresh CHR state
 and [identify the interfaces](#identify-the-interfaces) on that
 guest. Never reuse a previous run’s mapping.
-
-The [inventory command][inventory] reads only `/interface/ethernet`.
-It won’t show you bridges, VLANs or other non-Ethernet interfaces.
 
 Derive the minimum Trusted 90 and Management 99 gateway setup
 from the same declarations as OpenTofu. Set the clock and

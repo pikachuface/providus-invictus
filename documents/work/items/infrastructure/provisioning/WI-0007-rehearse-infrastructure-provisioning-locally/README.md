@@ -116,15 +116,11 @@ to either directory. The runner kept the cleanup marker.
 
 ## Console login and interface identification
 
-After [PR #57][first-boot], the owner approved [console
-checks][lab-console] on disposable guests. Keep both first boot
-tests unchanged so you can still check the prompt without
-sending input.
-
-First prove that a read-only command works and cleanup survives
-launcher loss. Then match all nine hardware roles by synthetic
-MAC address on a fresh guest. Check the initial DHCP client
-against the observed WAN interface and request a normal stop.
+These checks build on [PR #57][first-boot] at `357c702`.
+The owner agreed to console login and interface identification
+as the next step. We kept the [checks][lab-console] read-only
+and used disposable guests. Both first boot tests still check
+the prompt without sending input.
 
 **Offline.** From a clean archive of `e9a77d1`, we verified
 19 manifests. All 279 component tests (including 169 lab tests)
@@ -134,8 +130,9 @@ checks on its own.
 
 **KVM.** All 12 scenarios passed with zero skips in 60 seconds.
 The run used the same namespaces and temporary bind mount as
-[first boot](#routeros-first-boot). Each console guest
-used under 19 of its 40 seconds.
+[first boot](#routeros-first-boot). The first console step took
+25.6 seconds, including about 7 seconds waiting for first boot.
+Each console guest used under 19 of its 40 seconds.
 
 - **Login.** CHR joined the two halves of this run’s marker.
   Killing the relay after that confirmed disposal.
@@ -163,18 +160,18 @@ unchanged. The logs contained no console text or MAC addresses.
 | Press Ctrl+C 3 s after QEMU starts | The active case reached its goal and confirmed disposal. No further guest started. |
 | Attach the adapters in another order | Both cases passed. |
 | Swap the WAN and port 5 addresses in QEMU | `reason=console failed`, `disposal=confirmed`. |
-| Kill QEMU during login | `disposal='unconfirmed'`. The runner kept the guest disk and pending markers and blocked the second case. |
+| Kill QEMU during login | `disposal='unconfirmed'`. One disk and two [markers][pending] remained. The second case never started. |
 | Remove the image | `FileNotFoundError` and `disposal='not started'`. No guest started. |
 
 Roles follow the MAC address, not the order. The address swap
 kept the same nine addresses, so only the WAN check could reject
-it. After the QEMU kill, no process still held the disk. We
-removed the markers and the disk, and both console cases passed
-again.
+it.
 
-Ctrl+C doesn’t cancel an active guest. These checks didn’t
-cover a DHCP lease, packets, configuration writes or graceful
-RouterOS shutdown.
+After the QEMU kill, no process still held the disk. We removed
+the disk and both markers. Both console cases then passed again.
+
+These checks didn’t cover a DHCP lease, packets, configuration
+writes or graceful RouterOS shutdown.
 
 ## Next decision
 
@@ -229,6 +226,8 @@ guest for tools.
 [disks]: https://github.com/pikachuface/magnum-opus/pull/56
 [storage]:
 ../../../../../knowledge/guides/development/test-runner.md#guest-disks
+[pending]:
+  ../../../../../knowledge/guides/development/test-runner.md#check-a-pending-launch
 [handoff]: router-os.md#hand-over-to-opentofu
 [packets]: router-os.md#acceptance-checks
 [recovery]:
