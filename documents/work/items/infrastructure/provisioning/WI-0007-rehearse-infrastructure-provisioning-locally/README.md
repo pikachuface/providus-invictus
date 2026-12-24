@@ -7,10 +7,11 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**Approved next step** — log in to an isolated, disposable
-MikroTik Cloud Hosted Router (CHR) and [identify all nine
-interfaces][identity]. The [first boot results][results] cover
-the login prompt and cleanup only.
+**All 12 KVM scenarios passed at `f3b157f` with zero skips.**
+A disposable MikroTik Cloud Hosted Router (CHR) [identified all
+nine interfaces][identity] without configuration changes. The
+lab [stopped and reaped every guest][console]. Console
+configuration and the OpenTofu handoff still need approval.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -124,7 +125,53 @@ First prove that a read-only command works and cleanup survives
 launcher loss. Then match all nine hardware roles by synthetic
 MAC address on a fresh guest. Check the initial DHCP client
 against the observed WAN interface and request a normal stop.
-Results for these cases are pending.
+
+**Offline.** From a clean archive of `f3b157f`, we verified
+19 manifests. All 272 component tests (including 162 lab tests)
+and 378 separate runner checks passed with zero skips. Each of
+the six commits after `357c702` passed the same manifest and
+component checks on its own.
+
+**KVM.** All 12 scenarios passed with zero skips in 59 seconds.
+The run used the same namespaces and temporary bind mount as
+[first boot](#routeros-first-boot). Each console case took
+about 18.5 seconds of its 40.
+
+- **Login.** CHR joined the two halves of this run’s marker.
+  Killing the relay after that confirmed disposal.
+- **Identity.** A fresh guest matched all nine roles by MAC
+  address. Its sole DHCP client used the interface found for
+  `port_1_wan`. A normal stop confirmed disposal.
+
+An observer sampled all four CHR guests. Each had its own
+loopback-only network namespace, an empty environment, no
+effective capabilities and a distinct private disk. Both console
+guests had nine `e1000` adapters with unique addresses from that
+run, TAPs on ports 2, 3 and 4 only and a private pipe for serial
+input. Both first boot guests still used `/dev/null` for input.
+
+**Cleanup.** No CHR processes, run directories or pending markers
+remained after exit. The [source image][image] SHA-256 was
+unchanged. The logs contained no console text or MAC addresses.
+
+**Separate fault checks.** Each started from a fresh, disposable
+copy of `f3b157f`.
+
+| Fault | Result |
+| --- | --- |
+| Kill the relay 3 s after QEMU starts | `last=verified`, `reason=launcher lost`, `disposal=confirmed`. The next case passed. |
+| Press Ctrl+C 3 s after QEMU starts | The active case reached its goal and confirmed disposal. No further guest started. |
+| Swap the WAN and port 5 addresses in QEMU | `reason=console failed`, `disposal=confirmed`. |
+| Kill QEMU during login | `CHR console disposal unconfirmed`. The runner kept the guest disk and pending markers and blocked the second case. |
+
+The address swap kept the same nine addresses, so only the WAN
+check could reject it. After the QEMU kill, no process still
+held the disk. We removed the markers and the disk, and both
+console cases passed again.
+
+Ctrl+C doesn’t cancel an active guest. These checks didn’t
+cover a DHCP lease, packets, configuration writes or graceful
+RouterOS shutdown.
 
 ## Next decision
 
@@ -169,7 +216,6 @@ Docker images locally for tasks like this and hasn’t decided
 whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
-[results]: #routeros-first-boot
 [first-boot]: https://github.com/pikachuface/magnum-opus/pull/57
 [console]: #console-login-and-interface-identification
 [identity]: router-os.md#identify-the-interfaces
