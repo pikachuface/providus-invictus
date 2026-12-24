@@ -1,5 +1,6 @@
 module "switching" {
   source   = "./switching"
+  hardware = var.hardware
   vlan_ids = local.vlan_ids
 }
 

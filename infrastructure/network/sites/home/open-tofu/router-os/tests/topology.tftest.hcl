@@ -98,6 +98,27 @@ run "bridge" {
   }
 
   assert {
+    condition = {
+      for role, port in routeros_interface_ethernet.ports :
+      role => port.factory_name if port.disabled
+      } == {
+      sfp_1_unused  = "sfp-sfpplus1"
+      port_5_unused = "ether5"
+      port_6_unused = "ether6"
+      port_7_unused = "ether7"
+    }
+    error_message = "Keep the RB5009 SFP+ and ports 5–7 disabled."
+  }
+
+  assert {
+    condition = (
+      !routeros_interface_bridge.lan.auto_mac &&
+      routeros_interface_bridge.lan.admin_mac == "38:32:7A:34:90:38"
+    )
+    error_message = "Keep the fixed RB5009 bridge MAC."
+  }
+
+  assert {
     condition = (
       routeros_interface_bridge.lan.vlan_filtering &&
       alltrue([
