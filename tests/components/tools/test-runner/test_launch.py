@@ -1894,3 +1894,192 @@ class Change(unittest.TestCase):
         self.assertEqual(1, run.returncode, run.stderr)
         self.assertIn(f"CHANGED {dependency}", run.stderr)
         self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_history_keeps_failures_and_compares_the_next_run(self):
+        """Published history - Compare identical selections"""
+        test = COMPONENTS / "home/test_failure.py"
+        self.write(test, FAILING_TEST)
+
+        failed = self.run_tests()
+        self.assertEqual(1, failed.returncode, failed.stderr)
+        history = self.project / ".local/test-results"
+        self.assertTrue(history.is_dir())
+        first, = history.iterdir()
+        data = json.loads((first / "results.json").read_bytes())
+        self.assertEqual("FAIL", data["outcome"])
+        self.assertEqual(str(test), data["planned"][0]["path"])
+        saved = (first / "overview.md").read_bytes()
+        self.assertEqual(self.report.read_bytes(), saved)
+        self.assertIn(b"Simulated gateway failure", saved)
+
+        self.write(test, PASSING_TEST)
+        retry = self.run_tests()
+        self.assertEqual(0, retry.returncode, retry.stderr)
+        self.assertIn(first.name, retry.stderr)
+        self.assertIn(f"CHANGED {test}", retry.stderr)
+        self.assertEqual(saved, (first / "overview.md").read_bytes())
+        second, = set(history.iterdir()) - {first}
+        data = json.loads((second / "results.json").read_bytes())
+        self.assertEqual("PASS", data["outcome"])
+        self.assertEqual(first.name, data["previous_id"])
+        self.assertEqual([f"CHANGED {test}"], data["notices"])
+        self.assertEqual([], data["input_changes"])
+
+    def test_history_excludes_non_project_modes(self):
+        """Runner modes - Leave project evidence alone"""
+        self.write(COMPONENTS / "home/test_ok.py", PASSING_TEST)
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+        self.write_scenario(
+            LAB_SCENARIOS / "test_lab.py",
+            GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+
+        for flag in ("--verify", "--mock-test", "--self-test"):
+            with self.subTest(flag=flag):
+                result = self.run_tests(flag)
+                self.assertEqual(0, result.returncode, result.stderr)
+                history = self.project / ".local/test-results"
+                self.assertFalse(history.exists())
+                runs = self.report.parent / "runs"
+                self.assertFalse(runs.exists())
+
+    def test_history_keeps_interrupted_runs_out_of_results(self):
+        """Interrupted imports - Keep only the staged evidence"""
+        source = 'raise KeyboardInterrupt("Stop here")'
+        self.write(COMPONENTS / "home/test_stop.py", source)
+
+        run = self.run_tests()
+
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("Stop here", run.stderr)
+        history = self.project / ".local/test-results"
+        self.assertFalse(history.exists())
+        runs = self.report.parent / "runs"
+        self.assertEqual(1, len(list(runs.glob("*/inputs.lock"))))
+
+    def test_history_drift_matches_the_cached_overview(self):
+        """Drift - Publish the incomplete decision in both reports"""
+        path = COMPONENTS / "home/test_edit.py"
+        edit = "Path(__file__).write_bytes(b'changed')"
+        source = PASSING_TEST.replace("pass", edit)
+        self.write(path, "from pathlib import Path\n" + source)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        history = self.project / ".local/test-results"
+        directory, = history.iterdir()
+        data = json.loads((directory / "results.json").read_bytes())
+        self.assertEqual("INCOMPLETE", data["outcome"])
+        expected = [
+            f"CHANGED {path}",
+            f"  Affected: {path}",
+        ]
+        self.assertEqual(expected, data["input_changes"])
+        archived = (directory / "overview.md").read_bytes()
+        self.assertIn(b"INCOMPLETE", archived)
+        self.assertEqual(archived, self.report.read_bytes())
+
+    def test_history_tampering_never_publishes_a_success(self):
+        """Lost evidence - Preserve terminal and cache reporting"""
+        source = """\
+from pathlib import Path
+
+runs = Path(".cache/test-runner/runs")
+lock, = runs.glob("*/inputs.lock")
+lock.write_bytes(b"{}")
+""" + PASSING_TEST
+        self.write(COMPONENTS / "home/test_router.py", source)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("Cannot save history", run.stderr)
+        self.assertIn("inputs.lock", run.stderr)
+        self.assertTrue(self.report.exists())
+        cached = self.report.read_text()
+        self.assertIn("ERROR", cached)
+        self.assertIn("Cannot save history", cached)
+        self.assertIn("inputs.lock", cached)
+        self.assertRegex(cached, r"ProjectTests\.test_project +PASS")
+        history = self.project / ".local/test-results"
+        self.assertFalse(history.exists())
+
+    def test_history_records_ordinary_skips_as_test_results(self):
+        """Component skip - Keep the reason and the ordinary exit"""
+        source = PASSING_TEST.replace("pass", "self.skipTest('away')")
+        self.write(COMPONENTS / "home/test_skip.py", source)
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        history = self.project / ".local/test-results"
+        directory, = history.iterdir()
+        data = json.loads((directory / "results.json").read_bytes())
+        self.assertEqual([], data["user_skips"])
+        archived = (directory / "overview.md").read_bytes()
+        self.assertIn(b"SKIP", archived)
+        self.assertIn(b"away", archived)
+        self.assertEqual(archived, self.report.read_bytes())
+
+    def test_history_empty_run_cannot_write_through_cache_link(self):
+        """Empty selection - Preserve the archived overview"""
+        self.write(COMPONENTS / "home/test_ok.py", PASSING_TEST)
+        first = self.run_tests()
+        self.assertEqual(0, first.returncode, first.stderr)
+        history = self.project / ".local/test-results"
+        archive, = history.iterdir()
+        report = archive / "overview.md"
+        original = report.read_bytes()
+
+        self.report.parent.rename(self.project / "old-cache")
+        self.report.parent.symlink_to(archive)
+        empty = COMPONENTS / "empty"
+        (self.project / empty).mkdir()
+        run = self.run_tests(empty)
+
+        self.assertEqual(original, report.read_bytes())
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Cannot write", run.stderr)
+
+    def test_history_rejects_cache_redirect_during_execution(self):
+        """Lost staging folder - Never write into a previous run"""
+        test = COMPONENTS / "home/test_ok.py"
+        self.write(test, PASSING_TEST)
+        first = self.run_tests()
+        self.assertEqual(0, first.returncode, first.stderr)
+        history = self.project / ".local/test-results"
+        archive, = history.iterdir()
+        report = archive / "overview.md"
+        original = report.read_bytes()
+
+        redirect = """\
+from pathlib import Path
+archive, = Path(".local/test-results").iterdir()
+cache = Path(".cache/test-runner")
+cache.rename("old-cache")
+cache.symlink_to(archive.resolve())
+"""
+        self.write(test, redirect + FAILING_TEST)
+        run = self.run_tests()
+
+        self.assertEqual(original, report.read_bytes())
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Cannot save history", run.stderr)
+        self.assertIn("Cannot write", run.stderr)
+
+    def test_history_cached_diagnostics_are_private(self):
+        """Cache permissions - Protect the copy in a shared folder"""
+        self.report.parent.mkdir(parents=True)
+        self.report.parent.chmod(0o755)
+        source = "import os\nos.umask(0o022)\n" + FAILING_TEST
+        self.write(COMPONENTS / "home/test_error.py", source)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("Simulated gateway", self.report.read_text())
+        self.assertEqual(0o600, self.report.stat().st_mode & 0o777)
+        mode = self.report.parent.stat().st_mode
+        self.assertEqual(0o755, mode & 0o777)

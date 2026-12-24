@@ -7,13 +7,14 @@ from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
-from discovery.inputs import changes, fingerprint, stage
+from discovery.inputs import changes, fingerprint
 from discovery.manifests import plan
 from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
 from discovery.selection import select_scenarios, select_tests
 from discovery.suites import load_suite
 from execution.locks import LockError, hold
 from execution.progress import LiveResults, Progress
+from reporting import history
 from reporting.live_display import LiveDisplay
 from reporting.markdown_report import write_report
 from reporting.terminal_tree import show_tree
@@ -80,6 +81,7 @@ class ProjectInputs:
         self.select = select_scenarios if scenarios else select_tests
         self.problems = []
         self.staging_error = None
+        self.run = None
 
     def start(self, planned, run_id):
         self.targets = planned.targets
@@ -109,10 +111,17 @@ class ProjectInputs:
             return
 
         try:
-            stage(run_id, self.before)
+            self.run = history.begin(
+                self.targets, run_id, before=self.before
+            )
         except OSError as error:
             # Show test results even when saving the report fails.
             self.staging_error = f"Cannot save inputs.lock. {error}"
+            return
+
+        if self.run.notices:
+            print_problem(f"Inputs since run {self.run.previous_id}")
+            print_problem("\n".join(self.run.notices))
 
     def stable(self):
         # Once invalidated, restoring the file cannot rescue the run.
@@ -154,6 +163,16 @@ class ProjectInputs:
                 message = f"Discovery error at {path}: {error}"
                 self.problems.append(message)
 
+    def check_final(self, tree, progress):
+        self.stable()
+        if self.staging_error:
+            self.problems.append(self.staging_error)
+        if self.problems:
+            for problem in self.problems:
+                tree.record("ERROR", problem)
+            details = "\n".join(self.problems)
+            progress.issue("Test inputs", "ERROR", details)
+
 
 def run_locked(
     directories, selection, planned, lease, *, run_id, scenarios
@@ -188,18 +207,22 @@ def run_locked(
         )
 
     tree = build_tree(results)
-    inputs.stable()
-    problems = inputs.problems
-    if inputs.staging_error:
-        problems.append(inputs.staging_error)
-    if problems:
-        message = "\n".join(problems)
-        tree.record("ERROR", message)
-        progress.issue("Test inputs", "ERROR", message)
+    inputs.check_final(tree, progress)
+    return report_run(
+        directories, tree, progress, inputs, successful,
+        scenarios=scenarios, blocked=blocked,
+    )
 
+
+def report_run(
+    directories, tree, progress, inputs, successful, *, scenarios,
+    blocked, user_skips=(),
+):
+    user_skips = tuple(user_skips)
     status = tree.summary()
-    empty = not progress.summary.total and status == "NO TESTS"
-    if not progress.summary.total and status not in UNSUCCESSFUL:
+    none_executed = not progress.summary.total and not user_skips
+    empty = none_executed and status == "NO TESTS"
+    if none_executed and status not in UNSUCCESSFUL:
         tree.status = "NO TESTS"
         if scenarios:
             for directory in directories:
@@ -210,26 +233,60 @@ def run_locked(
             advice = f"Use --self-test for {SELF_TESTS}/."
             tree.messages.append(advice)
 
+    outcome = run_outcome(tree, successful, inputs, user_skips)
+    if outcome == "INCOMPLETE":
+        tree = history.incomplete_tree(
+            tree, user_skips, inputs.problems
+        )
+
     if empty:
         print_empty_selection(directories)
     else:
-        interrupted = blocked or bool(problems)
-        force = interrupted or not progress.summary.total
+        interrupted = blocked or bool(inputs.problems) or user_skips
+        force = bool(interrupted) or not progress.summary.total
         show_tree(tree, force=force)
+
+    saved = save_results(
+        tree, progress, inputs, outcome, user_skips=user_skips
+    )
+    if not empty or not saved:
+        progress.finish(str(REPORT) if saved else None)
+
+    if not saved or not progress.summary.total:
+        return 1
+    return 0 if outcome == "PASS" else 1
+
+
+def run_outcome(tree, successful, inputs, user_skips):
+    if inputs.problems or user_skips:
+        return "INCOMPLETE"
+    status = tree.summary()
+    if status in ("ERROR", "NO TESTS"):
+        return status
+    if not successful or status in UNSUCCESSFUL:
+        return "FAIL"
+    return "PASS"
+
+
+def save_results(tree, progress, inputs, outcome, *, user_skips):
+    saved = True
+    if inputs.run is not None:
+        try:
+            history.finish(
+                inputs.run, tree, outcome=outcome,
+                user_skips=user_skips, input_changes=inputs.problems,
+            )
+        except (OSError, ValueError) as error:
+            tree.record("ERROR", f"Cannot save history. {error}")
+            progress.issue("Cannot save history", "ERROR", str(error))
+            saved = False
 
     try:
         write_report(tree, destination=REPOSITORY / REPORT)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         progress.issue(f"Cannot write {REPORT}", "ERROR", str(error))
-        progress.finish()
-        return 1
-
-    if not empty:
-        progress.finish(str(REPORT))
-
-    if not successful or not progress.summary.total:
-        return 1
-    return 1 if status in UNSUCCESSFUL else 0
+        return False
+    return saved
 
 
 def release_module(path, result, abandon):

@@ -1,7 +1,9 @@
+import os
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from discovery.inputs import check_parents
 from results.result_tree import UNSUCCESSFUL, ResultItem
 from reporting.terminal_tree import MAX_WIDTH, tree_lines
 
@@ -37,10 +39,14 @@ def render_markdown(root: ResultItem) -> str:
 
 def write_report(root: ResultItem, destination: Path) -> None:
     report = render_markdown(root)
+    check_parents(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
 
     # Publish only after the whole report has been written.
     with TemporaryDirectory(dir=destination.parent) as directory:
         staged = Path(directory) / destination.name
-        staged.write_bytes(report.encode("utf-8"))
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(staged, flags, 0o600), "wb") as stream:
+            stream.write(report.encode("utf-8"))
+        check_parents(destination)
         staged.replace(destination)
