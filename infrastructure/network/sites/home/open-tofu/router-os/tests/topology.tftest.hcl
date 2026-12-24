@@ -100,7 +100,7 @@ run "bridge" {
   assert {
     condition = {
       for role, port in routeros_interface_ethernet.ports :
-      role => port.factory_name if port.disabled
+      role => port.factory_name if port.disabled && port.name == role
       } == {
       sfp_1_unused  = "sfp-sfpplus1"
       port_5_unused = "ether5"

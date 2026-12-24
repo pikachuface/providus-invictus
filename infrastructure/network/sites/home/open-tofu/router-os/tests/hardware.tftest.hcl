@@ -174,6 +174,21 @@ run "blank_factory_name" {
   expect_failures = [var.hardware]
 }
 
+run "padded_factory_name" {
+  command = plan
+  module { source = "./switching" }
+
+  variables {
+    hardware = merge(var.hardware, {
+      factory_names = merge(var.hardware.factory_names, {
+        port_5_unused = " mock-grey "
+      })
+    })
+  }
+
+  expect_failures = [var.hardware]
+}
+
 run "null_factory_name" {
   command = plan
   module { source = "./switching" }

@@ -43,8 +43,11 @@ the factory port names and fixed bridge MAC. The [spare roles]
 To override the defaults, supply both fields in one `hardware`
 object at the root.
 
-- `factory_names` maps each logical role to a unique factory
-  name. Keep exactly the [RB5009 keys](switching/variables.tf).
+- `factory_names` maps each logical role to a factory name.
+  Names must be unique and nonempty, with no leading or
+  trailing whitespace. Before using the mapping, verify each
+  factory name against the intended adapter on the router.
+  Keep exactly the [RB5009 keys](switching/variables.tf).
   For instance, keep `port_1_wan` as the key and replace
   `ether1` with the factory name of the WAN port.
 - `bridge_mac` sets the fixed bridge address. Use a nonzero
