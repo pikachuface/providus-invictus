@@ -91,23 +91,23 @@ def find_tests(
             continue
 
         try:
-            if (
-                path.is_relative_to(SCENARIOS)
-                and path.stat().st_nlink > 1
+            scenario = path.is_relative_to(SCENARIOS)
+            if links_to_excluded_file(
+                path, excluded, scenario=scenario
             ):
-                raise ValueError("Use a file without hard links.")
-            if links_to_excluded_file(path, excluded):
                 continue
             # PathFinder treats dots as package separators.
             module_name(path)
-            check_package_files(path, excluded)
+            check_package_files(path, excluded, scenario=scenario)
         except (OSError, ValueError) as error:
             selection.errors[path] = str(error)
             continue
         selection.files.append(path)
 
 
-def check_package_files(path: Path, excluded: tuple[Path, ...]):
+def check_package_files(
+    path: Path, excluded: tuple[Path, ...], *, scenario: bool
+) -> None:
     # A same-named package can shadow the selected source file.
     check_origin(path.with_suffix(""), path)
 
@@ -119,9 +119,8 @@ def check_package_files(path: Path, excluded: tuple[Path, ...]):
         check_origin(folder, package)
         if not package.is_file():
             continue
-        if (
-            package.is_symlink()
-            or links_to_excluded_file(package, excluded)
+        if package.is_symlink() or links_to_excluded_file(
+            package, excluded, scenario=scenario
         ):
             raise OSError(f"{package}: use a local package file")
 
@@ -135,9 +134,13 @@ def check_origin(module: Path, expected: Path) -> None:
         raise OSError(f"{module}: unexpected import of {spec.origin}")
 
 
-def links_to_excluded_file(path: Path, excluded: tuple[Path, ...]):
+def links_to_excluded_file(
+    path: Path, excluded: tuple[Path, ...], *, scenario: bool
+) -> bool:
     if path.stat().st_nlink == 1:
         return False
+    if scenario:
+        raise ValueError(f"Remove hard links to {path}.")
 
     # A scenario helper or package can have a test name elsewhere.
     for folder in excluded:

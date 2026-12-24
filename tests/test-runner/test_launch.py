@@ -372,6 +372,24 @@ Path("test-cache").write_text(sys.pycache_prefix)
         self.assertIn("test_alias.py  ERROR", run.stdout)
         self.assertIn("hard link", self.report.read_text("utf-8"))
 
+    def test_sibling_cannot_import_a_hard_linked_scenario(self):
+        """Package setup - Rejects a scenario under a second name"""
+        lab = Path("tests/scenarios/lab")
+        marker = 'from pathlib import Path\nPath("imported").touch()'
+        self.write(lab / "test_check.py", marker)
+        self.write(lab / "test_ready.py", PASSING_TEST)
+        folder = self.project / lab
+        try:
+            os.link(folder / "test_check.py", folder / "__init__.py")
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn("test_ready.py  ERROR", run.stdout)
+        self.assertIn("__init__.py", run.stdout)
+
     def test_scenario_mode_never_falls_back_to_project_tests(self):
         """Missing or empty scenarios - Fails and names the root"""
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
