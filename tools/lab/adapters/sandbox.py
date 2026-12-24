@@ -24,9 +24,16 @@ def runtime_file(name):
 
 
 def command(
-    marker: str, fault: str = "", *, disk_fd: int | None = None
+    marker: str, fault: str = "", *,
+    disk_fd: int | None = None, console: str = "",
 ) -> list[str]:
     mode = None if disk_fd is None else "chr"
+    if type(console) is not str:
+        raise ValueError("Expected a console goal.")
+    if console:
+        if disk_fd is None or console not in worker.CONSOLE_GOALS:
+            raise ValueError("Expected a CHR disk and console goal.")
+        mode = console
     worker.validate(marker, fault, mode)
     if not os.getuid() or not os.geteuid():
         raise PermissionError("The lab requires an ordinary user.")
@@ -86,6 +93,15 @@ def command(
             "--ro-bind", CHR_BIOS_SOURCE, worker.CHR_BIOS,
             "--bind-fd", str(disk_fd), worker.CHR_DISK,
         ])
+    if console:
+        for path in (
+            "models/chr_interfaces.py",
+            "adapters/chr_console.py",
+        ):
+            argv.extend([
+                "--ro-bind", str(here.parent / path),
+                f"/tools/lab/{path}",
+            ])
 
     argv.extend([
         "--remount-ro", "/",

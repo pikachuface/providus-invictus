@@ -1,5 +1,6 @@
 {
   "files": {
+    "test_chr_console.py": {},
     "test_chr_image.py": {},
     "test_sandbox.py": {},
     "test_worker.py": {}

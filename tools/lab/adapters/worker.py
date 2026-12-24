@@ -13,7 +13,13 @@ from contextlib import ExitStack
 
 
 HOSTNAME = "kvm-smoke"
-PORTS = (2, 3, 4)
+TAP_PORTS = {
+    "port_2_access_point":         2,
+    "port_3_personal_workstation": 3,
+    "port_4_proxmox_server":       4,
+}
+PORTS = tuple(TAP_PORTS.values())
+CONSOLE_GOALS = ("authenticated", "identified")
 NETWORK = "/proc/self/ns/net"
 STANDARD_FDS = {0, 1, 2}
 CHILD_TIMEOUT_SECONDS = 2
@@ -50,7 +56,11 @@ def validate(marker, fault, mode=None):
         "", "extra-link", "swap"
     ):
         raise ValueError("Unknown synthetic fault.")
-    if mode is not None and (mode != "chr" or fault):
+    if mode is None:
+        return
+    if type(mode) is not str or mode not in ("chr", *CONSOLE_GOALS):
+        raise ValueError("Unknown CHR mode.")
+    if fault:
         raise ValueError("Expected CHR without synthetic faults.")
 
 
@@ -311,13 +321,24 @@ def qemu_arguments(bios_path, serial):
     ]
 
 
-def tap_arguments(taps):
+def network_arguments(taps, addresses=None):
+    descriptors = dict(zip(PORTS, taps, strict=True))
+    roles = TAP_PORTS if addresses is None else addresses
+    if not TAP_PORTS.keys() <= roles.keys():
+        raise ValueError("Missing CHR TAP role.")
+
     args = []
-    for port, fd in zip(PORTS, taps):
-        args.extend([
-            "-netdev", f"tap,id=port{port},fd={fd},vhost=off",
-            "-device", f"e1000,netdev=port{port},romfile=,rombar=0",
-        ])
+    for role in roles:
+        device = "e1000"
+        if role in TAP_PORTS:
+            port = TAP_PORTS[role]
+            fd = descriptors[port]
+            backend = f"tap,id=port{port},fd={fd},vhost=off"
+            args.extend(["-netdev", backend])
+            device += f",netdev=port{port}"
+        if addresses is not None:
+            device += f",mac={addresses[role]}"
+        args.extend(["-device", f"{device},romfile=,rombar=0"])
     return args
 
 
@@ -328,16 +349,16 @@ def guest_arguments(bios, taps):
         "-device",
         f"isa-debugcon,chardev=marker,iobase={DEBUG_PORT:#x}",
     ])
-    return args + tap_arguments(taps)
+    return args + network_arguments(taps)
 
 
-def chr_arguments(taps):
+def chr_arguments(taps, addresses=None):
     args = qemu_arguments(CHR_BIOS, "stdio")
     args.extend([
         "-m", str(CHR_MEMORY_MIB),
         "-drive", f"format=raw,if=ide,file={CHR_DISK}",
     ])
-    return args + tap_arguments(taps)
+    return args + network_arguments(taps, addresses)
 
 
 def check_marker(actual, marker, status):
@@ -372,27 +393,38 @@ SERIAL_READ_BYTES = 4096
 SERIAL_LIMIT_BYTES = 64 * 1024
 
 
-def wait_for_chr(guest):
+def chr_activity(guest, timeout):
+    readable, _, _ = select.select(
+        [sys.stdin, guest.stdout], [], [], timeout
+    )
+    if sys.stdin in readable:
+        if sys.stdin.buffer.read(1):
+            raise ValueError("Expected control pipe closure.")
+        return None
+    if guest.poll() is not None:
+        raise ValueError("CHR exited before shutdown.")
+    return readable
+
+
+def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
     serial = guest.stdout
     remaining = SERIAL_LIMIT_BYTES
     # Treat the start of the stream as the start of a line.
     tail = b"\n"
-    ready = False
+    pending = None
 
     while True:
         # Drain queued bytes and check for cancellation before
         # accepting a prompt that could end at a read boundary.
-        prompt = not ready and tail.endswith(CHR_PROMPTS)
-        timeout = 0 if prompt else None
-        readable, _, _ = select.select(
-            [sys.stdin, serial], [], [], timeout
-        )
-        if sys.stdin in readable:
-            if sys.stdin.buffer.read(1):
-                raise ValueError("Expected control pipe closure.")
+        prompt = tail is not None and tail.endswith(CHR_PROMPTS)
+        timeout = 0 if prompt or pending else None
+        readable = chr_activity(guest, timeout)
+        if readable is None:
             return
-        if guest.poll() is not None:
-            raise ValueError("CHR exited before shutdown.")
+
+        if pending == "console failed":
+            print(pending, flush=True)
+            return
 
         if serial in readable:
             chunk = serial.read(SERIAL_READ_BYTES)
@@ -401,13 +433,39 @@ def wait_for_chr(guest):
             remaining -= len(chunk)
             if remaining < 0:
                 raise ValueError("CHR serial output limit exceeded.")
-            if not ready:
+            if tail is not None:
                 tail = (tail + chunk)[-PROMPT_BYTES:]
             continue
 
-        if prompt:
+        if pending:
+            print(pending, flush=True)
+            pending = None
+            continue
+
+        if not prompt:
+            continue
+
+        tail = None
+        if goal == "ready":
             print("ready", flush=True)
-            ready = True
+            continue
+
+        from tools.lab.adapters import chr_console
+
+        # Recheck control and guest liveness before either event.
+        try:
+            unused = chr_console.verify(
+                guest, marker, addresses, goal, remaining
+            )
+        except chr_console.ProofRefused:
+            pending = "console failed"
+            continue
+        if unused is None:
+            return
+        if type(unused) is not int or not 0 <= unused <= remaining:
+            raise ValueError("Invalid CHR serial allowance.")
+        remaining = unused
+        pending = goal
 
 
 def stop(guest):
@@ -429,8 +487,18 @@ def stop(guest):
 
 
 def boot(stack, marker, taps, mode):
-    if mode == "chr":
-        args = chr_arguments(taps)
+    addresses = None
+    guest_input = subprocess.DEVNULL
+    if mode in CONSOLE_GOALS:
+        if sys.flags.isolated:
+            sys.path.insert(0, "/")
+        from tools.lab.models import chr_interfaces
+
+        addresses = chr_interfaces.addresses(marker)
+        guest_input = subprocess.PIPE
+
+    if mode is not None:
+        args = chr_arguments(taps, addresses)
         descriptors = tuple(taps)
     else:
         bios = sealed_firmware(stack, marker)
@@ -444,13 +512,16 @@ def boot(stack, marker, taps, mode):
         env={},
         close_fds=True,
         pass_fds=descriptors,
-        stdin=subprocess.DEVNULL,
+        stdin=guest_input,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         bufsize=0,
     )
     stack.callback(stop, guest)
-    if mode == "chr":
+    if mode in CONSOLE_GOALS:
+        stack.callback(guest.stdin.close)
+        wait_for_chr(guest, marker, addresses, mode)
+    elif mode == "chr":
         wait_for_chr(guest)
     else:
         wait_for_shutdown(guest, marker)

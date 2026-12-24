@@ -2,12 +2,13 @@ import io
 import signal
 import subprocess
 import sys
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from tools.lab.adapters import worker
+from tools.lab.adapters import chr_console, worker
+from tools.lab.models import chr_interfaces
 
 
 MARKER = "0123456789abcdef"
@@ -349,6 +350,9 @@ class ProtocolTests(WorkerFixture):
         for fault, mode in (
             ("swap", "chr"),
             ("extra-link", "chr"),
+            ("swap", "authenticated"),
+            ("extra-link", "identified"),
+            ("", "console failed"),
             ("", "/other.img"),
         ):
             with self.assertRaises(ValueError):
@@ -426,7 +430,7 @@ class ProtocolTests(WorkerFixture):
                 release.assert_called_once()
 
 
-class ChrTests(WorkerFixture):
+class ChrFixture(WorkerFixture):
     def setUp(self):
         super().setUp()
         replace = self.stack.enter_context
@@ -455,6 +459,28 @@ class ChrTests(WorkerFixture):
             return event, [], []
 
         self.select.side_effect = available
+
+
+class ChrTests(ChrFixture):
+    def test_serial_eof_during_login_reaps_without_confirmation(self):
+        banner = b"private\x1bc" + CHR_PROMPT
+        self.console([banner], [], [], [self.serial])
+        self.serial.read.side_effect = [banner, b""]
+        self.guest.stdin.write.side_effect = len
+
+        with redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(ValueError) as error:
+                worker.run(MARKER, "", "authenticated")
+
+        expected = "CHR serial output closed."
+        self.assertEqual(str(error.exception), expected)
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.assertEqual(errors.getvalue(), "")
+        self.guest.stdin.write.assert_called_once()
+        self.guest.stdin.close.assert_called_once()
+        self.serial.close.assert_called_once()
+        self.guest.terminate.assert_called_once()
+        self.guest.wait.assert_called_once()
 
     def test_exact_split_prompt_without_newline_then_shutdown(self):
         chunks = [b"booting\r\n"]
@@ -570,6 +596,215 @@ class ChrTests(WorkerFixture):
             worker.wait_for_chr(self.guest)
         self.assertNotIn("xxxx", str(error.exception))
         self.assertEqual(self.output.getvalue(), "")
+
+
+class ConsoleTests(ChrFixture):
+    def setUp(self):
+        super().setUp()
+        self.addresses = chr_interfaces.addresses(MARKER)
+        self.verify = self.stack.enter_context(
+            patch.object(chr_console, "verify", return_value=1024)
+        )
+
+    def assert_disposed(self):
+        self.guest.stdin.close.assert_called_once()
+        self.serial.close.assert_called_once()
+        self.guest.terminate.assert_called_once()
+        self.guest.wait.assert_called_once()
+        self.pipes.assert_called_once()
+
+    def test_authentication_gets_remaining_bytes_after_prompt(self):
+        banner = b"private\x1bc" + CHR_PROMPT
+        self.console([banner[:-1], banner[-1:]])
+
+        code = worker.run(MARKER, "", "authenticated")
+
+        self.assertEqual(code, 0)
+        expected = "verified\nauthenticated\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.verify.assert_called_once_with(
+            self.guest, MARKER, self.addresses, "authenticated",
+            64 * 1024 - len(banner),
+        )
+        self.assertEqual(
+            self.launch.call_args.kwargs["stdin"], subprocess.PIPE
+        )
+        self.assert_disposed()
+
+    def test_only_three_of_nine_devices_have_verified_backends(self):
+        self.console([CHR_PROMPT])
+
+        code = worker.run(MARKER, "", "identified")
+
+        self.assertEqual(code, 0)
+        expected = "verified\nidentified\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.verify.assert_called_once_with(
+            self.guest, MARKER, self.addresses, "identified",
+            64 * 1024 - len(CHR_PROMPT),
+        )
+
+        def device(role, port=None):
+            mac = self.addresses[role]
+            backend = "" if port is None else f",netdev=port{port}"
+            return f"e1000{backend},mac={mac},romfile=,rombar=0"
+
+        args = worker.qemu_arguments("/bios.bin", "stdio")
+        args.extend([
+            "-m", "512",
+            "-drive", "format=raw,if=ide,file=/disk.raw",
+            "-device", device("port_1_wan"),
+            "-netdev", "tap,id=port2,fd=4,vhost=off",
+            "-device", device("port_2_access_point", 2),
+            "-netdev", "tap,id=port3,fd=5,vhost=off",
+            "-device", device("port_3_personal_workstation", 3),
+            "-netdev", "tap,id=port4,fd=6,vhost=off",
+            "-device", device("port_4_proxmox_server", 4),
+            "-device", device("port_5_unused"),
+            "-device", device("port_6_unused"),
+            "-device", device("port_7_unused"),
+            "-device", device("port_8_work_laptop"),
+            "-device", device("sfp_1_unused"),
+        ])
+        self.launch.assert_called_once_with(
+            args,
+            env={},
+            close_fds=True,
+            pass_fds=(4, 5, 6),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+        self.assert_disposed()
+
+    def test_stale_prompt_never_starts_dialogue(self):
+        self.console([CHR_PROMPT, b"extra"])
+
+        worker.run(MARKER, "", "identified")
+
+        self.verify.assert_not_called()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_missing_tap_role_stops_before_launch(self):
+        self.console([])
+        del self.addresses["port_3_personal_workstation"]
+        with patch.object(
+            chr_interfaces, "addresses", return_value=self.addresses
+        ):
+            with self.assertRaisesRegex(ValueError, "TAP role"):
+                worker.run(MARKER, "", "identified")
+        self.launch.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_control_eof_during_dialogue_stops_guest(self):
+        self.console([CHR_PROMPT])
+        self.verify.return_value = None
+
+        worker.run(MARKER, "", "authenticated")
+
+        self.verify.assert_called_once()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_control_eof_wins_over_completed_proof(self):
+        self.console([CHR_PROMPT], [], [self.source, self.serial])
+
+        worker.run(MARKER, "", "identified")
+
+        self.verify.assert_called_once()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_rejection_reports_only_failure_then_disposal(self):
+        self.console([CHR_PROMPT], [], [self.serial])
+        self.verify.side_effect = chr_console.ProofRefused("private")
+
+        code = worker.run(MARKER, "", "identified")
+
+        self.assertEqual(code, 0)
+        expected = "verified\nconsole failed\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.assert_disposed()
+
+    def test_control_eof_wins_over_rejection(self):
+        self.console([CHR_PROMPT], [], [self.source])
+        self.verify.side_effect = chr_console.ProofRefused("private")
+
+        worker.run(MARKER, "", "identified")
+
+        self.verify.assert_called_once()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_rejection_with_bad_exit_never_confirms_disposal(self):
+        self.console([CHR_PROMPT])
+        self.verify.side_effect = chr_console.ProofRefused("private")
+        self.guest.wait.return_value = 7
+
+        with self.assertRaisesRegex(ValueError, "exit status"):
+            worker.run(MARKER, "", "identified")
+        expected = "verified\nconsole failed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+
+    def test_unexpected_error_is_never_a_rejected_proof(self):
+        self.console([CHR_PROMPT])
+        self.verify.side_effect = BrokenPipeError
+
+        with self.assertRaises(BrokenPipeError):
+            worker.run(MARKER, "", "authenticated")
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.guest.stdin.close.assert_called_once()
+        self.guest.wait.assert_called_once()
+
+    def test_input_close_error_reaps_without_confirmation(self):
+        self.console([CHR_PROMPT])
+        self.guest.stdin.close.side_effect = OSError
+
+        with self.assertRaises(OSError):
+            worker.run(MARKER, "", "identified")
+        expected = "verified\nidentified\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.serial.close.assert_called_once()
+        self.guest.wait.assert_called_once()
+
+    def test_guest_must_still_be_alive_after_dialogue(self):
+        self.console([CHR_PROMPT])
+
+        def proof(*args):
+            self.guest.poll.return_value = 0
+            return 1024
+
+        self.verify.side_effect = proof
+        with self.assertRaisesRegex(ValueError, "before shutdown"):
+            worker.run(MARKER, "", "authenticated")
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.guest.stdin.close.assert_called_once()
+
+    def test_drain_keeps_dialogue_budget_and_never_repeats_goal(self):
+        self.console(
+            [CHR_PROMPT], [], [], [self.serial], [self.serial]
+        )
+        self.serial.read.side_effect = [CHR_PROMPT, CHR_PROMPT, b"x"]
+        self.verify.return_value = len(CHR_PROMPT)
+
+        with self.assertRaisesRegex(ValueError, "limit"):
+            worker.run(MARKER, "", "identified")
+        expected = "verified\nidentified\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.verify.assert_called_once()
+        self.guest.stdin.close.assert_called_once()
+        self.guest.wait.assert_called_once()
+
+    def test_dialogue_cannot_increase_the_serial_budget(self):
+        self.console([CHR_PROMPT])
+        self.verify.return_value = 64 * 1024
+
+        with self.assertRaisesRegex(ValueError, "allowance"):
+            worker.run(MARKER, "", "identified")
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.guest.wait.assert_called_once()
 
 
 class ShutdownTests(TestCase):

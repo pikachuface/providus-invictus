@@ -76,6 +76,49 @@ class SandboxTests(TestCase):
             finally:
                 os.close(folder)
 
+    def test_console_adds_only_two_read_only_python_files(self):
+        lab = Path(sandbox.__file__).parent.parent
+        mounts = []
+        for path in (
+            "models/chr_interfaces.py",
+            "adapters/chr_console.py",
+        ):
+            mounts.extend([
+                "--ro-bind", str(lab / path), f"/tools/lab/{path}",
+            ])
+
+        with TemporaryFile() as disk:
+            fd = disk.fileno()
+            expected = sandbox.command(MARKER, disk_fd=fd)
+            before = expected.index("--remount-ro")
+            expected[before:before] = mounts
+
+            for goal in ("authenticated", "identified"):
+                argv = sandbox.command(
+                    MARKER, disk_fd=fd, console=goal
+                )
+                self.assertEqual(argv, expected[:-1] + [goal])
+
+    def test_console_requires_disk_and_exact_fault_free_goal(self):
+        with TemporaryFile() as disk:
+            fd = disk.fileno()
+            for fault, descriptor, goal in (
+                ("", None, "authenticated"),
+                ("", None, "identified"),
+                ("swap", fd, "authenticated"),
+                ("extra-link", fd, "identified"),
+                ("", fd, "chr"),
+                ("", fd, "identified\n"),
+                ("", fd, None),
+                ("", fd, False),
+            ):
+                with self.subTest(goal=goal, fault=fault):
+                    with self.assertRaises(ValueError):
+                        sandbox.command(
+                            MARKER, fault,
+                            disk_fd=descriptor, console=goal,
+                        )
+
     def test_chr_rejects_synthetic_faults(self):
         with TemporaryFile() as disk:
             fd = disk.fileno()
