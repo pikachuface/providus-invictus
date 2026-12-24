@@ -7,7 +7,7 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryFile
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, call, patch
 
 from tools.lab.adapters import chr_image, sandbox
 from tools.lab.execution import supervisor
@@ -70,6 +70,7 @@ class SupervisorTests(unittest.TestCase):
                 **options,
             )
 
+    @patch.object(supervisor, "RUN_SECONDS", 0)
     def test_console_requires_exact_goal_and_stop(self):
         for goal in ("authenticated", "identified"):
             with self.subTest(goal=goal):
@@ -227,6 +228,7 @@ class SupervisorTests(unittest.TestCase):
         relay.stdin.close()
         relay.stdout.close()
 
+    @patch.object(supervisor, "CONSOLE_SECONDS", 0)
     def test_require_the_whole_exchange(self):
         result = self.exercise(WORKER + READY + CLOSED)
 
@@ -417,6 +419,7 @@ print('ready', flush=True)
                     result.error, "OSError: Uncertain launch"
                 )
 
+    @patch.object(supervisor, "CONSOLE_SECONDS", 0)
     def test_only_the_child_keeps_the_granted_disk(self):
         monitor = supervisor._monitor
         with (
@@ -695,6 +698,28 @@ assert sys.stdin.read() == ''
                     self.assertEqual(result.reason, reason)
                     self.assertEqual(result.exit_code, code)
                     self.assertIn("refusal", result.error)
+
+    def test_reap_timeout_keeps_the_sandbox_command_private(self):
+        command = ["/usr/bin/bwrap", "0123456789abcdef"]
+
+        def wait(*, timeout):
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        worker = Mock()
+        worker.wait.side_effect = wait
+        result = supervisor.Result()
+
+        supervisor._dispose(worker, result, supervisor.Pending())
+
+        worker.assert_has_calls([
+            call.wait(timeout=supervisor.CLOSE_SECONDS),
+            call.kill(),
+            call.wait(timeout=supervisor.REAP_SECONDS),
+        ])
+        self.assertEqual(result.cleanup_error, "Worker reap timeout")
+        self.assertEqual(result.disposal, "unconfirmed")
+        for argument in command:
+            self.assertNotIn(argument, str(result))
 
     def test_partial_line_cannot_hold_up_cleanup(self):
         stall = "os.write(1, b'verifi')\ntime.sleep(10)"
