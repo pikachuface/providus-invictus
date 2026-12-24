@@ -133,22 +133,27 @@ def read_result(evidence):
             raise RuntimeError(f"Malformed supervisor field {key}")
 
     result = Result(**fields)
-    if result.cleanup_error:
-        raise RuntimeError(str(result))
-    if result.disposal == "not started":
-        if (
-            result.last == "starting"
-            and not result.reason
-            and result.exit_code is None
-            and result.error
-        ):
-            return result
-    if result.disposal == "confirmed" and _consistent_exit(result):
+    if _consistent_disposal(result):
         return result
 
     # Contradictory evidence cannot confirm disposal.
     result.disposal = "unconfirmed"
+    if result.cleanup_error:
+        raise RuntimeError(str(result))
     raise RuntimeError(f"Disposal unconfirmed: {result}")
+
+
+def _consistent_disposal(result):
+    if result.cleanup_error:
+        return False
+    if result.disposal == "not started":
+        return (
+            result.last == "starting"
+            and not result.reason
+            and result.exit_code is None
+            and bool(result.error)
+        )
+    return result.disposal == "confirmed" and _consistent_exit(result)
 
 
 def _consistent_exit(result):

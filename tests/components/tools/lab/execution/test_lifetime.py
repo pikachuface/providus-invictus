@@ -182,8 +182,14 @@ class LifetimeTests(unittest.TestCase):
             cleanup_error="worker still running",
         )
 
-        self.assertIn("Expected verified", str(failure))
-        self.assertIn("worker still running", str(failure))
+        self.assertEqual(
+            str(failure),
+            "Expected verified\n"
+            "Lab shutdown failed. Result(last='creating', "
+            "reason='launcher lost', exit_code=0, error='', "
+            "cleanup_error='worker still running', "
+            "disposal='unconfirmed')",
+        )
         self.assert_blocked()
 
     def test_bad_evidence_and_checkpoint_both_reach_the_report(self):
