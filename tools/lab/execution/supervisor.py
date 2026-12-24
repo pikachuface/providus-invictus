@@ -4,7 +4,7 @@ import os
 import secrets
 import signal
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from select import select
 from time import monotonic
 
@@ -25,6 +25,13 @@ class Result:
     exit_code: int | None = None
     error: str = ""
     cleanup_error: str = ""
+    disposal: str = "unconfirmed"
+
+
+@dataclass
+class Pending:
+    event: str | None = "creating"
+    line: bytearray = field(default_factory=bytearray)
 
 
 def _command(fault):
@@ -52,10 +59,21 @@ def supervise(launcher: int, progress: int, fault="") -> Result:
     result = Result()
     deadline = monotonic() + RUN_SECONDS
     os.set_blocking(progress, False)
+    pending = Pending()
 
     try:
+        command = _command(fault)
+    except (ImportError, OSError, ValueError) as error:
+        return Result(
+            error=f"{type(error).__name__}: {error}",
+            disposal="not started",
+        )
+
+    # The supervisor owns the Bubblewrap child. The runner and
+    # launcher relay never signal that child directly.
+    try:
         worker = subprocess.Popen(
-            _command(fault),
+            command,
             cwd="/",
             env={},
             close_fds=True,
@@ -70,18 +88,20 @@ def supervise(launcher: int, progress: int, fault="") -> Result:
 
     try:
         result.reason = _monitor(
-            worker, launcher, progress, deadline, fault, result
+            worker, launcher, progress, deadline, fault, result,
+            pending,
         )
     except (OSError, ValueError) as error:
         result.error = str(error)
     finally:
-        _dispose(worker, result)
+        _dispose(worker, result, pending)
     return result
 
 
-def _monitor(worker, launcher, progress, deadline, fault, result):
-    expected = "creating"
-    line = bytearray()
+def _monitor(
+    worker, launcher, progress, deadline, fault, result, pending,
+):
+    line = pending.line
     while True:
         remaining = deadline - monotonic()
         if remaining <= 0:
@@ -93,13 +113,27 @@ def _monitor(worker, launcher, progress, deadline, fault, result):
             request = os.read(launcher, MAX_LINE)
             if not request:
                 return "launcher lost"
+            if pending.event is not None:
+                raise ValueError("Unexpected launcher request")
             if request == b"stop\n" and result.last == "ready":
                 return "stop"
-            paused = expected is None and result.last == "creating"
-            if request != b"continue\n" or not paused:
+            if request == b"continue\n" and result.last == "creating":
+                pending.event = "verified"
+                if fault:
+                    pending.event = f"refused {fault}"
+            elif request == b"boot\n" and result.last == "verified":
+                # The last writer may have exited with boot queued.
+                readable, _, _ = select([launcher], [], [], 0)
+                if readable:
+                    if os.read(launcher, MAX_LINE):
+                        raise ValueError("Extra launcher request")
+                    return "launcher lost"
+                if monotonic() >= deadline:
+                    return "deadline"
+                pending.event = "ready"
+            else:
                 raise ValueError("Unexpected launcher request")
             worker.stdin.write(request)
-            expected = f"refused {fault}" if fault else "verified"
 
         if worker.stdout not in available:
             if worker.stderr in available:
@@ -110,7 +144,7 @@ def _monitor(worker, launcher, progress, deadline, fault, result):
         byte = worker.stdout.read(1)
         if not byte:
             raise ValueError("Worker stopped before completion")
-        if expected is None:
+        if pending.event is None:
             raise ValueError(f"Unexpected output after {result.last}")
         if byte != b"\n":
             line.extend(byte)
@@ -120,16 +154,13 @@ def _monitor(worker, launcher, progress, deadline, fault, result):
 
         event = line.decode("ascii")
         line.clear()
-        if event != expected:
+        if event != pending.event:
             raise ValueError(f"Unexpected worker event {event!r}")
         result.last = event
+        pending.event = None
         if event.startswith("refused "):
             return event
-        if event == "verified":
-            expected = "ready"
-            continue
 
-        expected = None
         try:
             os.write(progress, event.encode("ascii") + b"\n")
         except (BlockingIOError, BrokenPipeError):
@@ -137,7 +168,7 @@ def _monitor(worker, launcher, progress, deadline, fault, result):
             pass
 
 
-def _dispose(worker, result):
+def _dispose(worker, result, pending):
     worker.stdin.close()
     try:
         try:
@@ -152,8 +183,8 @@ def _dispose(worker, result):
         if diagnostic:
             detail = diagnostic.decode("ascii", "replace").strip()
             result.error = f"{result.error} {detail}".strip()
-        output = _read_to_eof(worker.stdout)
-        _verify_cleanup(result, output)
+        output = pending.line + _read_to_eof(worker.stdout)
+        _verify_cleanup(result, output, pending.event)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         result.cleanup_error = (
             f"{result.cleanup_error} {error}".strip()
@@ -173,10 +204,19 @@ def _read_to_eof(stream):
     return data
 
 
-def _verify_cleanup(result, output):
+def _verify_cleanup(result, output, pending):
     if result.reason.startswith("refused "):
         if result.exit_code != REFUSAL_EXIT_CODE or output:
             result.error += " Invalid refusal exit or output"
-        return
-    if output != b"closed\n" or result.exit_code != 0:
+            return
+    elif result.exit_code != 0:
         raise ValueError("Expected closed and exit zero")
+    elif result.reason in ("launcher lost", "deadline") and pending:
+        if output != f"{pending}\nclosed\n".encode("ascii"):
+            raise ValueError(f"Expected {pending} then closed")
+        result.last = pending
+    elif output != b"closed\n":
+        raise ValueError("Expected closed and exit zero")
+
+    if not result.cleanup_error:
+        result.disposal = "confirmed"

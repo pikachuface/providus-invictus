@@ -102,35 +102,6 @@ class WorkerTests(TestCase):
             with self.assertRaises(ValueError):
                 worker.check_marker(actual, MARKER, status)
 
-    def test_creation_eof_releases_handles_without_booting(self):
-        handles = iter((10, 11, 12))
-        closed = []
-
-        def allocate(stack, *args):
-            fd = next(handles)
-            stack.callback(closed.append, fd)
-            return fd
-
-        output = io.StringIO()
-        with ExitStack() as stack:
-            replace = stack.enter_context
-            replace(patch.object(worker, "check_sandbox"))
-            replace(patch.object(worker, "new_network", allocate))
-            replace(patch.object(worker, "new_tap", allocate))
-            drop = replace(patch.object(worker, "drop_privileges"))
-            smoke = replace(patch.object(subprocess, "Popen"))
-            replace(patch.object(worker, "check_pipes"))
-            source = replace(patch.object(worker.sys, "stdin"))
-            replace(redirect_stdout(output))
-            source.buffer.readline.return_value = b""
-            code = worker.run(MARKER, "")
-
-        self.assertEqual(code, 0)
-        self.assertEqual(output.getvalue(), "creating\nclosed\n")
-        self.assertEqual(closed, [12, 11, 10])
-        drop.assert_not_called()
-        smoke.assert_not_called()
-
     def test_reset_vector_emits_only_the_challenge_then_halts(self):
         image = worker.firmware(MARKER)
         self.assertEqual(len(image), 65536)
@@ -177,19 +148,128 @@ class WorkerTests(TestCase):
             self.assertIn(device, args)
 
 
-class ProtocolTests(TestCase):
+class WorkerFixture(TestCase):
     def setUp(self):
-        stack = ExitStack()
-        self.addCleanup(stack.close)
-        replace = stack.enter_context
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        replace = self.stack.enter_context
         self.output = replace(redirect_stdout(io.StringIO()))
+        self.source = replace(patch.object(worker.sys, "stdin"))
         replace(patch.object(worker, "check_sandbox"))
         self.pipes = replace(patch.object(worker, "check_pipes"))
-        self.wire = replace(patch.object(worker, "wire"))
         self.drop = replace(patch.object(worker, "drop_privileges"))
-        self.bios = replace(patch.object(worker, "sealed_firmware"))
         self.launch = replace(patch.object(subprocess, "Popen"))
         self.wait = replace(patch.object(worker, "wait_for_shutdown"))
+        guest = self.launch.return_value
+        guest.poll.return_value = None
+        guest.wait.return_value = 0
+
+
+class WiringTests(WorkerFixture):
+    def setUp(self):
+        super().setUp()
+        replace = self.stack.enter_context
+
+        # Disconnected network, three network/TAP pairs and BIOS.
+        self.handles = [10, 11, 12, 13, 14, 15, 16, 19]
+        handles = iter(self.handles)
+        self.closed = []
+
+        def allocate(stack, *args):
+            fd = next(handles)
+            stack.callback(self.closed.append, fd)
+            return fd
+
+        for name in ("new_network", "new_tap", "sealed_firmware"):
+            replace(patch.object(worker, name, allocate))
+
+        system = replace(patch.object(worker, "os"))
+        system.fstat.side_effect = lambda fd: Mock(st_ino=fd)
+        system.stat.side_effect = lambda path: system.fstat(
+            system.setns.call_args.args[0]
+        )
+        owners = {12: 11, 14: 13, 16: 15}
+        replace(patch.object(worker, "tap_namespace", owners.get))
+
+        self.inspected = []
+
+        def query(*args):
+            if args != ("address", "show"):
+                return []
+            network = system.setns.call_args.args[0]
+            self.inspected.append(network)
+            links = [{"ifname": "lo", "flags": ["LOOPBACK"]}]
+            if network != 10:
+                links.append({"ifname": "tap0", "flags": []})
+            return links
+
+        replace(patch.object(worker, "ip", query))
+
+    def test_creation_eof_releases_handles_without_booting(self):
+        self.source.buffer = io.BytesIO()
+
+        code = worker.run(MARKER, "")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.output.getvalue(), "creating\nclosed\n")
+        self.assertEqual(self.closed, [12, 11, 10])
+        self.drop.assert_not_called()
+        self.launch.assert_not_called()
+
+    def test_verified_eof_releases_all_handles_without_booting(self):
+        self.source.buffer = io.BytesIO(b"continue\n")
+
+        code = worker.run(MARKER, "")
+
+        self.assertEqual(code, 0)
+        expected = "creating\nverified\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.assertCountEqual(self.closed, self.handles)
+        self.launch.assert_not_called()
+
+    def reject_boot(self, reply):
+        self.source.buffer = io.BytesIO(b"continue\n" + reply)
+
+        with self.assertRaises(ValueError):
+            worker.run(MARKER, "")
+        expected = "creating\nverified\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.launch.assert_not_called()
+        self.assertCountEqual(self.closed, self.handles)
+
+    def test_partial_boot_at_eof_is_invalid(self):
+        self.reject_boot(b"boot")
+
+    def test_malformed_boot_is_invalid(self):
+        self.reject_boot(b"boot!\n")
+
+    def test_all_networks_inspected_before_boot(self):
+        def reply(limit):
+            self.launch.assert_not_called()
+            if self.output.getvalue() == "creating\n":
+                return b"continue\n"
+            expected = "creating\nverified\n"
+            self.assertEqual(self.output.getvalue(), expected)
+            self.assertEqual(self.inspected, [11, 13, 15, 10])
+            self.drop.assert_called_once()
+            return b"boot\n"
+
+        self.source.buffer.readline.side_effect = reply
+        code = worker.run(MARKER, "")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.source.buffer.readline.call_count, 2)
+        self.launch.assert_called_once()
+        self.assertCountEqual(self.closed, self.handles)
+
+
+class ProtocolTests(WorkerFixture):
+    def setUp(self):
+        super().setUp()
+        replace = self.stack.enter_context
+        self.source.buffer.readline.return_value = b"boot\n"
+        self.wire = replace(patch.object(worker, "wire"))
+        self.bios = replace(patch.object(worker, "sealed_firmware"))
 
     def test_only_confirmed_faults_can_be_reported(self):
         self.wire.side_effect = worker.Refused("swap")
@@ -215,8 +295,6 @@ class ProtocolTests(TestCase):
 
     def test_only_bios_and_three_taps_survive_exec(self):
         guest = self.launch.return_value
-        guest.poll.return_value = None
-        guest.wait.return_value = 0
         self.wire.return_value = [11, 12, 13]
         self.bios.return_value = 19
 
@@ -262,6 +340,7 @@ class ProtocolTests(TestCase):
         self.assertEqual(launch["stdin"], subprocess.DEVNULL)
         self.assertEqual(launch["stdout"], subprocess.PIPE)
         self.assertEqual(launch["stderr"], subprocess.DEVNULL)
+        self.assertEqual(launch["bufsize"], 0)
 
     def test_bad_exit_after_ready_never_reports_closed(self):
         release = Mock()

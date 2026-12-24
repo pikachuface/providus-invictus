@@ -1,6 +1,5 @@
 """Drive the launcher and observe its supervisor independently."""
 
-import json
 import os
 import signal
 import subprocess
@@ -10,19 +9,11 @@ from pathlib import Path
 from select import PIPE_BUF, select
 from time import monotonic
 
-from tools.lab.execution.supervisor import (
-    CLOSE_SECONDS,
-    REAP_SECONDS,
-    RUN_SECONDS,
-    Result,
-)
+from tools.lab.execution import lifetime
+from tools.lab.execution.supervisor import RUN_SECONDS
 
 
 ROOT = Path(__file__).resolve().parents[3]
-START_SECONDS = 3
-TOTAL_SECONDS = (
-    START_SECONDS + RUN_SECONDS + CLOSE_SECONDS + REAP_SECONDS
-)
 
 # Only this process holds the write end of the lifetime pipe.
 LAUNCHER = """
@@ -42,15 +33,6 @@ sys.path.insert(0, sys.argv[1])
 from tools.lab.execution import supervisor
 
 supervisor.reset_signals()
-if sys.argv[3] == 'inject':
-    verify = supervisor._verify_cleanup
-
-    def fail_check(result, output):
-        verify(result, output)
-        raise ValueError('Injected failure')
-
-    supervisor._verify_cleanup = fail_check
-
 result = supervisor.supervise(0, 1, sys.argv[2])
 print(json.dumps(asdict(result)), file=sys.stderr)
 """
@@ -88,91 +70,78 @@ class Child:
         )
 
     def close(self):
-        self.process.kill()
-        self.process.wait(timeout=REAP_SECONDS)
-        for stream in (
-            self.process.stdin,
-            self.process.stdout,
-            self.process.stderr,
-        ):
-            if stream:
-                stream.close()
+        lifetime.close_launcher(self.process)
 
 
 def rehearse(
     scenario, *, fault="", interrupt="", stall=False,
-    inject_failure=False,
 ):
     scenario.require_scenarios()
     with ExitStack() as stack:
         reader, writer = os.pipe()
         stack.callback(os.close, reader)
         stack.callback(os.close, writer)
-        relay = Child(LAUNCHER, stdout=subprocess.PIPE)
-        stack.callback(relay.close)
-        launcher = relay.process
+
+        def start_relay():
+            return Child(LAUNCHER, stdout=subprocess.PIPE).process
+
+        def start_supervisor(requests):
+            return Child(
+                SUPERVISOR,
+                str(ROOT),
+                fault,
+                stdin=requests,
+                stdout=writer,
+                stderr=subprocess.PIPE,
+            ).process
+
+        def drive(relay, supervisor, deadline):
+            def remaining():
+                return max(0, deadline - monotonic())
+
+            def checkpoint(name):
+                readers = [reader, supervisor.stderr]
+                ready, _, _ = select(readers, [], [], remaining())
+                if reader not in ready:
+                    # Read the startup error from the completion pipe.
+                    return False
+                expected = name.encode() + b"\n"
+                if os.read(reader, PIPE_BUF) != expected:
+                    raise RuntimeError(f"Expected {name}")
+                if interrupt == name:
+                    relay.kill()
+                    return False
+                return True
+
+            exchange(checkpoint, relay.stdin, writer, fault, stall)
+
+            # Keep the relay alive while the runner waits separately.
+            select([supervisor.stderr], [], [], remaining())
+            if stall and relay.poll() is not None:
+                raise RuntimeError("Stalled launcher relay exited")
+            if interrupt and relay.poll() != -signal.SIGKILL:
+                raise RuntimeError("Missing launcher relay kill")
 
         started = monotonic()
-        monitor = Child(
-            SUPERVISOR,
-            str(ROOT),
-            fault,
-            "inject" if inject_failure else "",
-            stdin=launcher.stdout,
-            stdout=writer,
-            stderr=subprocess.PIPE,
-        )
-        stack.callback(monitor.close)
-        launcher.stdout.close()
-        supervisor = monitor.process
-
-        def remaining():
-            return max(0, started + TOTAL_SECONDS - monotonic())
-
-        def checkpoint(name):
-            ready, _, _ = select(
-                [reader, supervisor.stderr], [], [], remaining()
-            )
-            if reader not in ready:
-                # Read the startup error from the completion pipe.
-                return False
-            if os.read(reader, PIPE_BUF) != name.encode() + b"\n":
-                raise RuntimeError(f"Expected {name}")
-            if interrupt == name:
-                launcher.kill()
-                launcher.wait(timeout=REAP_SECONDS)
-                return False
-            return True
-
-        if checkpoint("creating"):
-            if stall:
-                fill_pipe(writer)
-            launcher.stdin.write(b"continue\n")
-            if not stall and not fault and checkpoint("ready"):
-                launcher.stdin.write(b"stop\n")
-
-        _, evidence = supervisor.communicate(timeout=remaining())
-        if supervisor.returncode != 0:
-            raise RuntimeError(f"Supervisor failed: {evidence!r}")
-        result = read_result(evidence, inject_failure)
-        if interrupt and launcher.returncode != -signal.SIGKILL:
-            raise RuntimeError("Missing launcher kill evidence")
-        if stall:
-            if launcher.poll() is not None:
-                raise RuntimeError("Stalled launcher exited early")
-            if monotonic() - started < RUN_SECONDS:
-                raise RuntimeError("Premature deadline")
+        result = lifetime.run(start_relay, start_supervisor, drive)
+        if stall and monotonic() - started < RUN_SECONDS:
+            raise RuntimeError("Premature deadline")
         return result
 
 
-def read_result(evidence, inject_failure):
-    fields = json.loads(evidence)
-    if fields.keys() != vars(Result()).keys():
-        raise RuntimeError("Incomplete supervisor result")
-    result = Result(**fields)
-    if result.error or (result.cleanup_error and not inject_failure):
-        raise RuntimeError(str(result))
-    return result
+def exchange(checkpoint, requests, progress, fault, stall):
+    if not checkpoint("creating"):
+        return
+    requests.write(b"continue\n")
+
+    if fault or not checkpoint("verified"):
+        return
+    if stall:
+        fill_pipe(progress)
+    requests.write(b"boot\n")
+
+    if not stall and checkpoint("ready"):
+        requests.write(b"stop\n")
 
 
 def fill_pipe(writer):

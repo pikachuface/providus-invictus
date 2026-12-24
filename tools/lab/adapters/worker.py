@@ -209,6 +209,16 @@ def inspect_network(fd, endpoint):
     check_links(ip("address", "show"), endpoint)
 
 
+def authorised(event, expected):
+    print(event, flush=True)
+    reply = sys.stdin.buffer.readline(len(expected) + 1)
+    if reply == b"":
+        return False
+    if reply != expected:
+        raise ValueError(f"Unexpected reply to {event}.")
+    return True
+
+
 def wire(stack, fault):
     # The outer bwrap network may belong to another user
     # namespace. Create one we can return to after each TAP.
@@ -219,13 +229,8 @@ def wire(stack, fault):
         endpoints.append(new_network(stack))
         taps.append(new_tap(stack, b"tap0"))
         if port == PORTS[0]:
-            print("creating", flush=True)
-            expected = b"continue\n"
-            reply = sys.stdin.buffer.readline(len(expected) + 1)
-            if not reply:
+            if not authorised("creating", b"continue\n"):
                 return None
-            if reply != expected:
-                raise ValueError("Setup interrupted.")
             if fault == "extra-link":
                 new_tap(stack, b"extra")
         os.setns(disconnected, os.CLONE_NEWNET)
@@ -361,19 +366,19 @@ def run(marker, fault):
                 drop_privileges()
                 bios = sealed_firmware(stack, marker)
                 args = guest_arguments(bios, taps)
-                print("verified", flush=True)
-                guest = subprocess.Popen(
-                    args,
-                    env={},
-                    close_fds=True,
-                    pass_fds=(bios, *taps),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    bufsize=0,
-                )
-                stack.callback(stop, guest)
-                wait_for_shutdown(guest, marker)
+                if authorised("verified", b"boot\n"):
+                    guest = subprocess.Popen(
+                        args,
+                        env={},
+                        close_fds=True,
+                        pass_fds=(bios, *taps),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        bufsize=0,
+                    )
+                    stack.callback(stop, guest)
+                    wait_for_shutdown(guest, marker)
     except Refused as refusal:
         if str(refusal) != fault:
             raise ValueError("Unrequested wiring fault.")

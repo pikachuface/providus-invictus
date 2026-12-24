@@ -1,13 +1,14 @@
 import os
 import signal
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
 from tools.lab.execution import supervisor
 
 
-PYTHON = ["/usr/bin/python3", "-I", "-B", "-S", "-c"]
+PYTHON = [sys.executable, "-I", "-B", "-S", "-c"]
 WORKER = """
 import os
 import sys
@@ -17,8 +18,11 @@ print('creating', flush=True)
 if sys.stdin.readline() != 'continue\\n':
     sys.exit(2)
 """
-READY = """
+VERIFIED = """
 print('verified', flush=True)
+"""
+READY = VERIFIED + """
+assert sys.stdin.readline() == 'boot\\n'
 print('ready', flush=True)
 assert sys.stdin.read() == ''
 """
@@ -31,6 +35,8 @@ import sys
 for line in sys.stdin:
     if line == 'creating\\n':
         print('continue', flush=True)
+    if line == 'verified\\n':
+        print('boot', flush=True)
     if line == 'ready\\n':
         print('stop', flush=True)
 """
@@ -112,6 +118,61 @@ assert sys.stdin.read() == ''
         self.assertFalse(result.error)
         self.assertFalse(result.cleanup_error)
 
+    def test_loss_before_boot(self):
+        lost = LAUNCHER.replace("print('boot', flush=True)", "break")
+        wait = "assert sys.stdin.read() == ''\n"
+
+        result = self.exercise(
+            WORKER + VERIFIED + wait + CLOSED, launcher=lost
+        )
+
+        self.assertEqual(result.reason, "launcher lost")
+        self.assertEqual(result.last, "verified")
+        self.assertFalse(result.error)
+        self.assertEqual(result.disposal, "confirmed")
+
+    def test_loss_between_continue_and_verified(self):
+        # The relay writes continue and exits. The worker waits
+        # for EOF before announcing the outstanding checkpoint.
+        lost = "assert input() == 'creating'\nprint('continue')"
+        wait = "assert sys.stdin.read() == ''\n"
+
+        result = self.exercise(
+            WORKER + wait + VERIFIED + CLOSED, launcher=lost
+        )
+
+        self.assertEqual(result.reason, "launcher lost")
+        self.assertEqual(result.last, "verified")
+        self.assertFalse(result.error)
+        self.assertEqual(result.disposal, "confirmed")
+
+    def test_deadline_during_verification(self):
+        # Complete the pending event only once cancellation arrives.
+        partial = """
+os.write(1, b'veri')
+assert sys.stdin.read() == ''
+print('fied', flush=True)
+"""
+        with patch.object(supervisor, "RUN_SECONDS", 0.5):
+            result = self.exercise(WORKER + partial + CLOSED)
+
+        self.assertEqual(result.reason, "deadline")
+        self.assertEqual(result.last, "verified")
+        self.assertFalse(result.error)
+        self.assertFalse(result.cleanup_error)
+        self.assertEqual(result.disposal, "confirmed")
+
+    def test_unrequested_ready_during_cancellation(self):
+        lost = LAUNCHER.replace("print('boot', flush=True)", "break")
+        unexpected = "assert not sys.stdin.read()\nprint('ready')\n"
+        result = self.exercise(
+            WORKER + VERIFIED + unexpected + CLOSED, launcher=lost
+        )
+
+        self.assertEqual(result.reason, "launcher lost")
+        self.assertTrue(result.cleanup_error)
+        self.assertEqual(result.disposal, "unconfirmed")
+
     def test_keep_the_startup_error_if_cleanup_also_fails(self):
         result = self.exercise(
             "import sys\n"
@@ -131,6 +192,7 @@ assert sys.stdin.read() == ''
             result = supervisor.supervise(reader, writer)
 
         self.assertIn("Missing bwrap", result.error)
+        self.assertEqual(result.disposal, "not started")
         self.assertEqual(result.last, "starting")
         self.assertIsNone(result.exit_code)
 
@@ -163,8 +225,8 @@ assert sys.stdin.read() == ''
         self.assertEqual(result.last, "creating")
 
     def test_partial_output_after_ready_is_not_ignored(self):
-        partial = """
-print('verified', flush=True)
+        partial = VERIFIED + """
+assert sys.stdin.readline() == 'boot\\n'
 os.write(1, b'ready\\nextra')
 assert sys.stdin.read() == ''
 """
