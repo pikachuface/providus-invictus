@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from tests.components.tools.lab.adapters.test_chr_console import login
+from tests.components.tools.lab.adapters import test_chr_console
 from tools.lab.adapters import chr_console, worker
 from tools.lab.models import chr_interfaces
 
@@ -468,59 +468,56 @@ class ChrFixture(WorkerFixture):
         self.select.side_effect = available
 
 
-class ChrTests(ChrFixture):
-    def check_refusal_drain(self, trailing, expected):
-        steps = login(b"fedcba9876543210")
-        chunks = [CHR_PROMPT]
-        events = [[]]
-        for _, reply in steps:
-            events.extend([[], [self.serial]])
-            chunks.append(reply)
-        allowance = sum(map(len, chunks))
-        self.console([CHR_PROMPT], *events, [self.serial])
-        self.serial.read.side_effect = chunks + [trailing]
-        self.guest.stdin.write.side_effect = len
+class WorkerDialogueTests(ChrFixture):
+    BANNER = b"private\x1bc" + CHR_PROMPT
+    SERIAL_EOF = "CHR serial output closed."
 
-        with (
-            patch.object(worker, "SERIAL_LIMIT_BYTES", allowance),
-            self.assertRaisesRegex(ValueError, expected),
-        ):
-            worker.run(MARKER, "", "authenticated")
-
-        self.assertEqual(self.output.getvalue(), "verified\n")
-        writes = self.guest.stdin.write.call_count
-        self.assertEqual(writes, len(steps))
-        self.guest.stdin.close.assert_called_once()
-        self.serial.close.assert_called_once()
-        self.guest.terminate.assert_called_once()
-        self.guest.wait.assert_called_once()
-
-    def test_serial_eof_after_wrong_marker_blocks_confirmation(self):
-        self.check_refusal_drain(b"", "serial output closed")
-
-    def test_extra_byte_after_wrong_marker_blocks_confirmation(self):
-        self.check_refusal_drain(b"x", "serial output limit")
-
-    def test_serial_eof_during_login_reaps_without_confirmation(self):
-        banner = b"private\x1bc" + CHR_PROMPT
-        self.console([banner], [], [], [self.serial])
-        self.serial.read.side_effect = [banner, b""]
-        self.guest.stdin.write.side_effect = len
+    def check_serial_failure(self, script, expected):
+        script.control = self.source
+        script.pending = self.BANNER
+        self.select.side_effect = script.select
+        guest = script.guest
+        guest.wait.return_value = 0
+        self.launch.return_value = guest
 
         with redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(ValueError) as error:
                 worker.run(MARKER, "", "authenticated")
 
-        expected = "CHR serial output closed."
         self.assertEqual(str(error.exception), expected)
         self.assertEqual(self.output.getvalue(), "verified\n")
         self.assertEqual(errors.getvalue(), "")
-        self.guest.stdin.write.assert_called_once()
-        self.guest.stdin.close.assert_called_once()
-        self.serial.close.assert_called_once()
-        self.guest.terminate.assert_called_once()
-        self.guest.wait.assert_called_once()
+        self.assertEqual(len(script.steps), 0)
+        guest.stdin.close.assert_called_once()
+        guest.stdout.close.assert_called_once()
+        guest.terminate.assert_called_once()
+        guest.wait.assert_called_once()
 
+    def test_serial_eof_after_wrong_marker_blocks_confirmation(self):
+        steps = test_chr_console.login(b"fedcba9876543210")
+        script = test_chr_console.Dialogue(steps, trailing_read=b"")
+
+        self.check_serial_failure(script, self.SERIAL_EOF)
+
+    def test_extra_byte_after_wrong_marker_blocks_confirmation(self):
+        steps = test_chr_console.login(b"fedcba9876543210")
+        script = test_chr_console.Dialogue(steps, trailing_read=b"x")
+        replies = sum(len(reply) for _, reply in steps)
+        allowance = len(self.BANNER) + replies
+
+        with patch.object(worker, "SERIAL_LIMIT_BYTES", allowance):
+            self.check_serial_failure(
+                script, "CHR serial output limit exceeded."
+            )
+
+    def test_serial_eof_during_login_reaps_without_confirmation(self):
+        request, _ = test_chr_console.login()[0]
+        script = test_chr_console.Dialogue([(request, b"")])
+
+        self.check_serial_failure(script, self.SERIAL_EOF)
+
+
+class ChrTests(ChrFixture):
     def test_exact_split_prompt_without_newline_then_shutdown(self):
         chunks = [b"booting\r\n"]
         chunks.extend(bytes([byte]) for byte in CHR_PROMPT)

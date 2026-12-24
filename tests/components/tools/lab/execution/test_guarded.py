@@ -9,8 +9,11 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
+from tests.components.tools.lab.execution.test_supervisor import (
+    replace_once,
+)
 from tests.scenarios.tools.lab import lifetime as controller
 from tools.lab.adapters import chr_image
 from tools.lab.execution.supervisor import Result
@@ -283,8 +286,8 @@ def command(fault, *, disk_fd, console):
 
 supervisor._command = command
 """
-        script = controller.SUPERVISOR.replace(
-            "supervisor.reset_signals()", setup
+        script = replace_once(
+            controller.SUPERVISOR, "supervisor.reset_signals()", setup
         )
         return patch.object(controller, "SUPERVISOR", script)
 
@@ -319,10 +322,14 @@ print("console failed")
             self.assertEqual(result.reason, "stop")
             self.assertEqual(result.disposal, "confirmed")
 
-        self.assertEqual(self.scenario.before_boot.call_count, 2)
-        self.assertEqual(self.scenario.disposed.call_count, 2)
+        launch = [
+            call.require_scenarios(),
+            call.before_boot(),
+            call.disposed(),
+        ]
+        self.assertEqual(self.scenario.method_calls, launch + launch)
 
-    def wrong_marker(self, *, eof):
+    def wrong_marker(self, *, trailing_read=None):
         proof = f"""\
 sys.path.insert(0, {str(REPOSITORY)!r})
 from unittest.mock import patch
@@ -332,10 +339,11 @@ from tools.lab.models.chr_interfaces import addresses
 
 marker = test_chr_console.MARKER
 steps = test_chr_console.login(b"fedcba9876543210")
-dialogue = test_chr_console.Dialogue(steps)
+dialogue = test_chr_console.Dialogue(
+    steps, trailing_read={trailing_read!r}
+)
 dialogue.control = sys.stdin
 dialogue.pending = worker.CHR_PROMPT
-dialogue.eof_after_last_reply = {eof}
 with patch.object(worker.select, "select", dialogue.select):
     worker.wait_for_chr(
         dialogue.guest, marker, addresses(marker), sys.argv[1]
@@ -346,7 +354,7 @@ with patch.object(worker.select, "select", dialogue.select):
     def test_serial_eof_after_wrong_marker_keeps_grant(self):
         goal = "authenticated"
         with (
-            self.wrong_marker(eof=False),
+            self.wrong_marker(),
             self.assertRaisesRegex(
                 RuntimeError, "console failed.*disposal=confirmed"
             ),
@@ -356,7 +364,7 @@ with patch.object(worker.select, "select", dialogue.select):
 
         self.scenario.disposed.reset_mock()
         with (
-            self.wrong_marker(eof=True),
+            self.wrong_marker(trailing_read=b""),
             self.assertRaisesRegex(RuntimeError, "unconfirmed"),
         ):
             controller.rehearse(self.scenario, console=goal)
@@ -375,6 +383,7 @@ with patch.object(worker.select, "select", dialogue.select):
         )
         self.scenario.disposed.assert_called_once_with()
 
+        self.scenario.disposed.reset_mock()
         with (
             self.worker("sys.exit('private text')"),
             self.assertRaises(RuntimeError) as error,
@@ -382,7 +391,7 @@ with patch.object(worker.select, "select", dialogue.select):
             controller.rehearse(self.scenario, console="identified")
         self.assertNotIn("private text", str(error.exception))
         self.assertIn("unconfirmed", str(error.exception))
-        self.scenario.disposed.assert_called_once_with()
+        self.scenario.disposed.assert_not_called()
 
 
 class GuardedLaunchTests(unittest.TestCase):

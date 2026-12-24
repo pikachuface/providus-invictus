@@ -57,6 +57,15 @@ for line in sys.stdin:
 """
 
 
+def replace_once(source, old, new):
+    matches = source.count(old)
+    if matches != 1:
+        raise AssertionError(
+            f"Expected one occurrence of {old!r}, found {matches}"
+        )
+    return source.replace(old, new)
+
+
 class SupervisorTests(unittest.TestCase):
     def console_run(self, source, goal="identified", **options):
         with (
@@ -75,9 +84,9 @@ class SupervisorTests(unittest.TestCase):
         for goal in ("authenticated", "identified"):
             with self.subTest(goal=goal):
                 result = self.console_run(
-                    READY.replace("ready", goal) + CLOSED,
+                    replace_once(READY, "ready", goal) + CLOSED,
                     goal,
-                    launcher=LAUNCHER.replace("ready", goal),
+                    launcher=replace_once(LAUNCHER, "ready", goal),
                 )
 
                 self.assertEqual(result.last, goal)
@@ -90,7 +99,7 @@ class SupervisorTests(unittest.TestCase):
         for event in ("ready", "authenticated", "private text"):
             with self.subTest(event=event):
                 result = self.console_run(
-                    READY.replace("ready", event) + CLOSED
+                    replace_once(READY, "ready", event) + CLOSED
                 )
 
                 self.assertEqual(result.last, "verified")
@@ -99,10 +108,10 @@ class SupervisorTests(unittest.TestCase):
                 self.assertNotIn("private text", str(result))
 
     def test_console_rejects_repeated_boot_after_identification(self):
-        launcher = LAUNCHER.replace("ready", "identified")
+        launcher = replace_once(LAUNCHER, "ready", "identified")
         result = self.console_run(
-            READY.replace("ready", "identified") + CLOSED,
-            launcher=launcher.replace("'stop'", "'boot'"),
+            replace_once(READY, "ready", "identified") + CLOSED,
+            launcher=replace_once(launcher, "'stop'", "'boot'"),
         )
 
         self.assertIn("launcher request", result.error)
@@ -110,7 +119,8 @@ class SupervisorTests(unittest.TestCase):
 
     def test_lost_relay_cancels_console_before_proof(self):
         # Exit with boot queued or already forwarded.
-        launcher = LAUNCHER.replace(
+        launcher = replace_once(
+            LAUNCHER,
             "print('boot', flush=True)",
             "print('boot', flush=True)\n        break",
         )
@@ -138,7 +148,7 @@ class SupervisorTests(unittest.TestCase):
                 self.assertFalse(result.error)
 
     def test_rejected_console_proof_still_needs_cleanup(self):
-        rejected = READY.replace("ready", "console failed")
+        rejected = replace_once(READY, "ready", "console failed")
         result = self.console_run(rejected + CLOSED)
 
         self.assertEqual(result.reason, "console failed")
@@ -166,15 +176,15 @@ class SupervisorTests(unittest.TestCase):
 
     def test_only_a_pending_console_goal_can_fail_validation(self):
         failed = "print('console failed', flush=True)\n"
+        identified = replace_once(READY, "ready", "identified")
+        launcher = replace_once(LAUNCHER, "ready", "identified")
+
         for source in (
             failed + CLOSED,
-            READY.replace("ready", "identified") + failed + CLOSED,
+            identified + failed + CLOSED,
         ):
             with self.subTest(source=source):
-                result = self.console_run(
-                    source,
-                    launcher=LAUNCHER.replace("ready", "identified"),
-                )
+                result = self.console_run(source, launcher=launcher)
                 self.assertEqual(result.disposal, "unconfirmed")
 
     def test_console_requires_grant_and_excludes_faults(self):
@@ -247,7 +257,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(result.last, "creating")
 
     def test_cannot_repeat_continue_after_ready(self):
-        repeat = LAUNCHER.replace("'stop'", "'continue'")
+        repeat = replace_once(LAUNCHER, "'stop'", "'continue'")
 
         result = self.exercise(
             WORKER + READY + CLOSED, launcher=repeat
@@ -271,7 +281,9 @@ assert sys.stdin.read() == ''
         self.assertFalse(result.cleanup_error)
 
     def test_interruption_after_ready(self):
-        lost = LAUNCHER.replace("print('stop', flush=True)", "break")
+        lost = replace_once(
+            LAUNCHER, "print('stop', flush=True)", "break"
+        )
 
         result = self.exercise(WORKER + READY + CLOSED, launcher=lost)
 
@@ -281,7 +293,9 @@ assert sys.stdin.read() == ''
         self.assertFalse(result.cleanup_error)
 
     def test_loss_before_boot(self):
-        lost = LAUNCHER.replace("print('boot', flush=True)", "break")
+        lost = replace_once(
+            LAUNCHER, "print('boot', flush=True)", "break"
+        )
         wait = "assert sys.stdin.read() == ''\n"
 
         result = self.exercise(
@@ -603,7 +617,9 @@ print("diagnostic text", file=sys.stderr)
                 self.assertEqual(result.disposal, "unconfirmed")
 
     def test_unrequested_ready_during_cancellation(self):
-        lost = LAUNCHER.replace("print('boot', flush=True)", "break")
+        lost = replace_once(
+            LAUNCHER, "print('boot', flush=True)", "break"
+        )
         unexpected = "assert not sys.stdin.read()\nprint('ready')\n"
         result = self.exercise(
             WORKER + VERIFIED + unexpected + CLOSED, launcher=lost

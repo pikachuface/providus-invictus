@@ -52,29 +52,31 @@ def inventory(ports=(1, 4, 2, 3, 7, 5, 8, 6, 9)):
     return "\r\n".join(reversed(rows)).encode()
 
 
-def inventory_commands():
+def inventory_commands(*, rows=None, count=b"1", client=b"ether1"):
+    if rows is None:
+        rows = inventory()
     return [
-        command(INVENTORY, inventory()),
-        command(COUNT, b"1"),
-        command(CLIENT, b"ether1"),
+        command(INVENTORY, rows),
+        command(COUNT, count),
+        command(CLIENT, client),
     ]
 
 
-def identification():
-    return login() + inventory_commands()
+def identification(**replies):
+    return login() + inventory_commands(**replies)
 
 
 class Dialogue:
     """Release each reply only after its exact request."""
 
-    def __init__(self, steps):
+    def __init__(self, steps, *, trailing_read=None):
         self.steps = list(steps)
         self.pending = b""
         self.fragment = None
         self.control = Mock()
         self.control.buffer = io.BytesIO()
         self.cancel = False
-        self.eof_after_last_reply = False
+        self.trailing_read = trailing_read
         self.guest = Mock()
         self.guest.poll.return_value = None
         self.guest.stdin.write.side_effect = self.write
@@ -87,6 +89,10 @@ class Dialogue:
         return len(request)
 
     def read(self, size):
+        if not self.steps and not self.pending:
+            if self.trailing_read is not None:
+                self.pending = self.trailing_read
+                self.trailing_read = None
         count = min(self.fragment or size, size)
         data = self.pending[:count]
         self.pending = self.pending[count:]
@@ -98,8 +104,8 @@ class Dialogue:
         ready = []
         if self.cancel:
             ready.append(self.control)
-        eof = self.eof_after_last_reply and not self.steps
-        if self.pending or eof or timeout is None:
+        trailing = not self.steps and self.trailing_read is not None
+        if self.pending or trailing or timeout is None:
             ready.append(self.guest.stdout)
         return ready, [], []
 
@@ -180,14 +186,12 @@ class ConsoleTests(TestCase):
 
     def test_dhcp_client_follows_wan_to_ether4(self):
         rows = inventory(ports=(4, 2, 3, 1, 7, 5, 8, 6, 9))
-        steps = identification()
-        steps[-3] = command(INVENTORY, rows)
 
-        steps[-1] = command(CLIENT, b"ether4")
+        steps = identification(rows=rows, client=b"ether4")
         event, _ = Dialogue(steps).verify("identified")
         self.assertEqual(event, "identified")
 
-        steps[-1] = command(CLIENT, b"ether1")
+        steps = identification(rows=rows, client=b"ether1")
         self.assert_refused(steps, "identified")
 
     def test_identification_uses_one_budget_and_no_output(self):
@@ -253,22 +257,27 @@ class ConsoleTests(TestCase):
 
     def test_bad_inventory_or_dhcp_cannot_prove_identity(self):
         rows = inventory()
-        for index, step in (
-            (-3, command(INVENTORY, rows.split(b"\r\n", 1)[1])),
-            (-3, command(INVENTORY, rows + b",extra")),
-            (-3, command(INVENTORY, rows.replace(b"07", b"08", 1))),
-            (-3, command(INVENTORY, rows.replace(b"07", b"08"))),
-            (-3, command(INVENTORY, rows.replace(b"07", b"10"))),
-            (-3, command(INVENTORY, rows.replace(b"ether1", b"wan"))),
-            (-3, command(INVENTORY, rows + b"\xff")),
-            (-2, command(COUNT, b"0")),
-            (-2, command(COUNT, b"2")),
-            (-1, command(CLIENT, b"ether2")),
-            (-1, command(CLIENT, b"ether1\r\nether1")),
-        ):
-            steps = identification()
-            steps[index] = step
-            self.assert_refused(steps, "identified")
+        invalid = {
+            "missing row": dict(rows=rows.split(b"\r\n", 1)[1]),
+            "extra field": dict(rows=rows + b",extra"),
+            "modified MAC": dict(rows=rows.replace(b"07", b"08", 1)),
+            "duplicate MAC": dict(rows=rows.replace(b"07", b"08")),
+            "unknown MAC": dict(rows=rows.replace(b"07", b"10")),
+            "unknown factory name": dict(
+                rows=rows.replace(b"ether1", b"wan")
+            ),
+            "non-ASCII row": dict(rows=rows + b"\xff"),
+            "missing DHCP client": dict(count=b"0"),
+            "multiple DHCP clients": dict(count=b"2"),
+            "DHCP outside WAN": dict(client=b"ether2"),
+            "repeated DHCP interface": dict(
+                client=b"ether1\r\nether1"
+            ),
+        }
+        for fault, replies in invalid.items():
+            with self.subTest(fault=fault):
+                steps = identification(**replies)
+                self.assert_refused(steps, "identified")
 
     def test_control_eof_precedes_even_pending_output(self):
         dialogue = Dialogue(login())
@@ -316,8 +325,7 @@ class ConsoleTests(TestCase):
             dialogue.verify(remaining=allowance)
 
     def test_serial_eof_after_prompt_is_a_transport_error(self):
-        dialogue = Dialogue(login())
-        dialogue.eof_after_last_reply = True
+        dialogue = Dialogue(login(), trailing_read=b"")
         with self.assertRaisesRegex(ValueError, "closed"):
             dialogue.verify()
 
