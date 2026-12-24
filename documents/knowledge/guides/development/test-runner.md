@@ -8,6 +8,7 @@ Choose a suite and check which tests ran in your checkout.
 - [Choose what to run](#choose-what-to-run)
   - [Select scenario directories](#select-scenario-directories)
   - [Check scenario resources](#check-scenario-resources)
+  - [Guest disks](#guest-disks)
   - [Which scenarios can overlap?](#which-scenarios-can-overlap)
 - [Verify manifests](#verify-manifests)
 - [Write a manifest](#write-a-manifest)
@@ -110,17 +111,19 @@ change before a case starts.
   The runner caps this at the smallest remaining memory allowance
   in its cgroup and visible ancestors. On cgroup v2 it considers
   both `memory.high` and `memory.max`.
-- **Storage** uses space available to you on the filesystem
-  holding `.cache/test-runner/`. Allow 1 MiB there for staging
-  and 1 MiB on the filesystem holding `.local/test-results/` for
-  history. On a shared filesystem, an 8 MiB case needs at least
-  **10 MiB free**. The runner also checks free inodes where
-  reported.
+- **Scratch space** (`storage_mib`) covers temporary files and
+  captured standard output and error. Each worker gets a private
+  `TMPDIR` under `.cache/test-runner/runs/<id>/`.
+- **Guest disks** (`guest_disk_mib`) use the space available
+  on the [lab SSD mount](#guest-disks).
+- **Reports** need 1 MiB for staging in `.cache/test-runner/`
+  and 1 MiB for history in `.local/test-results/`. The runner
+  also checks free inodes where reported.
 
-Each worker gets a private `TMPDIR` under
-`.cache/test-runner/runs/<id>/` on the measured filesystem.
-Include the worker’s temporary files and its captured standard
-output and error in your `storage_mib` estimate.
+The runner counts free space once per filesystem, even across
+bind mounts. If all three paths share a filesystem, a case with
+8 MiB of scratch space and 20 MiB of guest disks needs **30 MiB
+free** including both reports. At 29 MiB it won’t fit.
 
 If a case won’t fit, look for its name and the shortfall, such
 as `NOT ENOUGH RAM (required 512 MiB, available 384 MiB)`.
@@ -143,6 +146,36 @@ even if every case that ran passed. For each case you skip,
 the report shows `SKIPPED BY USER` and the required and
 available amounts.
 
+### Guest disks
+
+Only a scenario run with a positive `guest_disk_mib` estimate
+needs an SSD mount. Diskless runs and ordinary checks need no
+access to `/srv`.
+
+Use an existing Linux mount at `/srv/magnum-opus/storage/ssd`
+or set `MAGNUM_OPUS_LAB_SSD` to the absolute path of another
+mount dedicated to this project. A bind mount works. Never
+reuse a playground mount or its data.
+
+The [mount check][mount] rejects a plain directory, symlinks
+and nested mounts before any guest disk write. If `runs/`
+already exists, your account must own it and only you may
+have write access.
+
+In a [`Scenario`][steps], call `self.before_boot()` before
+writing a disk or starting a guest. It returns a `Path` to a
+private `runs/<run-id>/` under the mount, or `None` for a
+diskless case. Write only regular disk files directly in that
+directory. Don’t create links or subdirectories.
+
+Leave `images/` beside `runs/` for verified, read-only images.
+The runner doesn’t fetch or verify them.
+
+Call `self.disposed()` only after confirming [lab cleanup][cleanup].
+Later disk launches in the same file reuse the directory. Include
+files left by earlier launches in your peak estimate. The runner
+[checks cleanup](#check-a-pending-launch) before removing disks.
+
 ### Which scenarios can overlap?
 
 Within one `--scenarios` run, the [scheduler] can run up to
@@ -151,7 +184,9 @@ process. Cases in one file run in sequence and share fixtures.
 All eight [diskless lab cases][lab-manifest] share one file.
 
 For each file, the scheduler takes the largest RAM request and
-the largest storage request among cases that passed preflight.
+the largest request per filesystem among cases that passed
+preflight. When scratch and guest disks share a filesystem,
+it adds the two estimates **per case** and takes the largest sum.
 It subtracts running workers’ peaks from the last idle reading.
 A new worker must fit both that budget and a fresh measurement.
 A smaller file can start while a larger one waits.
@@ -237,13 +272,14 @@ no additional inputs or settings.
 
 List **every scenario test method** under `cases` using
 `ClassName.test_method`. Each case inherits the file settings.
-Case inputs extend the file inputs. A case can override either
+Case inputs extend the file inputs. A case can override any
 resource estimate.
 
 Use whole MiB. Each case must have a positive `memory_mib`
-after overrides. `storage_mib` defaults to 0 and cannot be
-negative. Estimate peak use across the whole process tree for
-the [resource check](#check-scenario-resources).
+after overrides. `storage_mib` and `guest_disk_mib` default to
+0 and cannot be negative. Only scenarios accept `guest_disk_mib`.
+Estimate peak use across the whole process tree for the
+[resource check](#check-scenario-resources).
 
 If you skip every case in a file, the runner leaves it
 unimported. To run a subset, it checks the full suite against
@@ -252,7 +288,7 @@ the manifest before [filtering cases][suites]. Only standard
 can still run in full.
 
 The lab currently estimates **512 MiB of RAM and 8 MiB of
-storage** for each of its eight cases. Suppose only the extra
+scratch space** for each of its eight cases. Suppose only the extra
 link case needs 1024 MiB of RAM. Here’s how you’d change
 [`tests/scenarios/tools/lab/manifest.json`][lab-manifest].
 
@@ -443,7 +479,7 @@ marker for **each ready case in that file**. A marker can exist
 even if the case never started. Once a worker starts, the
 scheduler waits for cleanup evidence, valid results, a clean
 [worker exit][worker] and an empty worker process group before
-clearing the corresponding markers.
+removing any guest disks and clearing the corresponding markers.
 
 **`Scenario cleanup unconfirmed`** means evidence is missing.
 A single `.pending` marker blocks all further scenario runs,
@@ -454,9 +490,12 @@ runner never clears a marker based on its age or a missing PID.
    run. Check whether that run is still active.
 2. Account for the worker and its children. Confirm that nothing
    launched or verify [lab cleanup][cleanup] for that run.
+   For [guest disks](#guest-disks), check the run directory
+   on the original mount.
 3. Once the run has stopped and you have that evidence, remove
    **only the unchanged marker named in the error**.
-   If ownership or cleanup is uncertain, leave it in place.
+   If ownership or cleanup is uncertain, leave the marker and
+   any remaining files in place for investigation.
    Never switch `HOME` to bypass the check.
 
 This protects against **runner process failure**. The operating
@@ -598,6 +637,7 @@ match the command definitions.
 [lab]: ../../../../tools/lab/README.md
 [lab-manifest]: ../../../../tests/scenarios/tools/lab/manifest.json
 [capacity]: ../../../../tools/test-runner/execution/linux_capacity.py
+[mount]: ../../../../tools/test-runner/execution/guest_storage.py
 [preflight]: ../../../../tools/test-runner/execution/capacity.py
 [scheduler]: ../../../../tools/test-runner/execution/scheduler.py
 [worker]: ../../../../tools/test-runner/execution/worker_process.py
