@@ -12,6 +12,7 @@ from time import monotonic
 
 from tools.lab.execution import lifetime
 from tools.lab.execution.supervisor import (
+    CONSOLE_SECONDS,
     RUN_SECONDS,
     require_chr_grant,
     require_goal,
@@ -155,7 +156,8 @@ def rehearse(
         started = monotonic()
         result = run_guarded(
             scenario, start_relay, start_supervisor, drive,
-            chr_boot=chr_boot, console=console,
+            chr_boot=chr_boot or bool(console),
+            run_seconds=CONSOLE_SECONDS if console else RUN_SECONDS,
         )
         if console:
             reason = "launcher lost" if interrupt else "stop"
@@ -184,13 +186,13 @@ def rehearse(
 
 def run_guarded(
     scenario, start_relay, start_supervisor, drive, *, chr_boot=False,
-    console="",
+    run_seconds=RUN_SECONDS,
 ):
     lifetime.require_available()
     directory = scenario.before_boot()
     try:
         identity = scenario.guest_directory_identity
-        if chr_boot or console:
+        if chr_boot:
             require_chr_grant(directory, identity)
             device, inode = identity
             grant = (str(directory), str(device), str(inode))
@@ -198,7 +200,8 @@ def run_guarded(
         elif directory is not None or identity is not None:
             raise RuntimeError("Disk grant for a diskless launch")
         result = lifetime.run(
-            start_relay, start_supervisor, drive, console=console
+            start_relay, start_supervisor, drive,
+            run_seconds=run_seconds,
         )
     except BaseException:
         # A failed check can still have confirmed disposal. Preserve

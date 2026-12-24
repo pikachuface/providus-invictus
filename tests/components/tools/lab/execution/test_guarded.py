@@ -12,6 +12,7 @@ from threading import Lock
 from unittest.mock import Mock, patch
 
 from tests.scenarios.tools.lab import lifetime as controller
+from tools.lab.adapters import chr_image
 from tools.lab.execution.supervisor import Result
 
 
@@ -103,10 +104,11 @@ class GrantTests(unittest.TestCase):
                 self.subTest(last=last, reason=reason),
                 patch.object(
                     controller, "run_guarded", return_value=result
-                ),
+                ) as run,
                 self.assertRaisesRegex(RuntimeError, reason),
             ):
                 controller.rehearse(Mock(), console="identified")
+            self.assertEqual(run.call_args.kwargs["run_seconds"], 40)
 
     def test_require_opt_in_before_reserving_or_starting(self):
         scenario = Mock()
@@ -232,6 +234,33 @@ def open_disk(directory, identity):
         self.scenario = Mock(guest_directory_identity=(17, 93))
         self.scenario.before_boot.return_value = Path("/grant")
 
+    def test_missing_image_names_the_cause_and_releases_grant(self):
+        root = controller.ROOT
+        adapter = root / "tools/lab/adapters/chr_image.py"
+        shutil.copyfile(chr_image.__file__, adapter)
+        (root / chr_image.IMAGE.parent).mkdir(parents=True)
+        grant = root / "runs/test"
+        grant.mkdir(mode=0o700, parents=True)
+        info = grant.stat()
+        identity = (info.st_dev, info.st_ino)
+
+        for options in (
+            dict(chr_boot=True),
+            dict(console="identified"),
+        ):
+            with self.subTest(options=options):
+                scenario = Mock(guest_directory_identity=identity)
+                scenario.before_boot.return_value = grant
+
+                with self.assertRaises(RuntimeError) as error:
+                    controller.rehearse(scenario, **options)
+
+                message = str(error.exception)
+                self.assertIn("FileNotFoundError:", message)
+                self.assertIn(chr_image.IMAGE.name, message)
+                self.assertIn("disposal='not started'", message)
+                scenario.disposed.assert_called_once_with()
+
     def worker(self, proof, seconds=5):
         source = f"""\
 import sys
@@ -336,9 +365,14 @@ with patch.object(worker.select, "select", dialogue.select):
     def test_only_confirmed_console_failure_releases_grant(self):
         with (
             self.worker("print('console failed', flush=True)"),
-            self.assertRaisesRegex(RuntimeError, "console failed"),
+            self.assertRaises(RuntimeError) as refused,
         ):
             controller.rehearse(self.scenario, console="identified")
+        self.assertEqual(
+            str(refused.exception),
+            "Expected identified and stop. last=verified, "
+            "reason=console failed, disposal=confirmed",
+        )
         self.scenario.disposed.assert_called_once_with()
 
         with (

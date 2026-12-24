@@ -50,9 +50,12 @@ class LifetimeTests(unittest.TestCase):
         return self.supervisor
 
     def test_console_budget_reaches_driver_and_final_wait(self):
-        for goal, seconds in (("", 20), ("identified", 50)):
+        for goal, options, seconds in (
+            ("ready", {}, 20),
+            ("identified", {"run_seconds": 40}, 50),
+        ):
             result = Result(
-                last=goal or "ready",
+                last=goal,
                 reason="stop",
                 exit_code=0,
                 disposal="confirmed",
@@ -68,7 +71,7 @@ class LifetimeTests(unittest.TestCase):
             ):
                 actual = lifetime.run(
                     lambda: relay, lambda pipe: supervisor, drive,
-                    console=goal,
+                    **options,
                 )
 
                 self.assertEqual(actual, result)
@@ -79,55 +82,30 @@ class LifetimeTests(unittest.TestCase):
                     timeout=seconds
                 )
 
-    def test_only_the_requested_console_goal_can_finish(self):
-        for last, reason in (
-            ("ready", "stop"),
-            ("authenticated", "launcher lost"),
-            ("verified", "console failed"),
-            ("private text", "stop"),
-            ("refused swap", "refused swap"),
-        ):
-            result = Result(
-                last=last,
-                reason=reason,
-                exit_code=1 if last == "refused swap" else 0,
-                disposal="confirmed",
-            )
-            with self.subTest(last=last, reason=reason):
-                evidence = json.dumps(asdict(result))
-                with self.assertRaises(RuntimeError) as caught:
-                    lifetime.read_result(
-                        evidence, console="identified"
-                    )
-                message = str(caught.exception)
-                self.assertNotIn("private text", message)
-
-    def test_console_failure_allows_retry_only_after_cleanup(self):
+    def test_console_failure_requires_verification_and_cleanup(self):
         result = Result(
             last="verified",
             reason="console failed",
-            error="console failed",
             exit_code=0,
             disposal="confirmed",
         )
         self.evidence = json.dumps(asdict(result))
-        with self.assertRaisesRegex(RuntimeError, "console failed"):
-            lifetime.run(
-                self.launch, self.monitor, Mock(),
-                console="identified",
-            )
+        actual = lifetime.run(self.launch, self.monitor, Mock())
+        self.assertEqual(actual, result)
         lifetime.require_available()
 
-        result.cleanup_error = "private text"
-        self.evidence = json.dumps(asdict(result))
-        with self.assertRaises(RuntimeError) as caught:
-            lifetime.run(
-                self.launch, self.monitor, Mock(),
-                console="identified",
-            )
-        self.assertNotIn("private text", str(caught.exception))
-        with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
-            lifetime.require_available()
+        for changes in (
+            dict(last="creating"),
+            dict(last="identified"),
+            dict(exit_code=1),
+            dict(disposal="unconfirmed"),
+            dict(cleanup_error="Worker reap timeout"),
+            dict(last="unknown", reason="stop"),
+        ):
+            with self.subTest(changes=changes):
+                evidence = json.dumps({**asdict(result), **changes})
+                with self.assertRaises(RuntimeError):
+                    lifetime.read_result(evidence)
 
     def interrupt(self, original, **changes):
         result = Result(
@@ -253,10 +231,12 @@ class LifetimeTests(unittest.TestCase):
         stall = "import time\ntime.sleep(5)"
         with (
             patch(__name__ + ".OBSERVE", stall),
-            patch.object(lifetime, "TOTAL_SECONDS", 0.2),
+            patch.object(lifetime, "OVERHEAD_SECONDS", 0),
             self.assertRaisesRegex(RuntimeError, "timeout"),
         ):
-            lifetime.run(self.launch, self.monitor, Mock())
+            lifetime.run(
+                self.launch, self.monitor, Mock(), run_seconds=0.2
+            )
 
         self.assertIsNotNone(self.supervisor.returncode)
         self.assert_blocked()

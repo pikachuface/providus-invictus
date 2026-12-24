@@ -47,14 +47,7 @@ def _command(fault, *, disk_fd=None, console=""):
     from tools.lab.adapters.sandbox import command
 
     marker = secrets.token_hex(8)
-    if console:
-        argv = command(
-            marker, fault, disk_fd=disk_fd, console=console
-        )
-    elif disk_fd is None:
-        argv = command(marker, fault)
-    else:
-        argv = command(marker, fault, disk_fd=disk_fd)
+    argv = command(marker, fault, disk_fd=disk_fd, console=console)
     if not argv or argv[0] != "/usr/bin/bwrap":
         raise ValueError("Expected the lab sandbox")
     return argv
@@ -112,6 +105,7 @@ def supervise(
         if chr_boot and fault:
             raise ValueError("Unexpected CHR wiring fault")
         with ExitStack() as disks:
+            descriptor = None
             descriptors = ()
             if chr_boot:
                 require_chr_grant(chr_directory, chr_identity)
@@ -121,13 +115,11 @@ def supervise(
                     open_disk(chr_directory, chr_identity)
                 )
                 descriptor = disk.fileno()
-                command = _command(
-                    fault, disk_fd=descriptor, console=console
-                )
                 descriptors = (descriptor,)
-            else:
-                command = _command(fault)
 
+            command = _command(
+                fault, disk_fd=descriptor, console=console
+            )
             launch_attempted = True
             worker = _launch(command, descriptors)
 
@@ -136,9 +128,7 @@ def supervise(
             pending,
         )
     except (ImportError, OSError, RuntimeError, ValueError) as error:
-        if console and worker is None:
-            result.error = "CHR console setup failed"
-        elif worker is None:
+        if worker is None:
             result.error = f"{type(error).__name__}: {error}"
         else:
             result.error = str(error)
@@ -184,18 +174,7 @@ def _monitor(
                 return "launcher lost"
             if pending.event is not None:
                 raise ValueError("Unexpected launcher request")
-            # Already queued output cannot answer this request.
-            if (
-                pending.goal in CONSOLE_GOALS
-                and worker.stdout in available
-            ):
-                raise ValueError("Unexpected output before request")
             if request == b"stop\n" and result.last == pending.goal:
-                if (
-                    pending.goal in CONSOLE_GOALS
-                    and monotonic() >= deadline
-                ):
-                    return "deadline"
                 return "stop"
             if request == b"continue\n" and result.last == "creating":
                 pending.event = "verified"
@@ -242,7 +221,6 @@ def _monitor(
         ):
             line.clear()
             pending.event = None
-            result.error = CONSOLE_FAILURE
             return CONSOLE_FAILURE
         if line != event.encode("ascii"):
             if pending.chr_boot:
@@ -274,8 +252,6 @@ def _dispose(worker, result, pending):
         result.exit_code = worker.returncode
 
         diagnostic = _read_to_eof(worker.stderr)
-        if diagnostic and pending.goal in CONSOLE_GOALS:
-            raise ValueError("CHR worker diagnostic")
         if diagnostic and pending.chr_boot:
             result.error = f"{result.error} CHR worker failed".strip()
         elif diagnostic:
@@ -308,9 +284,6 @@ def _read_to_eof(stream):
 def _verify_cleanup(result, output, state):
     pending = state.event
     cancelled = result.reason in CANCELLATIONS
-    if state.goal in CONSOLE_GOALS and result.error:
-        if result.reason != CONSOLE_FAILURE:
-            raise ValueError("Unexpected CHR worker failure")
     if cancelled and pending in REFUSALS:
         if (
             result.exit_code != REFUSAL_EXIT_CODE
@@ -331,10 +304,11 @@ def _verify_cleanup(result, output, state):
         # CHR may see control EOF while waiting for the login prompt.
         expected = f"{pending}\nclosed\n".encode("ascii")
         if state.chr_boot and pending == state.goal:
-            failed = f"{CONSOLE_FAILURE}\nclosed\n".encode("ascii")
-            if pending in CONSOLE_GOALS and output == failed:
-                result.error = CONSOLE_FAILURE
-            elif output not in (b"closed\n", expected):
+            allowed = [b"closed\n", expected]
+            if pending in CONSOLE_GOALS:
+                failed = f"{CONSOLE_FAILURE}\nclosed\n"
+                allowed.append(failed.encode("ascii"))
+            if output not in allowed:
                 raise ValueError(
                     f"Expected closed or {pending} then closed"
                 )
