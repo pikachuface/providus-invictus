@@ -12,6 +12,8 @@ Choose a suite and check which tests ran in your checkout.
   - [Components and runner self-tests][component-example]
   - [Scenarios](#scenarios)
 - [Read the results](#read-the-results)
+  - [Find a saved run](#find-a-saved-run)
+  - [Compare runs](#compare-runs)
   - [Check for changed inputs](#check-for-changed-inputs)
 - [Resolve a lock conflict](#resolve-a-lock-conflict)
   - [Check a pending launch](#check-a-pending-launch)
@@ -50,9 +52,10 @@ at the repository root even if you launch from elsewhere.
 Overlapping selections run each file once.
 
 Use `--verify`, `--self-test` or `--mock-test` **alone**. All three
-preserve the project report. The [runner’s own tests][self] check
-only their own manifests, so a broken component manifest won’t
-stop them. The preview loads no suites.
+leave the cached report and [run history](#find-a-saved-run)
+untouched. The [runner’s own tests][self] check only their own
+manifests, so a broken component manifest won’t stop them.
+The preview loads no suites.
 
 The runner looks for `unittest` cases in `test_*.py` files.
 It skips `expected/`, `simulation/` and `__pycache__/` even
@@ -212,11 +215,10 @@ too. A successful preview can show simulated failures and even
 | `1` | Failed check, lock conflict, empty run or report error |
 | `2` | Invalid arguments or directories. No tests ran. |
 
-One invalid directory stops the whole selection. Component and
-scenario runs share `.cache/test-runner/overview.md`.
-Even an empty selection replaces the previous project report.
-A [lock conflict](#resolve-a-lock-conflict) stops the new run
-before it writes a report.
+Component and scenario runs share `.cache/test-runner/overview.md`.
+Even an empty selection can replace this cached report. An invalid
+directory or a [lock conflict](#resolve-a-lock-conflict) stops the
+new run before it writes a report.
 
 The counter tracks tests. Steps appear under their test and
 never increase the count.
@@ -240,20 +242,67 @@ mkdir -p .cache/test-runner
 ./bin/run-tests --self-test 2> .cache/test-runner/progress.log
 ```
 
+### Find a saved run
+
+Open `.local/test-results/<id>/overview.md` in the checkout
+where you ran the tests. Each published run has its own directory.
+Use `finished_ns` in `results.json` to order runs by finish time.
+Run IDs aren’t chronological.
+
+| File | What to look for |
+| --- | --- |
+| `overview.md` | Tests, steps and diagnostics |
+| `results.json` | Outcome, planned tests, results and changes |
+| `inputs.lock` | Input paths and their initial SHA-256 hashes |
+
+The [runner][history] stages the hashes before test imports in
+`.cache/test-runner/runs/<id>/inputs.lock`. It publishes all
+three files together, then updates the cached report.
+
+- **Failed tests** still get an archive. A run invalidated by
+  changed inputs is saved as `INCOMPLETE` if publication succeeds.
+- **Interruption before publication** can leave staged files
+  or a hidden temporary directory under `.local/test-results/`.
+  Ignore those partial copies. A selection with no planned
+  tests creates no archive.
+- **`Cannot save history`** means the command exits `1`. Check
+  the terminal or cached report for the error.
+- **`Cannot write .cache/test-runner/overview.md`** also gives
+  exit `1`. The archive may already be saved, even with outcome
+  `PASS`. Read it directly. The cached copy may be older.
+
+Keep both locations private and out of Git. The runner creates
+run directories with mode `0700` and report files with `0600`.
+Diagnostics can include local paths and test data. Review them
+before sharing.
+
+### Compare runs
+
+**`Inputs since run <id>`** lists differences between the starting
+inputs of two runs. These notices alone never fail or skip tests.
+
+The runner uses the most recently finished valid archive in this
+checkout with exactly the same component files or scenario cases,
+regardless of argument order. A completed failure can qualify.
+It skips `INCOMPLETE` runs, missing files and archives that fail
+checksum checks. With no valid match, it runs the selection
+without a comparison.
+
+In `results.json`, follow `previous_id` to the earlier run and
+read `notices` for the differences. Check `input_changes` for
+changes **during** the current run.
+
 ### Check for changed inputs
 
 > *Every test passed. Why did the run exit 1?*
 
 Look for **Test inputs** in the terminal and `ADDED`, `MISSING`
-or `CHANGED` beside a path in the report. A detected change
-invalidates the whole run, even if the last test passed.
+or `CHANGED` beside a path in the report. A change detected
+**during execution** invalidates the run, even if every test passed.
 Finish your edits, check the listed paths and rerun the same
 selection. Restoring a file after detection won’t rescue the run.
 
-Before importing component or scenario suites, the runner saves
-each input’s path and initial SHA-256 hash in
-`.cache/test-runner/runs/<id>/inputs.lock`. This cache file
-doesn’t lock source files or provide durable result history.
+The [saved hashes](#find-a-saved-run) leave source files editable.
 Matching hashes never cause the runner to skip a selected test.
 
 The runner checks selected test sources, manifests and explicit
@@ -452,6 +501,7 @@ match the command definitions.
 [lab]: ../../../../tools/lab/README.md
 [cleanup]: ../../../../tools/lab/README.md#trace-cleanup
 [locks]: ../../../../tools/test-runner/execution/locks.py
+[history]: ../../../../tools/test-runner/reporting/history.py
 [original launcher]: ../../../../tests/run-tests.sh
 [components]: ../../../../tests/components/
 [scenarios]: ../../../../tests/scenarios/

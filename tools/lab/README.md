@@ -21,9 +21,11 @@ uses no disk image or operating system.
 ## Choose a check
 
 Run these checks from the repository root as an ordinary user.
-These runs share the [test report][report] at
-`.cache/test-runner/overview.md`. A [lock conflict][locks]
-stops the new run before it replaces the report.
+These runs share the [cached report][report] at
+`.cache/test-runner/overview.md`. To review an earlier guest
+run after an offline check, open its [saved report][history].
+A [lock conflict][locks] stops the new run before it replaces
+the cached report.
 
 - **Offline only** — `./bin/run-tests tests/components/tools/lab`
   runs the [lab component tests][offline] without starting a VM.
@@ -51,12 +53,12 @@ or `sudo`.
 
 ## Read the evidence
 
-Check the overall result first. [Changed inputs][inputs] invalidate
-the run even if every guest shut down cleanly. Then look for
-[the isolation tests][cases] in the report. Check that the
-cases passed and their steps ran. With `--scenarios` the
-runner reports skips as errors. A blocked step leaves its
-behaviour unverified.
+Check the overall result first. If [inputs changed during the
+run][inputs], the result is incomplete even if every guest shut
+down cleanly. Find [the isolation tests][cases] in the report
+and check that the cases passed and their steps ran. With
+`--scenarios` the runner reports skips as errors. A blocked step
+leaves its behaviour unverified.
 
 - **Wiring.** Each of ports 2, 3 and 4 gets one temporary
   virtual Ethernet link (TAP) in its own network namespace.
@@ -128,6 +130,8 @@ Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
 [report]: ../../documents/knowledge/guides/development/test-runner.md
+[history]:
+  ../../documents/knowledge/guides/development/test-runner.md#find-a-saved-run
 [inputs]:
   ../../documents/knowledge/guides/development/test-runner.md#check-for-changed-inputs
 [locks]:

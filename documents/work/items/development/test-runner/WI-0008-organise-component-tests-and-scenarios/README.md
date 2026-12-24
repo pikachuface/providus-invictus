@@ -12,6 +12,7 @@ that can start guests or need extra resources.
 
 - [Why separate the suites?](#why-separate-the-suites)
 - [Current change](#current-change)
+- [Input change checks](#input-change-checks)
 - [Execution lock checks](#execution-lock-checks)
 - [Scenario directory checks](#scenario-directory-checks)
 - [Manifest checks](#manifest-checks)
@@ -39,15 +40,29 @@ fails to load.
 
 ## Current change
 
-**[Detect input changes][inputs] during a run.** Keep source
-files editable and avoid reporting success for a mixture of
-two revisions.
+**[Keep local run history][history]** so you can compare a retry
+with the failed run after the cached report changes.
 
-- [ ] Change a declared input during a run. Check that the
-  report identifies the path, the run fails and no new work
-  starts after detection.
-- [ ] Repeat with unchanged inputs. Check that every selected
-  test runs again and unrelated edits leave the result intact.
+- [ ] Finish two runs and interrupt a third before publication.
+  Check that both archives survive and the third stays unpublished.
+- [ ] Repeat the same selection in a different order. Check that
+  the comparison uses the latest valid completed match, skipping
+  damaged, incomplete and unrelated runs.
+- [ ] Make the cache update fail after publication. Expect exit 1
+  and a readable archive. Check that verification, previews and
+  runner self-tests leave history untouched.
+
+## Input change checks
+
+**[PR #52][hashes] passed 223/223 runner self-tests and 169/169
+component tests**, including a Git worktree run. All 16 manifests
+verified and all 8 isolated diskless KVM scenarios passed.
+
+- [x] An edit that preserved file size and timestamp still
+  [invalidated the run][inputs]. Independent review confirmed
+  the report named the test that declared the input and that
+  cleanup ran.
+- [x] Rerunning with unchanged inputs still executed the tests.
 
 ## Execution lock checks
 
@@ -145,13 +160,9 @@ new runner capabilities so a new test couldn’t hide a missing one.
 
 ## Planned changes
 
-Each step below gets a separate PR after input change detection.
+Each step below gets a separate PR after local run history.
 Keep scenario opt-in and independent runner self-tests throughout.
 
-- [ ] **Local result history.** Keep unfinished runs in
-  `.cache/` and completed runs in `.local/test-results/`.
-  Finish two runs and interrupt a third. Check that both
-  completed reports survive and the third cannot appear complete.
 - [ ] **Resource preflight and explicit skips.** Compare each
   scenario’s RAM and storage requests with available resources
   before starting. Simulate a shortfall for each resource.
@@ -185,7 +196,10 @@ nothing about that assertion.
 [manifests]: https://github.com/pikachuface/magnum-opus/pull/49
 [directories]: https://github.com/pikachuface/magnum-opus/pull/50
 [ownership]: https://github.com/pikachuface/magnum-opus/pull/51
+[hashes]: https://github.com/pikachuface/magnum-opus/pull/52
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[history]:
+  ../../../../../knowledge/guides/development/test-runner.md#find-a-saved-run
 [inputs]:
   ../../../../../knowledge/guides/development/test-runner.md#check-for-changed-inputs
 [locks]:
