@@ -3,7 +3,8 @@
     "test_launch.py": {
       "inputs": [
         "bin/run-tests",
-        "tests/run-tests.sh"
+        "tests/run-tests.sh",
+        "tools/test-runner/execution/guest_storage.py"
       ]
     }
   }

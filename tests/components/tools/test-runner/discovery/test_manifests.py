@@ -89,6 +89,7 @@ class ManifestTests(unittest.TestCase):
         self.assertIsNone(first.case)
         self.assertEqual(0, first.memory_mib)
         self.assertEqual(0, first.storage_mib)
+        self.assertEqual(0, first.guest_disk_mib)
         self.assertEqual({other, self.manifest}, set(first.inputs))
         with self.assertRaises(FrozenInstanceError):
             first.case = "Other.test_route"
@@ -195,6 +196,8 @@ class ManifestTests(unittest.TestCase):
             {"memory_mib": False},
             {"storage_mib": 0.1},
             {"storage_mib": -1},
+            {"guest_disk_mib": 0},
+            {"guest_disk_mib": 20},
             {"inputs": "tools/run.py"},
             {"inputs": [None]},
         ):
@@ -338,9 +341,45 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(256, leave.memory_mib)
         self.assertEqual(128, back.memory_mib)
         self.assertEqual(64, leave.storage_mib)
+        self.assertEqual(0, leave.guest_disk_mib)
         shared = {self.scenario, self.trips, common}
         self.assertEqual(shared, set(back.inputs))
         self.assertEqual(shared | {extra}, set(leave.inputs))
+
+    def test_guest_disk_overrides_leave_scratch_unchanged(self):
+        settings = self.trip_settings()
+        settings["guest_disk_mib"] = 20
+        overrides = settings["cases"]["Trip.test_leave"]
+        for request in (0, 40):
+            with self.subTest(request=request):
+                overrides["guest_disk_mib"] = request
+                self.declare(self.scenario, settings)
+
+                result = self.journeys()
+                self.assertEqual({}, result.errors)
+                leave, back = result.targets
+                self.assertEqual(request, leave.guest_disk_mib)
+                self.assertEqual(20, back.guest_disk_mib)
+                self.assertEqual(64, leave.storage_mib)
+                self.assertEqual(64, back.storage_mib)
+
+    def test_invalid_guest_disk_requests_identify_file_and_case(self):
+        for value in (True, False, -1, 1.0, "20", None, {}, []):
+            with self.subTest(value=value):
+                settings = self.trip_settings()
+                settings["guest_disk_mib"] = value
+                cases = settings["cases"]
+                cases["Trip.test_leave"]["guest_disk_mib"] = value
+                cases["Trip.test_return"]["guest_disk_mib"] = 0
+                self.declare(self.scenario, settings)
+
+                result = self.journeys()
+                self.assertEqual((), result.targets)
+                message = result.errors[self.trips]
+                expected = "guest_disk_mib must be an integer >= 0"
+                self.assertIn(f"test_trip.py: {expected}", message)
+                case_issue = f"'Trip.test_leave': {expected}"
+                self.assertIn(case_issue, message)
 
     def test_missing_and_unregistered_cases(self):
         settings = self.trip_settings()

@@ -83,8 +83,9 @@ class LiveResults(PythonResults):
             raise RuntimeError("No active scenario target")
         if self._inputs_stable and not self._inputs_stable():
             raise RuntimeError("Scenario blocked by changed inputs")
-        self._lease.reserve(self._target)
+        directory = self._lease.reserve(self._target)
         self._pending = self._target
+        return directory
 
     def disposed(self):
         if not self.cleanup_pending:

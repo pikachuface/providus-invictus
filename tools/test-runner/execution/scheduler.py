@@ -4,14 +4,14 @@ import signal
 import subprocess
 from collections import defaultdict
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from selectors import DefaultSelector, EVENT_READ
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 from discovery.paths import REPOSITORY, SCENARIOS
-from execution.capacity import CapacityError, admission
+from execution.capacity import CapacityError, admission, peak
+from execution.guest_storage import GuestStorage
 from execution.worker_process import EXIT_SECONDS, Worker
 
 # Bound the number of open pipes even for tiny peak requests.
@@ -20,7 +20,7 @@ MAX_WORKERS = 4
 DRAIN_SECONDS = 25
 
 
-def groups(targets, ready, directory):
+def groups(targets, ready, directory, guest_root, run_id):
     declared = defaultdict(dict)
     for target in targets:
         path = target.path
@@ -46,12 +46,11 @@ def groups(targets, ready, directory):
         folder = Path(directory) / str(index)
         worker = Worker(path, cases, admitted, folder)
         # Shared fixtures run once. Cases in a file never overlap.
-        peaks = admitted.values()
-        worker.peak = replace(
-            next(iter(peaks)),
-            memory_mib=max(t.memory_mib for t in peaks),
-            storage_mib=max(t.storage_mib for t in peaks),
-        )
+        worker.peak = peak(admitted.values())
+        if worker.peak.guest_disk_mib:
+            if guest_root is None or not run_id:
+                raise ValueError("Missing guest storage or run ID")
+            worker.disks = GuestStorage(guest_root, run_id)
         yield worker
 
 
@@ -115,14 +114,32 @@ def dispatch(waiting, running, idle, measure, lease, events, stable):
         return idle, True
 
     if not running:
-        peak = waiting[0].peak
-        raise RuntimeError(
-            f"{peak.path} needs {peak.memory_mib} MiB RAM and "
-            f"{peak.storage_mib} MiB storage. Available "
-            f"{idle.memory_mib} MiB RAM and {idle.storage_mib} "
-            "MiB storage. Check report space too."
-        )
+        raise RuntimeError(dispatch_problem(waiting[0].peak, idle))
     return idle, False
+
+
+def dispatch_problem(request, idle):
+    details = (
+        f"{request.path} needs {request.memory_mib} MiB RAM. "
+        f"Available {idle.memory_mib} MiB RAM. "
+    )
+    if idle.guest_shares_scratch:
+        details += (
+            "Shared scratch and guest disk space "
+            f"required {request.shared_storage_mib} MiB, "
+            f"available {idle.storage_mib} MiB. "
+        )
+    else:
+        details += (
+            f"Scratch required {request.storage_mib} MiB, "
+            f"available {idle.storage_mib} MiB. "
+        )
+        if request.guest_disk_mib:
+            details += (
+                f"Guest disk required {request.guest_disk_mib} MiB,"
+                f" available {idle.guest_disk_mib} MiB. "
+            )
+    return details + "Check report space too."
 
 
 def grant_launch(running, idle, measure, stable):
@@ -137,7 +154,11 @@ def grant_launch(running, idle, measure, stable):
         fit = admission(target, idle, others, current=measure())
         if fit == "FIT":
             require_stable(stable)
-            worker.grant()
+            with defer_interrupt():
+                directory = None
+                if target.guest_disk_mib:
+                    directory = worker.disks.prepare()
+                worker.grant(directory)
             return
     if running and all(worker.waiting for worker in running):
         raise RuntimeError("Insufficient capacity for lab launch")
@@ -151,7 +172,12 @@ def collect(events, running, lease, timeout, *, draining=False):
                 if worker.terminal == "interrupted" and not draining:
                     raise KeyboardInterrupt(worker.interruption)
                 continue
+            has_disks = worker.disks and worker.disks.created
+            if has_disks and not worker.unconfirmed:
+                worker.disks.cleanup()
             for case, target in worker.targets.items():
+                if has_disks and worker.unconfirmed:
+                    break
                 if case != worker.unconfirmed:
                     lease.confirm_cleanup(target)
             if worker.unconfirmed:
@@ -239,13 +265,21 @@ def stop(running, waiting, reason, lease, events):
         except subprocess.TimeoutExpired:
             worker.process.kill()
             worker.process.wait(timeout=EXIT_SECONDS)
-        worker.result.record("ERROR", "Worker cleanup unconfirmed")
+        message = "Worker cleanup unconfirmed"
+        if worker.disks and worker.disks.created:
+            message += f". Check guest disks at {worker.disks.path}"
+        worker.result.record("ERROR", message)
 
 
-def run(targets, *, ready, scratch, lease, measure, stable, progress):
+def run(
+    targets, *, ready, scratch, lease, measure, stable, progress,
+    guest_root=None, run_id=None,
+):
     """Run only preflight-ready scenarios. The caller owns skips."""
     with TemporaryDirectory(dir=scratch) as directory:
-        workers = list(groups(targets, ready, directory))
+        workers = list(groups(
+            targets, ready, directory, guest_root, run_id
+        ))
         waiting = workers.copy()
         running = []
         results = {worker.path: worker.result for worker in workers}
@@ -266,6 +300,9 @@ def run(targets, *, ready, scratch, lease, measure, stable, progress):
                 stop(running, waiting, "Aborted", lease, events)
                 raise
             finally:
+                for worker in running:
+                    if worker.disks:
+                        worker.disks.close()
                 for worker in workers:
                     worker.report(progress)
         return results

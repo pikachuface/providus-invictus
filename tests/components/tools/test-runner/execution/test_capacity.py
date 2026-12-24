@@ -5,15 +5,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from execution import capacity
+from execution import capacity, guest_storage
 
 
-def scenario(case, memory, storage):
+def scenario(case, memory, storage, guest=0):
     return SimpleNamespace(
         path=Path("tests/scenarios/test_lab.py"),
         case=f"Lab.{case}",
         memory_mib=memory,
         storage_mib=storage,
+        guest_disk_mib=guest,
     )
 
 
@@ -122,6 +123,19 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(decision.incomplete)
         self.assertEqual((), decision.diagnostics)
 
+    def test_guest_disk_skip_keeps_diskless_case(self):
+        guest = scenario("guest", 5, 8, 20)
+        self.targets = (self.small, guest)
+        budget = capacity.Capacity(100, 50, 1, guest_disk_mib=19)
+
+        decision = self.check_targets(Terminal("skip\n"), budget)
+        self.assertEqual((self.small,), decision.ready)
+        skipped, = decision.skipped
+        self.assertIs(guest, skipped.target)
+        self.assertIn("NOT ENOUGH GUEST DISK SPACE", skipped.message)
+        self.assertIn("required 20 MiB, available 19 MiB",
+                      skipped.message)
+
     def test_skip_all_is_incomplete(self):
         decision = self.check_targets(
             Terminal("skip\n"), capacity.Capacity(0, 0, 1),
@@ -160,6 +174,66 @@ class PreflightTests(unittest.TestCase):
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_serial_cases_reserve_one_combined_peak(self):
+        cases = [
+            scenario("scratch", 10, 20),
+            scenario("guest", 20, 2, 19),
+            scenario("both", 15, 12, 12),
+        ]
+        worker = capacity.peak(iter(cases))
+        self.assertEqual(cases[0].path, worker.path)
+        self.assertEqual(20, worker.memory_mib)
+        self.assertEqual(20, worker.storage_mib)
+        self.assertEqual(19, worker.guest_disk_mib)
+        self.assertEqual(24, worker.shared_storage_mib)
+
+        budget = capacity.Capacity(
+            100, 30, 1, guest_disk_mib=30, guest_shares_scratch=True
+        )
+        exact = scenario("exact", 5, 1, 5)
+        extra = scenario("extra", 5, 1, 6)
+        for target, expected in ((exact, "FIT"), (extra, "WAIT")):
+            with self.subTest(case=target.case):
+                result = capacity.admission(worker, budget, [target])
+                self.assertEqual(expected, result)
+
+                result = capacity.admission(target, budget, [worker])
+                self.assertEqual(expected, result)
+
+    def test_wait_if_sibling_reservations_change_devices(self):
+        separate = capacity.Capacity(100, 30, 1, guest_disk_mib=30)
+        shared = capacity.Capacity(
+            100, 30, 1, guest_disk_mib=30, guest_shares_scratch=True
+        )
+        sibling = scenario("sibling", 10, 20)
+        target = scenario("launch", 5, 0, 20)
+
+        result = capacity.admission(
+            target, separate, [sibling], current=shared
+        )
+        self.assertEqual("WAIT", result)
+
+    def test_guest_reservations_and_live_ceiling(self):
+        target = scenario("new", 5, 8, 20)
+        busy = [scenario("first", 10, 0, 10)]
+        idle = capacity.Capacity(100, 8, 1, guest_disk_mib=30)
+        live = capacity.Capacity(90, 8, 1, guest_disk_mib=20)
+        tight = capacity.Capacity(90, 8, 1, guest_disk_mib=19)
+
+        result = capacity.admission(target, idle, busy, current=live)
+        self.assertEqual("FIT", result)
+
+        result = capacity.admission(target, idle, busy, current=tight)
+        self.assertEqual("WAIT", result)
+        result = capacity.admission(target, idle, current=tight)
+        self.assertEqual("NO_FIT", result)
+
+        busy.append(scenario("second", 5, 0, 1))
+        result = capacity.admission(target, idle, busy, current=live)
+        self.assertEqual("WAIT", result)
+        result = capacity.admission(target, tight, busy)
+        self.assertEqual("NO_FIT", result)
+
     def test_wait_only_for_releasable_capacity(self):
         budget = capacity.Capacity(100, 50, 1)
         active = [scenario("first", 30, 20), scenario("next", 10, 10)]
@@ -211,6 +285,7 @@ class AdmissionTests(unittest.TestCase):
 MIB = 1024 * 1024
 SCRATCH = Path("/work/cache")
 RESULTS = Path("/history/runs")
+GUEST = Path("/lab/ssd")
 MEMINFO = Path("/proc/meminfo")
 MEMBERSHIP = Path("/proc/self/cgroup")
 MOUNTS = Path("/proc/self/mountinfo")
@@ -232,6 +307,9 @@ def filesystem(available_mib):
 
 class ProbeTests(unittest.TestCase):
     def setUp(self):
+        check = patch.object(guest_storage, "check_mount")
+        self.check_mount = check.start()
+        self.addCleanup(check.stop)
         self.files = {
             MEMINFO: "MemFree: 0 kB\nMemAvailable: 1048576 kB\n",
             MEMBERSHIP: "0::/jobs/worker\n",
@@ -246,10 +324,12 @@ class ProbeTests(unittest.TestCase):
             LEAF: 1,
             SCRATCH: 2,
             RESULTS.parent: 3,
+            GUEST: 4,
         }
         self.disks = {
             SCRATCH: filesystem(81),
             RESULTS.parent: filesystem(4),
+            GUEST: filesystem(20),
         }
 
     def read(self, path, **kwargs):
@@ -265,7 +345,7 @@ class ProbeTests(unittest.TestCase):
             st_mode=0o40755,
         )
 
-    def measure(self):
+    def measure(self, **options):
         with patch.object(
             Path, "read_text", autospec=True, side_effect=self.read
         ), patch.object(
@@ -273,7 +353,7 @@ class ProbeTests(unittest.TestCase):
         ), patch(
             "os.statvfs", side_effect=self.disks.__getitem__
         ):
-            return capacity.probe(SCRATCH, RESULTS)
+            return capacity.probe(SCRATCH, RESULTS, **options)
 
     def test_host_margin_and_user_disk_blocks(self):
         self.disks[SCRATCH].f_bavail += 255
@@ -282,6 +362,121 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(768, budget.memory_mib)
         self.assertEqual(80, budget.storage_mib)
         self.assertEqual(4, budget.results_mib)
+        self.assertEqual(0, budget.guest_disk_mib)
+        self.check_mount.assert_not_called()
+
+    def test_guest_mount_required_on_every_disk_reading(self):
+        budget = self.measure(guest_root=GUEST)
+        self.check_mount.assert_called_once_with(GUEST)
+        self.assertEqual(80, budget.storage_mib)
+        self.assertEqual(4, budget.results_mib)
+        self.assertEqual(20, budget.guest_disk_mib)
+        self.assertFalse(budget.guest_shares_scratch)
+
+        self.check_mount.side_effect = OSError("missing mount")
+        del self.disks[GUEST]
+        with self.assertRaisesRegex(
+            capacity.CapacityError, "missing mount"
+        ):
+            self.measure(guest_root=GUEST)
+
+    def test_vanished_guest_mount_never_uses_its_parent(self):
+        del self.devices[GUEST]
+        self.devices[GUEST.parent] = 5
+        self.disks[GUEST.parent] = filesystem(100)
+
+        with self.assertRaisesRegex(
+            capacity.CapacityError, str(GUEST)
+        ):
+            self.measure(guest_root=GUEST)
+
+    def test_unusable_guest_filesystem(self):
+        guest = self.disks[GUEST]
+        guest.f_frsize = 0
+        with self.assertRaisesRegex(
+            capacity.CapacityError, str(GUEST)
+        ):
+            self.measure(guest_root=GUEST)
+
+        conditions = (("f_flag", os.ST_RDONLY), ("f_favail", 0))
+        for field, value in conditions:
+            with self.subTest(field=field):
+                guest = filesystem(20)
+                setattr(guest, field, value)
+                self.disks[GUEST] = guest
+
+                budget = self.measure(guest_root=GUEST)
+                self.assertEqual(0, budget.guest_disk_mib)
+                self.assertEqual(80, budget.storage_mib)
+
+    def test_guest_reading_can_reveal_too_few_report_inodes(self):
+        self.devices[GUEST] = self.devices[RESULTS.parent]
+        self.disks[GUEST].f_favail = 5
+
+        budget = self.measure(guest_root=GUEST)
+        issue, = budget.inode_shortages
+        self.assertIn("History disk required 6 inodes", issue)
+        self.assertIn("available 5", issue)
+
+    def test_guest_and_history_share_only_the_results_reserve(self):
+        self.devices[GUEST] = self.devices[RESULTS.parent]
+        self.disks[RESULTS.parent] = filesystem(22)
+        self.disks[GUEST] = filesystem(21)
+        target = scenario("launch", 5, 80, 20)
+
+        budget = self.measure(guest_root=GUEST)
+        self.assertEqual(80, budget.storage_mib)
+        self.assertEqual(21, budget.results_mib)
+        self.assertEqual(20, budget.guest_disk_mib)
+        self.assertFalse(budget.guest_shares_scratch)
+        self.assertEqual("FIT", capacity.admission(target, budget))
+
+        self.disks[RESULTS.parent] = filesystem(20)
+        budget = self.measure(guest_root=GUEST)
+        self.assertEqual(19, budget.guest_disk_mib)
+        self.assertEqual("NO_FIT", capacity.admission(target, budget))
+
+    def test_guest_and_scratch_share_only_the_staging_reserve(self):
+        self.devices[GUEST] = self.devices[SCRATCH]
+        self.disks[SCRATCH] = filesystem(29)
+        self.disks[GUEST] = filesystem(30)
+        target = scenario("launch", 5, 8, 20)
+
+        budget = self.measure(guest_root=GUEST)
+        self.assertTrue(budget.guest_shares_scratch)
+        self.assertEqual(28, budget.storage_mib)
+        self.assertEqual(28, budget.guest_disk_mib)
+        self.assertEqual(4, budget.results_mib)
+        self.assertEqual("FIT", capacity.admission(target, budget))
+
+    def test_all_paths_share_space_for_work_and_both_reports(self):
+        self.devices[GUEST] = self.devices[SCRATCH]
+        self.devices[RESULTS.parent] = self.devices[SCRATCH]
+        self.disks[RESULTS.parent] = filesystem(31)
+        self.disks[GUEST] = filesystem(30)
+        target = scenario("launch", 5, 8, 20)
+
+        idle = self.measure(guest_root=GUEST)
+        self.assertEqual(28, idle.storage_mib)
+        self.assertEqual(28, idle.guest_disk_mib)
+        self.assertEqual(29, idle.results_mib)
+        self.assertEqual(30, idle.staging_mib)
+        self.assertEqual("FIT", capacity.admission(target, idle))
+
+        self.disks[GUEST] = filesystem(29)
+        live = self.measure(guest_root=GUEST)
+        result = capacity.admission(target, idle, current=live)
+        self.assertEqual("NO_FIT", result)
+
+        decision = capacity.preflight(
+            [target], measure=lambda: live,
+            stdin=StringIO(), stderr=StringIO(),
+        )
+        self.assertTrue(decision.stopped)
+        message = decision.diagnostics[0]
+        self.assertIn("Lab.launch", message)
+        self.assertIn("SHARED SCRATCH AND GUEST DISK SPACE", message)
+        self.assertIn("required 28 MiB, available 27 MiB", message)
 
     def test_shared_disk_reserves_both_copies_only_once(self):
         self.devices[RESULTS.parent] = self.devices[SCRATCH]

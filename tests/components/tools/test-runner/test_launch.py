@@ -2167,6 +2167,63 @@ cache.symlink_to(archive.resolve())
         mode = self.report.parent.stat().st_mode
         self.assertEqual(0o755, mode & 0o777)
 
+    def test_guest_disk_grant_uses_measured_mount_and_run_id(self):
+        ssd = self.outside / "ssd"
+        ssd.mkdir()
+        images = ssd / "images"
+        images.mkdir()
+        original = images / "base"
+        original.write_bytes(b"untouched")
+        self.write("mountinfo", f"2 1 8:1 /bind {ssd} rw - x y rw\n")
+        probe = self.runner / "execution/linux_capacity.py"
+        with probe.open("a", encoding="utf-8") as stream:
+            stream.write("""
+from execution import guest_storage
+guest_storage.MOUNTS = Path("mountinfo")
+
+def probe(scratch, results, *, guest_root):
+    assert guest_root == Path.cwd().parent / "ssd"
+    guest_storage.check_mount(guest_root)
+    with Path("probes").open("a") as log:
+        print(guest_root, file=log)
+    return Capacity(512, 28, 1, guest_disk_mib=28,
+                    guest_shares_scratch=True)
+""")
+        path = LAB_SCENARIOS / "test_guest.py"
+        self.declare(path, {
+            "memory_mib": 512,
+            "storage_mib": 8,
+            "guest_disk_mib": 20,
+            "cases": {"Disk.test_start": {}},
+        })
+        self.write(path, """\
+from pathlib import Path
+from execution.steps import Scenario
+
+class Disk(Scenario):
+    def test_start(self):
+        self.assertFalse(Path("..", "ssd", "runs").exists())
+        directory = self.before_boot()
+        (directory / "disk").touch()
+        Path("granted").write_text(str(directory))
+        self.disposed()
+""")
+        with patch.dict(os.environ, MAGNUM_OPUS_LAB_SSD=str(ssd)):
+            run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(0, run.returncode, run.stderr + run.stdout)
+        data = self.capacity_history()
+        planned, = data["planned"]
+        self.assertEqual(8, planned["storage_mib"])
+        self.assertEqual(20, planned["guest_disk_mib"])
+        expected = ssd / "runs" / data["run_id"]
+        granted = (self.project / "granted").read_text()
+        self.assertEqual(str(expected), granted)
+        self.assertFalse(expected.exists())
+        self.assertEqual(b"untouched", original.read_bytes())
+        probes = (self.project / "probes").read_text().splitlines()
+        # Preflight, dispatch and launch each need a fresh probe.
+        self.assertGreaterEqual(len(probes), 3)
+
     def test_capacity_stops_before_import_without_confirmation(self):
         """Non-interactive shortage - Preserve the full selection"""
         self.simulate_capacity((511, 20, 1))

@@ -19,6 +19,7 @@ class Target:
     inputs: tuple[Path, ...]
     memory_mib: int
     storage_mib: int
+    guest_disk_mib: int = 0
 
 
 @dataclass(frozen=True)
@@ -130,16 +131,16 @@ def scenario_targets(base, options, issues):
     if not isinstance(cases, dict) or not cases:
         raise ValueError("expected a non-empty cases object")
 
-    defaults = configure(base, settings, issues)
+    defaults = configure(base, settings, issues, scenario=True)
     for issue in differences(cases.keys(), source_cases(path)):
         issues.append(f"{path.name}: {issue}")
 
     for case, overrides in cases.items():
         target = replace(defaults, case=case)
-        yield configure(target, overrides, issues)
+        yield configure(target, overrides, issues, scenario=True)
 
 
-def configure(target, options, issues):
+def configure(target, options, issues, *, scenario=False):
     label = target.path.name
     if target.case is not None:
         label += f" {target.case!r}"
@@ -148,17 +149,24 @@ def configure(target, options, issues):
         return target
 
     allowed = {"inputs", "memory_mib", "storage_mib"}
+    if scenario:
+        allowed.add("guest_disk_mib")
     for field in sorted(options.keys() - allowed):
         issues.append(f"{label}: unknown field {field!r}")
 
     memory = options.get("memory_mib", target.memory_mib)
     storage = options.get("storage_mib", target.storage_mib)
+    guest = options.get("guest_disk_mib", target.guest_disk_mib)
     if type(memory) is not int or memory < 0:
         issues.append(f"{label}: memory_mib must be an integer >= 0")
     elif target.case is not None and memory == 0:
         issues.append(f"{label}: memory_mib must be positive")
     if type(storage) is not int or storage < 0:
         issues.append(f"{label}: storage_mib must be an integer >= 0")
+    if scenario and (type(guest) is not int or guest < 0):
+        issues.append(
+            f"{label}: guest_disk_mib must be an integer >= 0"
+        )
 
     inputs = additional_inputs(target, label, options, issues)
     return replace(
@@ -166,6 +174,7 @@ def configure(target, options, issues):
         inputs=inputs,
         memory_mib=memory,
         storage_mib=storage,
+        guest_disk_mib=guest,
     )
 
 

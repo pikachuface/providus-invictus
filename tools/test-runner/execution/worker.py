@@ -10,6 +10,7 @@ import unittest
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
+from select import PIPE_BUF
 from time import monotonic
 
 from discovery.manifests import Target
@@ -98,8 +99,16 @@ class LaunchPermission:
 
     def reserve(self, target):
         requested = self.send("request", target.case)
-        if not requested or self.grants.read(1) != b"+":
-            raise RuntimeError("Scenario launch refused")
+        code = self.grants.read(1) if requested else b""
+        if code == b"+" and not target.guest_disk_mib:
+            return None
+        if code == b"D" and target.guest_disk_mib:
+            line = self.grants.readline(PIPE_BUF)
+            if line.endswith(b"\n"):
+                directory = Path(json.loads(line))
+                if directory.is_absolute() and ".." not in directory.parts:
+                    return directory
+        raise RuntimeError("Scenario launch refused")
 
     def confirm_cleanup(self, target):
         self.send("disposed", target.case)
@@ -141,8 +150,8 @@ class WorkerResults(LiveResults):
 def execute(path, declared, ready, send, grants):
     use_local_tests()
     targets = tuple(
-        Target(path, case, (), memory, storage)
-        for case, (memory, storage) in declared.items()
+        Target(path, case, (), memory, storage, guest)
+        for case, (memory, storage, guest) in declared.items()
     )
     with ExitStack() as pending:
         suite = load_suite(

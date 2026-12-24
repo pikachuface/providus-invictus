@@ -31,6 +31,7 @@ class HistoryTests(unittest.TestCase):
             inputs=(self.test,),
             memory_mib=512,
             storage_mib=64,
+            guest_disk_mib=0,
         )
         result = ResultItem(self.test.name, "PASS")
         self.tree = build_tree({self.test: result})
@@ -260,6 +261,7 @@ class HistoryTests(unittest.TestCase):
             inputs=(self.test,),
             memory_mib=512,
             storage_mib=64,
+            guest_disk_mib=0,
         )
         both = begin([extra, self.target], "both")
         finish(both, self.tree, outcome="PASS")

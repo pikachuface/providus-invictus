@@ -1,12 +1,186 @@
 import os
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from discovery.manifests import Target
+from execution import scheduler
 from execution.capacity import Capacity, CapacityError
 from results.result_tree import build_tree
 
 from .scenario_project import AVAILABLE, ScenarioProject
+
+
+class DiskLaunchTests(ScenarioProject):
+    def setUp(self):
+        super().setUp()
+        self.ssd = self.root / "ssd"
+        self.ssd.mkdir()
+        self.directory = self.ssd / "runs/synthetic"
+        self.mounts = self.root / "mountinfo"
+        self.mounts.write_text(
+            f"2 1 8:1 /bind {self.ssd} rw - ext4 /dev/x rw\n"
+        )
+        mount = patch("execution.guest_storage.MOUNTS", self.mounts)
+        mount.start()
+        self.addCleanup(mount.stop)
+        self.budget = replace(
+            AVAILABLE, storage_mib=28,
+            guest_disk_mib=28, guest_shares_scratch=True,
+        )
+
+    def disk_case(self, body):
+        target = self.scenario("disk", body, storage=8)
+        return replace(target, guest_disk_mib=20)
+
+    def launch(self, *targets, measure=None):
+        return self.execute(
+            *targets, guest_root=self.ssd,
+            measure=measure or (lambda: self.budget),
+        )
+
+    def test_serial_grants_share_one_private_directory(self):
+        first = self.disk_case("pass")
+        second = Target(first.path, "Check.test_other", (), 10, 28)
+        self.write(first.path, """\
+import atexit
+
+class Check(Scenario):
+    def test_action(self):
+        folder = self.before_boot()
+        self.assertEqual(Path.cwd() / "ssd/runs/synthetic", folder)
+        self.assertEqual(0o700, folder.stat().st_mode & 0o777)
+        disk = folder / "first"
+        disk.touch()
+        self.disposed()
+
+        self.assertEqual(folder, self.before_boot())
+        self.assertTrue(disk.exists())
+        self.disposed()
+        atexit.register(lambda: Path("exit").touch()
+                        if disk.exists() else None)
+
+    def test_other(self):
+        self.assertIsNone(self.before_boot())
+        self.disposed()
+""")
+        results = self.launch(first, second)
+        self.assertEqual("PASS", build_tree(results).summary(),
+                         self.display.getvalue())
+        self.assertTrue((self.root / "exit").exists())
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.lease.pending)
+
+    def test_shortfall_before_grant_creates_no_directory(self):
+        target = self.disk_case("""\
+self.before_boot()
+Path("launched").touch()
+self.disposed()
+""")
+
+        def measure():
+            if self.lease.pending:
+                return replace(
+                    self.budget, storage_mib=27, guest_disk_mib=27
+                )
+            return self.budget
+
+        results = self.launch(target, measure=measure)
+        self.assertEqual("ERROR", results[target.path].summary())
+        self.assertFalse((self.root / "launched").exists())
+        self.assertFalse(self.directory.parent.exists())
+        self.assertFalse(self.lease.pending)
+
+    def test_idle_shortfall_reports_one_shared_budget(self):
+        target = self.disk_case("pass")
+        budget = replace(
+            self.budget, storage_mib=27, guest_disk_mib=27
+        )
+
+        results = self.launch(target, measure=lambda: budget)
+        self.assertEqual("ERROR", results[target.path].summary())
+        text = self.display.getvalue()
+        self.assertIn("required 28 MiB, available 27 MiB", text)
+        self.assertEqual(1, text.count("27 MiB"))
+        self.assertFalse(self.lease.reserved)
+
+    def test_unsent_grant_cleans_after_confirmed_worker_exit(self):
+        target = self.disk_case("""\
+self.before_boot()
+Path("launched").touch()
+""")
+        send = scheduler.Worker.permit
+
+        def refuse(worker, code):
+            if code.startswith(b"D"):
+                self.assertTrue(self.directory.is_dir())
+                raise BrokenPipeError("Synthetic lost grant")
+            send(worker, code)
+
+        with patch.object(scheduler.Worker, "permit", refuse):
+            results = self.launch(target)
+        self.assertEqual("ERROR", results[target.path].summary())
+        self.assertIn("Synthetic lost grant", self.display.getvalue())
+        self.assertFalse((self.root / "launched").exists())
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.lease.pending)
+
+    def test_confirmed_failure_releases_disks(self):
+        target = self.disk_case("""\
+(self.before_boot() / "disk").touch()
+self.disposed()
+self.fail("synthetic failure")
+""")
+        results = self.launch(target)
+        self.assertEqual("FAIL", results[target.path].summary())
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.lease.pending)
+
+    def test_missing_disposal_retains_disk_and_marker(self):
+        self.check_retained("pass")
+
+    def test_exit_after_disposal_without_result_retains_disk(self):
+        self.check_retained("self.disposed()\nos._exit(1)")
+
+    def test_unmount_before_cleanup_retains_disk_and_marker(self):
+        self.check_retained('self.disposed()\nPath("mountinfo").write_text("")')
+
+    def test_swapped_path_refuses_reuse_and_retains_both(self):
+        target = self.disk_case("""\
+folder = self.before_boot()
+(folder / "original").touch()
+self.disposed()
+folder.rename(folder.with_name("moved"))
+folder.mkdir(mode=0o700)
+(folder / "foreign").touch()
+self.before_boot()
+Path("reused").touch()
+self.disposed()
+""")
+        results = self.launch(target)
+        self.assertEqual("ERROR", results[target.path].summary())
+        self.assertFalse((self.root / "reused").exists())
+        moved = self.directory.with_name("moved")
+        self.assertTrue((moved / "original").exists())
+        self.assertTrue((self.directory / "foreign").exists())
+        self.assertEqual({target}, self.lease.pending)
+        self.assertIn(str(self.directory), self.display.getvalue())
+
+    def test_unsafe_entry_prevents_partial_cleanup(self):
+        self.check_retained(
+            'self.disposed()\n(folder / "link").symlink_to("disk")'
+        )
+
+    def check_retained(self, ending):
+        target = self.disk_case("""\
+folder = self.before_boot()
+(folder / "disk").touch()
+""" + ending)
+        results = self.launch(target)
+        self.assertEqual("ERROR", results[target.path].summary())
+        self.assertEqual({target}, self.lease.pending)
+        self.assertTrue((self.directory / "disk").exists())
+        self.assertIn(str(self.directory), self.display.getvalue())
 
 
 class SchedulerTests(ScenarioProject):

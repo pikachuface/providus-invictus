@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from execution.linux_capacity import (
@@ -14,6 +15,35 @@ from execution.linux_capacity import (
 
 if TYPE_CHECKING:
     from discovery.manifests import Target
+
+
+@dataclass(frozen=True)
+class Peak:
+    path: Path
+    memory_mib: int
+    storage_mib: int
+    guest_disk_mib: int
+    shared_storage_mib: int
+
+
+def _shared_storage_mib(request):
+    if isinstance(request, Peak):
+        return request.shared_storage_mib
+    return request.storage_mib + request.guest_disk_mib
+
+
+def peak(admitted) -> Peak:
+    """Cases in one worker run serially, even on a shared disk."""
+    cases = tuple(admitted)
+    if not cases:
+        raise ValueError("Expected at least one admitted case")
+    return Peak(
+        path=cases[0].path,
+        memory_mib=max(case.memory_mib for case in cases),
+        storage_mib=max(case.storage_mib for case in cases),
+        guest_disk_mib=max(case.guest_disk_mib for case in cases),
+        shared_storage_mib=max(map(_shared_storage_mib, cases)),
+    )
 
 
 @dataclass(frozen=True)
@@ -67,12 +97,34 @@ def _report_shortages(capacity):
         )
 
 
-def _shortages(target, capacity):
-    if target.memory_mib > capacity.memory_mib:
-        yield Shortage("RAM", target.memory_mib, capacity.memory_mib)
-    if target.storage_mib > capacity.storage_mib:
+def _shortages(target, capacity, running=()):
+    memory = capacity.memory_mib
+    memory -= sum(worker.memory_mib for worker in running)
+    if target.memory_mib > memory:
+        yield Shortage("RAM", target.memory_mib, memory)
+
+    if capacity.guest_shares_scratch:
+        required = _shared_storage_mib(target)
+        available = capacity.storage_mib
+        available -= sum(map(_shared_storage_mib, running))
+        if required > available:
+            yield Shortage(
+                "SHARED SCRATCH AND GUEST DISK SPACE",
+                required,
+                available,
+            )
+        return
+
+    storage = capacity.storage_mib
+    storage -= sum(worker.storage_mib for worker in running)
+    if target.storage_mib > storage:
+        yield Shortage("STORAGE", target.storage_mib, storage)
+
+    guest = capacity.guest_disk_mib
+    guest -= sum(worker.guest_disk_mib for worker in running)
+    if target.guest_disk_mib > guest:
         yield Shortage(
-            "STORAGE", target.storage_mib, capacity.storage_mib
+            "GUEST DISK SPACE", target.guest_disk_mib, guest
         )
 
 
@@ -179,18 +231,20 @@ def admission(target, capacity, running=(), *, current=None):
     # reservations against the idle budget only, even before a
     # worker has reached its peak.
     running = tuple(running)
-    memory = capacity.memory_mib
-    storage = capacity.storage_mib
-    for worker in running:
-        memory -= worker.memory_mib
-        storage -= worker.storage_mib
+    if running and any(_shortages(target, capacity, running)):
+        return "WAIT"
 
-    if current is not None:
-        memory = min(memory, current.memory_mib)
-        storage = min(storage, current.storage_mib)
-        if any(_report_shortages(current)):
-            return "WAIT" if running else "NO_FIT"
+    if current is None:
+        return "FIT"
 
-    if target.memory_mib > memory or target.storage_mib > storage:
+    # A changed mount can put separate reservations on one disk.
+    # Wait for the next idle snapshot before combining them.
+    if running and (
+        capacity.guest_shares_scratch != current.guest_shares_scratch
+    ):
+        return "WAIT"
+    if any(_report_shortages(current)) or any(
+        _shortages(target, current)
+    ):
         return "WAIT" if running else "NO_FIT"
     return "FIT"

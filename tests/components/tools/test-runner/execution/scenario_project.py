@@ -76,7 +76,8 @@ class ScenarioProject(unittest.TestCase):
         file.write_text(IMPORTS + source, encoding="utf-8")
 
     def execute(
-        self, *targets, ready=None, measure=lambda: AVAILABLE
+        self, *targets, ready=None, measure=lambda: AVAILABLE,
+        guest_root=None,
     ):
         if ready is None:
             ready = targets
@@ -89,4 +90,5 @@ class ScenarioProject(unittest.TestCase):
                 targets, ready=ready, measure=measure,
                 progress=self.progress, lease=self.lease,
                 stable=lambda: True, scratch=self.root,
+                guest_root=guest_root, run_id="synthetic",
             )
