@@ -22,7 +22,8 @@ current shell with the runner.
 
 | What do you want to check? | Command |
 | --- | --- |
-| Project tests excluding scenarios | `./bin/run-tests` |
+| Component tests | `./bin/run-tests` |
+| Lab components | `./bin/run-tests tests/components/tools/lab` |
 | Only the scenario suite | `./bin/run-tests --scenarios` |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
@@ -32,32 +33,33 @@ The [original launcher] `./tests/run-tests.sh` still accepts the
 same arguments. Both launchers run tests from the repository root.
 Read the manual with `man ./tools/test-runner/shell/run-tests.1`.
 
-Use `--self-test` or `--mock-test` alone. Both leave the project
-report unchanged. The preview loads no suites.
+The default run selects [`tests/components/`][components].
+Passing `tests/` still selects the same suite. To narrow it,
+pass one or more component directories. Relative paths start
+at the repository root even if you launch from elsewhere.
+Overlapping selections run each file once.
+
+Use **`--self-test` alone** for the [runner’s own tests][self].
+Use **`--mock-test` alone** for a preview that loads no suites.
+Both leave the project report unchanged.
 
 Use **`--scenarios` alone** to run the suite under
-`tests/scenarios/`. A scenario run **replaces the project report**
-and can start a [local diskless KVM guest][lab]. The runner
-downloads nothing. With `--scenarios`, missing prerequisites
-and skips count as `ERROR` and give exit status `1`.
-
-To narrow a **project run**, pass one or more directories under
-`tests/`. Relative arguments start at the repository root even
-when you launch from another directory. Overlapping selections
-run each file once.
-
-The runner looks for `unittest` cases in `test_*.py` files.
-It skips `expected/`, `simulation/`, `__pycache__/` and
-[`tests/test-runner/`][self], even if you select them directly.
-Project discovery excludes `tests/scenarios/` and its descendants.
-Selecting only existing directories in that tree gives
-`ZERO TESTS` and exit status `1`.
+[`tests/scenarios/`][scenarios]. A scenario run **replaces the
+project report** and can start a [local diskless KVM guest][lab].
+The runner downloads nothing. With `--scenarios`, missing
+prerequisites and skips count as `ERROR` and give exit status `1`.
 
 > *Why do I see ZERO TESTS when I can see test files?*
 
-If the checkout only has runner self-tests, the default project
-selection is empty. Run `./bin/run-tests --self-test` to
-check the runner.
+Ordinary runs ignore `tests/components/tools/test-runner/` and
+`tests/scenarios/`, including their subdirectories. Selecting
+only those directories gives `ZERO TESTS` and exit status `1`.
+Mix them with a component directory and only the component
+tests run. You can’t select an individual scenario directory yet.
+
+The runner looks for `unittest` cases in `test_*.py` files.
+It skips `expected/`, `simulation/` and `__pycache__/` even
+when selected directly.
 
 The launcher sets `PYTHONPYCACHEPREFIX` to this checkout’s
 `.cache/python/` for the runner and its children. The runner
@@ -66,8 +68,10 @@ keeps its original setting even if a test fails.
 
 ## Read the results
 
-Check the suite name and the exit status. A successful preview
-can show simulated failures and even `ZERO TESTS`.
+Look for **Component tests**, **Scenario tests** or
+**Runner self-tests** in live progress. Check the exit status
+too. A successful preview can show simulated failures and even
+`ZERO TESTS`.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -75,7 +79,7 @@ can show simulated failures and even `ZERO TESTS`.
 | `1` | Failed run, empty selection or error saving the report |
 | `2` | Invalid arguments or directories. No tests ran. |
 
-One invalid directory stops the whole selection. Project and
+One invalid directory stops the whole selection. Component and
 scenario runs share `.cache/test-runner/overview.md`.
 Even an empty selection replaces the previous project report.
 
@@ -93,8 +97,8 @@ never increase the count.
 
 To save a plain progress log, redirect standard error. Try it
 with the self-tests, then look for the totals at the end of
-the log. For project runs, the result tree goes to standard
-output.
+the log. To save the result tree for a component or scenario
+run, redirect standard output.
 
 ```sh
 mkdir -p .cache/test-runner
@@ -119,7 +123,9 @@ source ./tools/test-runner/shell/completions/run-tests.bash
 ```
 
 Type `./bin/run-tests --mo` and press **Tab** to complete
-`--mock-test`. Use `tests/` to browse project directories.
+`--mock-test`. Use `tests/components/` to browse component
+directories. Neither shell suggests scenarios or runner self-tests
+as directory arguments.
 
 If the launcher path contains spaces, escape each one with a
 backslash for **Tab** completion. For example, type
@@ -133,28 +139,31 @@ new root. Suggestions come from the checkout you last sourced.
 
 ## Name a test and its steps
 
-The runner controls discovery. Ordinary Python imports can
-still load scenario code. Keep imports free of side effects
-and do no lab work in module or class hooks.
+First [choose where the test belongs][placement]. Both suites
+can use [`Scenario`][steps] to display steps. The directory
+determines which suite discovers the test.
 
-Under `tests/scenarios/`, subclass [`Scenario`][steps]. Make
+Ordinary Python imports can still load scenario code. Keep
+imports free of side effects and do no lab work in module or
+class hooks. Under `tests/scenarios/`, subclass `Scenario`. Make
 `self.require_scenarios()` the first statement in `setUp()`.
 Without opt-in it skips the test. Start lab work only after
 that call returns.
 
 Name the method `test_...` and give it a display title in the
-form **Project - Scenario - Expected result**.
+form **Subject - Action - Expected result**.
 
-- The first directory under `tests/` supplies the project name.
-  The runner replaces hyphens and underscores with spaces and
-  uses title case.
-- Put just the scenario and expected result on the first line
-  of the method’s docstring. Without one, live progress uses
-  the method name.
+- The runner takes the subject from the path below
+  `tests/components/` or `tests/scenarios/`, such as
+  `tools/agents/trace` or `tools/lab`.
+- Put the action and expected result on the first line of the
+  method’s docstring. Without one, live progress uses the
+  method name.
 
 ### For example
 
-In a disposable checkout, save this as `tests/reports/test_empty.py`.
+Imagine a reporting tool under `tools/reports/`. In a disposable
+checkout, create `tests/components/tools/reports/test_empty.py`.
 Declare dependent steps up front so the runner can show which
 ones were blocked. For a single action, use `with self.step(...)`.
 
@@ -177,10 +186,10 @@ class ReportTests(Scenario):
             self.assertEqual(0, len(results))
 ```
 
-Run `./bin/run-tests tests/reports` from the root or
-`../bin/run-tests tests/reports` from `tests/`. Look for
-`Reports - Empty report - Contains no results` with both steps
-marked `OK`.
+Run `./bin/run-tests tests/components/tools/reports` from the root
+or `../bin/run-tests tests/components/tools/reports` from `tests/`.
+Look for `tools/reports - Empty report - Contains no results`
+with both steps marked `OK`.
 
 Change `"[]"` to `"["` and run it again. The read step shows
 `ERROR` and the count check stays `BLOCKED`. Restore `"[]"`
@@ -202,6 +211,10 @@ match the command definitions.
 [launcher]: ../../../../bin/run-tests
 [lab]: ../../../../tools/lab/README.md
 [original launcher]: ../../../../tests/run-tests.sh
-[self]: ../../../../tests/test-runner/
+[components]: ../../../../tests/components/
+[scenarios]: ../../../../tests/scenarios/
+[self]: ../../../../tests/components/tools/test-runner/
+[placement]:
+  ../../conventions/general/testing/README.md#choose-where-to-put-a-test
 [steps]: ../../../../tools/test-runner/execution/steps.py
 [cli]: ../../../../tools/test-runner/shell/cli.py

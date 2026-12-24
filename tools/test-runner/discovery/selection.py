@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from importlib.machinery import PathFinder
 from pathlib import Path
 
-from discovery.paths import SCENARIOS, SELF_TESTS, TESTS
+from discovery.paths import COMPONENTS, SCENARIOS, SELF_TESTS, TESTS
 from discovery.paths import is_fixture, local_files, module_name
 
 # Purpose:
@@ -21,9 +21,11 @@ def select_tests(directories: list[str]) -> Selection:
     selected = set()
     errors = []
 
-    for argument in directories or [str(TESTS)]:
+    for argument in directories or [str(COMPONENTS)]:
         try:
             path = Path(argument).resolve(strict=True)
+            if path == root / TESTS:
+                path = (root / COMPONENTS).resolve(strict=True)
         except (OSError, RuntimeError) as error:
             errors.append(f"{argument}: {error}")
             continue
@@ -31,7 +33,9 @@ def select_tests(directories: list[str]) -> Selection:
         if not path.is_relative_to(root / TESTS) or not path.is_dir():
             errors.append(f"{argument}: expected a folder in tests/")
             continue
-        selected.add(path.relative_to(root))
+        directory = path.relative_to(root)
+        if directory.is_relative_to(COMPONENTS):
+            selected.add(directory)
 
     if errors:
         raise ValueError("\n".join(errors))

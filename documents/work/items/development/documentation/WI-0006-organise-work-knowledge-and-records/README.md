@@ -71,4 +71,4 @@ The Trace results come from the review at `22c966a`.
 [drafts]: ../../../../proposals/README.md#open-drafts
 [trace]: ../../../../../../tools/agents/trace/README.md
 [build]: ../../../../../knowledge/guides/development/agent-instructions.md
-[tests]: ../../../../../../tests/agents/docs/
+[tests]: ../../../../../../tests/components/tools/agents/docs/

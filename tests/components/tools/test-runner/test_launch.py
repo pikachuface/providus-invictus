@@ -1,0 +1,1010 @@
+import os
+import py_compile
+import shlex
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from discovery.paths import REPOSITORY
+
+# Purpose:
+#   Exercise both modes in a disposable checkout. A broken or
+#   accidentally imported suite must be visible to the caller.
+
+PASSING_TEST = """\
+import unittest
+
+class ProjectTests(unittest.TestCase):
+    def test_project(self):
+        pass
+"""
+
+FAILING_TEST = """\
+import unittest
+
+class NetworkTests(unittest.TestCase):
+    def test_gateway(self):
+        self.fail("Simulated gateway failure")
+"""
+
+IMPORT_TRAP = 'raise RuntimeError("Simulated import failure")'
+LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
+
+COMPONENTS = Path("tests/components")
+SELF_TESTS = COMPONENTS / "tools/test-runner"
+LAB_SCENARIOS = Path("tests/scenarios/tools/lab")
+
+GUARDED_TEST = """\
+from pathlib import Path
+from execution.steps import Scenario
+
+class GuardedTests(Scenario):
+    def test_start(self):
+        self.require_scenarios()
+        with self.step("Start synthetic lab"):
+            Path("started").touch(exist_ok=False)
+"""
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.outside = Path(temporary.name)
+        self.project = self.outside / "owner's project"
+        self.other_cache = self.outside / "other project"
+        self.runner = self.project / "tools/test-runner"
+        shutil.copytree(
+            src=REPOSITORY / "tools/test-runner",
+            dst=self.runner,
+        )
+
+        self.report = self.project / ".cache/test-runner/overview.md"
+        self.write(SELF_TESTS / "test_self.py", IMPORT_TRAP)
+
+    def write(self, name, source):
+        path = self.project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+
+    def run_tests(self, *arguments):
+        command = [
+            sys.executable,
+            "-B",
+            "-X",
+            "utf8",
+            self.runner,
+            *arguments,
+        ]
+        return subprocess.run(
+            command,
+            cwd=self.outside,
+            env=os.environ | {"COLUMNS": "80"},
+            capture_output=True,
+            encoding="utf-8",
+        )
+
+    def run_shell(self, *arguments, launcher="tests/run-tests.sh"):
+        destination = self.project / launcher
+        destination.parent.mkdir(exist_ok=True)
+        shutil.copy(REPOSITORY / launcher, destination)
+
+        environment = os.environ.copy()
+        environment.pop("PYTHONDONTWRITEBYTECODE", None)
+        environment["PYTHONPYCACHEPREFIX"] = str(self.other_cache)
+
+        return subprocess.run(
+            [destination, *arguments],
+            cwd=self.outside,
+            env=environment,
+            capture_output=True,
+            encoding="utf-8",
+        )
+
+    def test_shell_help_and_usage(self):
+        """Shell help - Names the command without running tests"""
+        self.write(COMPONENTS / "test_trap.py", IMPORT_TRAP)
+
+        for launcher in LAUNCHERS:
+            command = shlex.quote(str(self.project / launcher))
+            usage = f"usage: {command}"
+            for flag in ("-h", "--help"):
+                with self.subTest(launcher=launcher, flag=flag):
+                    run = self.run_shell(flag, launcher=launcher)
+                    self.assertEqual(0, run.returncode, run.stderr)
+                    self.assertIn(usage, run.stdout)
+                    self.assertFalse(self.report.exists())
+
+            with self.subTest(launcher=launcher):
+                run = self.run_shell("--unknown", launcher=launcher)
+                self.assertEqual(2, run.returncode)
+                self.assertIn(usage, run.stderr)
+                self.assertFalse(self.report.exists())
+
+    def test_shell_empty_selection(self):
+        """Empty project - Quotes the invoked command and manual"""
+        manual = shlex.quote(str(self.runner / "shell/run-tests.1"))
+
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell(launcher=launcher)
+                self.assertEqual(1, run.returncode, run.stderr)
+                command = shlex.quote(str(self.project / launcher))
+                self.assertIn(f"{command} --help", run.stdout)
+                self.assertIn(f"{command} --self-test", run.stdout)
+                self.assertIn(f"man {manual}", run.stdout)
+
+    def test_shell_passes_selected_directories(self):
+        """External call - Keeps both paths and failure status"""
+        self.write(
+            COMPONENTS / "home lab/test_ports.py",
+            PASSING_TEST,
+        )
+        self.write(COMPONENTS / "site/test_route.py", FAILING_TEST)
+        self.write(COMPONENTS / "other/test_trap.py", IMPORT_TRAP)
+
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell(
+                    COMPONENTS / "home lab",
+                    COMPONENTS / "site",
+                    launcher=launcher,
+                )
+                self.assertEqual(1, run.returncode, run.stderr)
+                self.assertIn("test_ports.py  PASS", run.stdout)
+                self.assertIn("Simulated gateway failure", run.stdout)
+                self.assertNotIn("test_trap.py", run.stdout)
+
+    def test_shell_scopes_bytecode_to_this_checkout(self):
+        """Shell launcher - Keeps bytecode in this checkout"""
+        probe = """\
+import os
+import sys
+from pathlib import Path
+
+Path("cache-root").write_text(os.environ["PYTHONPYCACHEPREFIX"])
+Path("test-cache").write_text(sys.pycache_prefix)
+"""
+        self.write(COMPONENTS / "test_cache.py", probe + PASSING_TEST)
+
+        run = self.run_shell()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        root = self.project / ".cache/python"
+        observed = (self.project / "cache-root").read_text()
+        self.assertEqual(str(root), observed)
+        self.assertTrue(any(root.rglob("*.pyc")))
+        self.assertFalse(self.other_cache.exists())
+
+        temporary = Path((self.project / "test-cache").read_text())
+        self.assertEqual(root, temporary.parent)
+        self.assertFalse(temporary.exists())
+        self.assertFalse(any(self.project.rglob("__pycache__")))
+
+    def test_self_tests_run_without_a_writable_cache(self):
+        """Blocked cache - Runs self-tests without bytecode writes"""
+        self.write(".cache", "Occupied")
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+
+        run = self.run_shell("--self-test")
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertRegex(run.stderr, r"Total: +1\n")
+        self.assertFalse(self.other_cache.exists())
+        self.assertFalse(any(self.project.rglob("*.pyc")))
+
+    def test_default_skips_runner_and_fixtures(self):
+        """Default run - Skips self-tests and fixtures"""
+        self.write(
+            COMPONENTS / "home/open-tofu/test_vlan.py",
+            PASSING_TEST,
+        )
+        self.write(
+            COMPONENTS / "home/simulation/test_trap.py",
+            IMPORT_TRAP,
+        )
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("Component tests", run.stderr)
+        self.assertIn("home/open-tofu - Project", run.stderr)
+        self.assertIn("test_vlan.py  PASS", run.stdout)
+        self.assertNotIn("test-runner", run.stdout)
+        self.assertNotIn("test_trap.py", run.stdout)
+
+    def test_only_the_scenario_root_is_reserved(self):
+        """Ordinary runs - Never import the scenario tree"""
+        self.write("tests/scenarios/__init__.py", IMPORT_TRAP)
+        self.write(LAB_SCENARIOS / "test_trap.py", IMPORT_TRAP)
+        self.write(
+            COMPONENTS / "docs/scenarios/test_docs.py",
+            PASSING_TEST,
+        )
+
+        with patch.dict(os.environ, SCENARIOS="1"):
+            run = self.run_tests()
+        self.assertEqual(0, run.returncode, run.stdout)
+        self.assertIn("test_docs.py  PASS", run.stdout)
+
+        for directory in ("tests/scenarios", LAB_SCENARIOS):
+            with self.subTest(directory=directory):
+                run = self.run_tests(directory)
+                self.assertEqual(1, run.returncode)
+                self.assertIn("ZERO TESTS", run.stdout)
+                self.assertNotIn("Simulated import", run.stdout)
+
+    def test_scenario_aliases_do_not_enable_imports(self):
+        """Directory and file aliases - Stay out of project runs"""
+        self.write(LAB_SCENARIOS / "test_trap.py", IMPORT_TRAP)
+        self.write(COMPONENTS / "home/test_ready.py", PASSING_TEST)
+        lab = self.project / LAB_SCENARIOS
+        home = self.project / COMPONENTS / "home"
+        alias = home / "alias"
+        try:
+            alias.symlink_to(lab, target_is_directory=True)
+            os.link(lab / "test_trap.py", home / "test_alias.py")
+        except OSError as error:
+            self.skipTest(str(error))
+
+        for arguments in ([], [COMPONENTS / "home", str(alias)]):
+            with self.subTest(arguments=arguments):
+                run = self.run_tests(*arguments)
+                self.assertEqual(0, run.returncode, run.stdout)
+                self.assertRegex(run.stderr, r"Total: +1\n")
+
+    def test_hard_linked_scenario_package_is_never_imported(self):
+        """Package setup - Rejects an alias before import"""
+        self.write("tests/scenarios/__init__.py", IMPORT_TRAP)
+        self.write(
+            COMPONENTS / "home/sub/test_ready.py",
+            PASSING_TEST,
+        )
+        try:
+            os.link(
+                self.project / "tests/scenarios/__init__.py",
+                self.project / COMPONENTS / "home/__init__.py",
+            )
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests(COMPONENTS / "home/sub")
+        self.assertEqual(1, run.returncode)
+        output = " ".join(run.stdout.split())
+        self.assertIn("use a local package file", output)
+        self.assertNotIn("Simulated import", run.stdout)
+
+    def test_scenario_opt_in_rejects_a_redirected_root(self):
+        """Linked scenarios - Never grant opt-in to another tree"""
+        self.write(COMPONENTS / "home/test_trap.py", IMPORT_TRAP)
+        alias = self.project / "tests/scenarios"
+        try:
+            alias.symlink_to(
+                "components/home", target_is_directory=True
+            )
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("tests/scenarios/", run.stdout)
+        self.assertNotIn("Simulated import", run.stdout)
+
+    def test_scenario_cannot_shadow_a_selected_module(self):
+        """Package alias - Rejects a package hiding a test file"""
+        self.write("tests/scenarios/__init__.py", IMPORT_TRAP)
+        self.write(COMPONENTS / "test_ready.py", PASSING_TEST)
+        alias = self.project / COMPONENTS / "test_ready"
+        try:
+            alias.symlink_to(
+                "../scenarios", target_is_directory=True
+            )
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests()
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_ready.py", run.stdout)
+        self.assertNotIn("Simulated import", run.stdout)
+
+    def test_only_scenarios_run_after_opt_in(self):
+        """Scenario mode - Both launchers run each case once"""
+        self.write(COMPONENTS / "home/test_trap.py", IMPORT_TRAP)
+        self.write(LAB_SCENARIOS / "test_lab.py", GUARDED_TEST)
+        self.write("tests/scenarios/expected/test_x.py", IMPORT_TRAP)
+        started = self.project / "started"
+
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell("--scenarios", launcher=launcher)
+                self.assertEqual(0, run.returncode, run.stderr)
+                self.assertRegex(run.stderr, r"Total: +1\n")
+                self.assertIn("Scenario tests", run.stderr)
+                self.assertIn("tools/lab - Start", run.stderr)
+                self.assertTrue(started.exists())
+                started.unlink()
+                report = self.report.read_text(encoding="utf-8")
+                self.assertIn("Start synthetic lab", report)
+                self.assertIn("test_lab.py  PASS", run.stdout)
+
+        self.write("tests/scenarios/test_fail.py", FAILING_TEST)
+        run = self.run_shell("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertRegex(run.stderr, r"Total: +2\n")
+        report = self.report.read_text(encoding="utf-8")
+        self.assertEqual(1, report.count("Simulated gateway failure"))
+
+    def test_missing_prerequisite_fails_an_opted_in_run(self):
+        """Missing prerequisite - Reports an execution error"""
+        source = GUARDED_TEST + '            raise OSError("Absent")'
+        self.write("tests/scenarios/test_lab.py", source)
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("OSError: Absent", report)
+        self.assertIn("ERROR", report)
+
+    def test_skipped_scenario_is_an_error(self):
+        """Skipped scenario - Fails the step and the run"""
+        source = GUARDED_TEST + '            self.skipTest("Absent")'
+        self.write("tests/scenarios/test_lab.py", source)
+        self.write("tests/scenarios/test_ready.py", PASSING_TEST)
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertRegex(run.stderr, r"Errors: +1\n")
+        self.assertRegex(run.stderr, r"Skipped: +0\n")
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("Absent", report)
+        self.assertIn("test_ready.py  PASS", run.stdout)
+        self.assertIn("Start synthetic lab  ERROR", run.stdout)
+
+    def test_skipped_scenario_module_is_an_error(self):
+        """Skipped module - A passing sibling cannot hide it"""
+        source = 'import unittest\nraise unittest.SkipTest("Absent")'
+        self.write("tests/scenarios/test_lab.py", source)
+        self.write("tests/scenarios/test_ready.py", PASSING_TEST)
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_lab.py  ERROR", run.stdout)
+        self.assertIn("test_ready.py  PASS", run.stdout)
+        self.assertIn("Absent", self.report.read_text("utf-8"))
+        self.assertRegex(run.stderr, r"Errors outside tests: +1\n")
+
+    def test_hard_linked_scenarios_are_rejected_before_import(self):
+        """Two names for one scenario - Neither gets imported"""
+        source = 'from pathlib import Path\n'
+        source += 'Path("imported").touch()\n'
+        source += PASSING_TEST
+        self.write(LAB_SCENARIOS / "test_lab.py", source)
+        scenarios = self.project / "tests/scenarios"
+        try:
+            os.link(
+                scenarios / "tools/lab/test_lab.py",
+                scenarios / "test_alias.py",
+            )
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn("test_lab.py  ERROR", run.stdout)
+        self.assertIn("test_alias.py  ERROR", run.stdout)
+        self.assertIn("hard link", self.report.read_text("utf-8"))
+
+    def test_sibling_cannot_import_a_hard_linked_scenario(self):
+        """Package setup - Rejects a scenario under a second name"""
+        marker = 'from pathlib import Path\nPath("imported").touch()'
+        self.write(LAB_SCENARIOS / "test_check.py", marker)
+        self.write(LAB_SCENARIOS / "test_ready.py", PASSING_TEST)
+        folder = self.project / LAB_SCENARIOS
+        try:
+            os.link(folder / "test_check.py", folder / "__init__.py")
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn("test_ready.py  ERROR", run.stdout)
+        self.assertIn("__init__.py", run.stdout)
+
+    def test_scenario_mode_never_falls_back_to_project_tests(self):
+        """Missing or empty scenarios - Fails and names the root"""
+        self.write(COMPONENTS / "home/test_trap.py", IMPORT_TRAP)
+
+        missing = self.run_tests("--scenarios")
+        self.assertEqual(1, missing.returncode)
+        output = missing.stdout + missing.stderr
+        self.assertIn("tests/scenarios", output)
+        self.assertNotIn("Simulated import", missing.stdout)
+
+        (self.project / "tests/scenarios").mkdir()
+        empty = self.run_tests("--scenarios")
+        self.assertEqual(1, empty.returncode)
+        self.assertIn("ZERO TESTS", empty.stdout)
+        self.assertIn("tests/scenarios/", empty.stdout)
+        self.assertIn("NO TESTS", self.report.read_text("utf-8"))
+
+    def test_scenario_guard_in_ordinary_and_self_test_runs(self):
+        """Guard - Only the scenario result grants permission"""
+        self.write(COMPONENTS / "home/test_lab.py", GUARDED_TEST)
+        self.write(SELF_TESTS / "test_self.py", GUARDED_TEST)
+
+        for arguments in ([], ["--self-test"]):
+            with self.subTest(arguments=arguments):
+                run = self.run_tests(*arguments)
+                self.assertEqual(0, run.returncode, run.stderr)
+                self.assertIn("SKIP", run.stderr)
+                self.assertFalse((self.project / "started").exists())
+
+    def test_installed_tests_cannot_shadow_local_suites(self):
+        """Conflicting package - Loads local tests in both modes"""
+        package = self.outside / "tests"
+        package.mkdir()
+        (package / "__init__.py").write_text(IMPORT_TRAP, "utf-8")
+        self.write(COMPONENTS / "home/helper.py", "port = 22\n")
+        self.write(
+            COMPONENTS / "home/test_router.py",
+            "from .helper import port\n" + PASSING_TEST,
+        )
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+
+        with patch.dict(os.environ, PYTHONPATH=str(self.outside)):
+            project = self.run_tests()
+            self.assertEqual(0, project.returncode, project.stderr)
+            self.assertIn("test_router.py  PASS", project.stdout)
+
+            runner = self.run_tests("--self-test")
+            self.assertEqual(0, runner.returncode, runner.stderr)
+            self.assertRegex(runner.stderr, r"Total: +1\n")
+
+    def test_local_package_setup_runs_during_import(self):
+        """Local package setup - Reports import failures"""
+        self.write("tests/__init__.py", IMPORT_TRAP)
+        self.write(COMPONENTS / "home/test_router.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Simulated import failure", run.stdout)
+        self.assertNotIn("test_router.py  PASS", run.stdout)
+
+    def test_local_suites_can_read_fixtures(self):
+        """Package resources - Loads the local fixture"""
+        # Python 3.9 needs a regular package for resource loading.
+        if sys.version_info < (3, 10):
+            self.write("tests/__init__.py", "")
+        self.write(COMPONENTS / "expected/port.txt", "22")
+        source = """\
+from importlib.resources import files
+
+components = files("tests").joinpath("components")
+port = components.joinpath("expected").joinpath("port.txt")
+if port.read_text(encoding="utf-8") != "22":
+    raise ValueError("Wrong port")
+"""
+        self.write(
+            COMPONENTS / "test_ports.py",
+            source + PASSING_TEST,
+        )
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("test_ports.py  PASS", run.stdout)
+
+    def test_explicit_self_test_directory_is_skipped(self):
+        """Self-test directory - Stays out of project runs"""
+        self.write(COMPONENTS / "docs/test_notes.py", PASSING_TEST)
+        self.write(LAB_SCENARIOS / "test_trap.py", IMPORT_TRAP)
+
+        run = self.run_tests(
+            SELF_TESTS,
+            LAB_SCENARIOS,
+            COMPONENTS / "docs",
+        )
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("test_notes.py  PASS", run.stdout)
+        self.assertNotIn("test_self.py", run.stdout)
+        self.assertNotIn("test_trap.py", run.stdout)
+
+        excluded = self.run_tests(SELF_TESTS)
+        self.assertEqual(1, excluded.returncode)
+        self.assertIn("ZERO TESTS", excluded.stdout)
+        self.assertNotIn("Simulated import", excluded.stdout)
+
+    def test_no_project_tests_cannot_pass_on_self_tests(self):
+        """Empty project - Cannot pass on self-tests"""
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("ZERO TESTS were found under:", run.stdout)
+        self.assertIn("tests/components/", run.stdout)
+        self.assertIn("--self-test", run.stdout)
+        self.assertNotIn("test_self.py", run.stdout)
+
+    def test_preview_uses_no_suites_or_reports(self):
+        """Mock mode - Preserves the last project report"""
+        self.write(COMPONENTS / "home/test_trap.py", IMPORT_TRAP)
+        self.write(
+            "tools/test-runner/execution/project.py", IMPORT_TRAP
+        )
+        previous = b"Last project report\n"
+        self.report.parent.mkdir(parents=True)
+        self.report.write_bytes(previous)
+
+        run = self.run_tests("--mock-test")
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(previous, self.report.read_bytes())
+        self.assertNotIn("Simulated import failure", run.stdout)
+        self.assertIn("MOCK", run.stdout)
+        self.assertIn("ZERO TESTS", run.stdout)
+        self.assertIn("TEST RESULTS", run.stdout)
+        self.assertNotIn("\033", run.stdout)
+        for status in ("OK", "FAIL", "ERROR", "BLOCKED", "SKIP"):
+            self.assertIn(f"[{status}]", run.stdout)
+
+    def test_project_counts_cases_once_before_running(self):
+        """Two files - Counts test cases across both suites"""
+        source = """\
+from execution.steps import Scenario
+
+class ReportTests(Scenario):
+    def test_report(self):
+        '''Missing report - Identifies the file'''
+        with self.step("Read the expected path"):
+            self.assertTrue(True)
+
+    def test_error(self):
+        read = self.step("Open saved report")
+        verify = self.step("Verify report contents")
+        with read:
+            raise PermissionError("Cannot open saved report")
+        with verify:
+            self.fail("Unreachable")
+"""
+        self.write(
+            COMPONENTS / "tools/agents/trace/test_report.py",
+            source,
+        )
+        self.write(COMPONENTS / "second/test_access.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertNotIn("\033", run.stderr)
+        for count in ("1/3", "2/3", "3/3"):
+            self.assertEqual(1, run.stderr.count(count), run.stderr)
+        title = (
+            "tools/agents/trace - Missing report - "
+            "Identifies the file"
+        )
+        self.assertIn(title, run.stderr)
+        step = r"Read the expected path +\[OK\]"
+        self.assertRegex(run.stderr, step)
+        self.assertIn("TEST RESULTS", run.stderr)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stderr, report):
+            self.assertIn("Open saved report", output)
+            self.assertIn("PermissionError", output)
+            self.assertIn("Verify report contents", output)
+            self.assertIn("BLOCKED", output)
+            self.assertNotIn("Unreachable", output)
+
+    def test_self_tests_bypass_broken_project_runner(self):
+        """Broken project runner - Self-tests still run"""
+        self.write(COMPONENTS / "home/test_trap.py", IMPORT_TRAP)
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+        self.write(
+            "tools/test-runner/execution/project.py",
+            IMPORT_TRAP,
+        )
+
+        run = self.run_tests("--self-test")
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertRegex(run.stderr, r"Total: +1\n")
+        self.assertIn("Runner self-tests", run.stderr)
+        self.assertIn("tools/test-runner - Project", run.stderr)
+        self.assertFalse(self.report.exists())
+
+    def test_self_test_rejects_directory_arguments(self):
+        """Self-test with directories - Rejects the command"""
+        run = self.run_tests("--self-test", "tests")
+
+        self.assertEqual(2, run.returncode)
+        self.assertIn("--self-test", run.stderr)
+        self.assertFalse(self.report.exists())
+
+    def test_self_tests_preserve_the_project_report(self):
+        """Self-tests - Preserve the last project report"""
+        previous = b"Last project report\n"
+        self.report.parent.mkdir(parents=True)
+        self.report.write_bytes(previous)
+
+        failed = self.run_tests("--self-test")
+        self.assertEqual(1, failed.returncode)
+        self.assertEqual(previous, self.report.read_bytes())
+
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+        passed = self.run_tests("--self-test")
+        self.assertEqual(0, passed.returncode)
+        self.assertEqual(previous, self.report.read_bytes())
+
+    def test_self_test_includes_nested_runner_tests(self):
+        """Nested self-tests - Run with their parent suite"""
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+        nested = SELF_TESTS / "open-tofu/test_nested.py"
+        self.write(nested, FAILING_TEST)
+
+        run = self.run_tests("--self-test")
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Simulated gateway failure", run.stderr)
+        self.assertRegex(run.stderr, r"Total: +2\n")
+
+    def test_self_test_import_exit_cannot_hide_later_failures(self):
+        """Import exits early - Still reports later failures"""
+        self.write(
+            SELF_TESTS / "test_self.py", "raise SystemExit(0)"
+        )
+        self.write(SELF_TESTS / "test_site.py", FAILING_TEST)
+
+        run = self.run_tests("--self-test")
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("SystemExit", run.stderr)
+        self.assertIn("Simulated gateway failure", run.stderr)
+        self.assertFalse(self.report.exists())
+
+    def test_invalid_selection_does_not_run_valid_sibling(self):
+        """Invalid directory - Stops before running any test"""
+        self.write(COMPONENTS / "home/test_trap.py", IMPORT_TRAP)
+
+        run = self.run_tests(
+            COMPONENTS / "home",
+            COMPONENTS / "missing",
+        )
+
+        self.assertEqual(2, run.returncode)
+        self.assertIn("tests/components/missing", run.stderr)
+        self.assertNotIn("Simulated import failure", run.stderr)
+        self.assertFalse(self.report.exists())
+
+    def test_same_file_names_and_import_error_in_one_run(self):
+        """Duplicate filenames - Keeps both results"""
+        self.write(COMPONENTS / "first/test_ports.py", FAILING_TEST)
+        self.write(COMPONENTS / "second/test_broken.py", IMPORT_TRAP)
+        self.write(COMPONENTS / "third/test_ports.py", PASSING_TEST)
+        self.write(
+            COMPONENTS / "unselected/test_trap.py",
+            IMPORT_TRAP,
+        )
+
+        run = self.run_tests(
+            COMPONENTS / "second",
+            COMPONENTS / "third",
+            COMPONENTS / "first",
+            COMPONENTS / "third",
+        )
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertEqual(2, output.count("test_ports.py  "))
+            self.assertIn("Simulated gateway failure", output)
+            self.assertIn("Simulated import failure", output)
+            self.assertIn("test_project", output)
+            self.assertNotIn("test_trap", output)
+
+    def test_report_write_error_fails_the_run(self):
+        """Report write error - Fails the run"""
+        self.write(COMPONENTS / "home/test_network.py", PASSING_TEST)
+        self.write(".cache/test-runner", "Occupied")
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_network.py  PASS", run.stdout)
+        expected = str(Path(".cache/test-runner/overview.md"))
+        self.assertIn(expected, run.stderr)
+
+    def test_changed_directory_cannot_redirect_the_next_suite(self):
+        """Directory change - Starts next suite at the root"""
+        self.write(
+            COMPONENTS / "home/test_first.py",
+            'import os\nos.chdir("..")\n' + IMPORT_TRAP,
+        )
+        check_directory = """\
+import unittest
+from pathlib import Path
+
+class DirectoryTests(unittest.TestCase):
+    def test_runs_at_repository_root(self):
+        repository = Path(__file__).resolve().parents[3]
+        self.assertEqual(repository, Path.cwd())
+"""
+        self.write(
+            COMPONENTS / "home/test_second.py",
+            check_directory,
+        )
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        location = COMPONENTS / "home/test_first.py"
+        self.assertIn(f"{location}:3", run.stdout)
+        self.assertIn("test_second.py  PASS", run.stdout)
+        self.assertTrue(self.report.exists())
+        self.assertFalse((self.outside / "tests").exists())
+
+    def test_invalid_syntax_points_to_the_source_line(self):
+        """Syntax error - Identifies the source line"""
+        file = COMPONENTS / "home/test_invalid.py"
+        self.write(file, "import unittest\nif :\n")
+        self.write(COMPONENTS / "home/test_valid.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn(f"{file}:2", run.stdout)
+        self.assertIn(f"{file}:2", self.report.read_text("utf-8"))
+        self.assertIn("test_valid.py  PASS", run.stdout)
+
+    def test_null_byte_points_to_the_broken_file(self):
+        """Corrupt file - Identifies the source path"""
+        source = COMPONENTS / "test_corrupt.py"
+        self.write(source, "\x00")
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn(str(source), run.stdout)
+        self.assertNotIn("project.py", run.stdout)
+
+    def test_late_skip_keeps_earlier_failure(self):
+        """Late skip - Preserves earlier failures"""
+        skip_later = """
+class RemoteTests(unittest.TestSuite):
+    def run(self, result, debug=False):
+        raise unittest.SkipTest("VPN disabled")
+
+def load_tests(loader, tests, pattern):
+    tests.addTest(RemoteTests())
+    return tests
+"""
+        self.write(
+            COMPONENTS / "a/test_site.py",
+            FAILING_TEST + skip_later,
+        )
+        self.write(COMPONENTS / "b/test_vlan.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertIn("Simulated gateway failure", output)
+            self.assertIn("VPN disabled", output)
+            self.assertIn("test_project", output)
+
+    def test_skipped_module_with_no_test_cases_cannot_pass(self):
+        """Skipped module - Reports no tests ran"""
+        self.write(
+            COMPONENTS / "test_home.py",
+            'import unittest\nraise unittest.SkipTest("No router")',
+        )
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("NO TESTS", run.stdout)
+        self.assertIn("No router", run.stdout)
+
+    def test_skipped_loader_does_not_count_as_a_project_case(self):
+        """Skipped loader - Counts no project cases"""
+        skipped = """\
+import unittest
+
+def load_tests(loader, tests, pattern):
+    raise unittest.SkipTest("Router unavailable")
+"""
+        self.write(COMPONENTS / "test_home.py", skipped)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("NO TESTS", run.stdout)
+        self.assertIn("Router unavailable", run.stdout)
+
+    def test_failed_import_leaves_no_partial_module(self):
+        """Broken import - Discards the incomplete module"""
+        self.write(
+            COMPONENTS / "a/test_router.py",
+            'import unittest\nport = 22\n'
+            'raise unittest.SkipTest("No router")',
+        )
+        self.write(
+            COMPONENTS / "b/test_vpn.py",
+            "from tests.components.a.test_router import port\n"
+            + PASSING_TEST,
+        )
+
+        run = self.run_tests()
+
+        self.assertIn("test_vpn.py  SKIP", run.stdout)
+        self.assertNotIn("test_project", run.stdout)
+
+    def test_imported_cases_run_only_under_their_own_module(self):
+        """Imported cases - Run once in the defining file"""
+        alias = "\nRouter = ProjectTests\n"
+        self.write(
+            COMPONENTS / "a/test_router.py",
+            PASSING_TEST + alias,
+        )
+        self.write(
+            COMPONENTS / "b/test_vpn.py",
+            "from tests.components.a.test_router "
+            "import ProjectTests\n"
+            "class VpnTests(ProjectTests):\n"
+            "    pass\n"
+            "def load_tests(loader, tests, pattern):\n"
+            "    return tests\n",
+        )
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(1, run.stdout.count("ProjectTests.test_"))
+        self.assertEqual(1, run.stdout.count("VpnTests.test_"))
+
+    def test_dotted_path_cannot_import_a_runner_test(self):
+        """Dotted directory - Cannot import runner tests"""
+        self.write(
+            COMPONENTS / "tools/test-runner.sub/test_case.py",
+            PASSING_TEST,
+        )
+        self.write(SELF_TESTS / "sub/test_case.py", IMPORT_TRAP)
+
+        run = self.run_tests()
+
+        self.assertNotIn("Simulated import failure", run.stdout)
+        self.assertIn("test-runner.sub", run.stdout)
+
+    def test_dotted_scenario_alias_keeps_valid_siblings(self):
+        """Dotted directory - Fails before package lookup"""
+        self.write(LAB_SCENARIOS / "test_case.py", IMPORT_TRAP)
+        self.write(
+            "tests/scenarios.tools.lab/test_case.py",
+            IMPORT_TRAP,
+        )
+        self.write(
+            COMPONENTS / "scenarios.tools.lab/test_case.py",
+            PASSING_TEST,
+        )
+        self.write(COMPONENTS / "lab/test_ready.py", PASSING_TEST)
+
+        run = self.run_tests()
+        self.assertEqual(1, run.returncode)
+        self.assertIn("remove dots", run.stdout)
+        self.assertIn("test_ready.py  PASS", run.stdout)
+        self.assertNotIn("Simulated import failure", run.stdout)
+
+    def test_current_source_wins_over_stale_bytecode(self):
+        """Stale bytecode - Uses the current source"""
+        file = COMPONENTS / "test_cached.py"
+        self.write(file, PASSING_TEST)
+        source = self.project / file
+        previous = source.stat()
+        timestamp = py_compile.PycInvalidationMode.TIMESTAMP
+        py_compile.compile(
+            str(source),
+            doraise=True,
+            invalidation_mode=timestamp,
+        )
+
+        self.write(file, PASSING_TEST.replace("pass", "if :"))
+        os.utime(source, (previous.st_atime, previous.st_mtime))
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("SyntaxError", run.stdout)
+
+    def test_unevaluated_methods_cannot_pass(self):
+        """Unevaluated methods - Rejects invalid tests"""
+        coroutine = PASSING_TEST.replace("def test", "async def test")
+        generator = PASSING_TEST.replace("pass", "yield 1")
+        self.write(COMPONENTS / "test_async.py", coroutine)
+        self.write(COMPONENTS / "test_generator.py", generator)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("IsolatedAsyncioTestCase", run.stdout)
+        self.assertIn("cannot be generators", run.stdout)
+
+    def test_unsupported_coroutines_cannot_pass_either_mode(self):
+        """Unsupported coroutines - Fail in both modes"""
+        for method in ("runTest", "setUp"):
+            source = PASSING_TEST.replace(
+                "def test_project", f"async def {method}"
+            )
+            if method == "setUp":
+                source += "\n    def test_port(self): pass\n"
+            self.write(COMPONENTS / "test_project.py", source)
+            self.write(SELF_TESTS / "test_self.py", source)
+
+            for arguments in ([], ["--self-test"]):
+                with self.subTest(method=method, args=arguments):
+                    run = self.run_tests(*arguments)
+                    self.assertEqual(1, run.returncode)
+                    self.assertIn(method, run.stdout + run.stderr)
+
+    def test_async_case_actually_awaits_the_test(self):
+        """Async test - Awaits the assertion"""
+        test = FAILING_TEST.replace("def test", "async def test")
+        test = test.replace("TestCase", "IsolatedAsyncioTestCase")
+        self.write(COMPONENTS / "test_async.py", test)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        self.assertIn("Simulated gateway failure", run.stdout)
+
+    def test_unreadable_directory_does_not_hide_siblings(self):
+        """Unreadable directory - Runs accessible suites"""
+        self.write(COMPONENTS / "denied/test_trap.py", IMPORT_TRAP)
+        self.write(COMPONENTS / "home/test_ready.py", PASSING_TEST)
+        denied = self.project / COMPONENTS / "denied"
+        self.addCleanup(denied.chmod, 0o700)
+        denied.chmod(0)
+        if os.access(denied, os.R_OK):
+            self.skipTest("Process can read restricted directories")
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertIn("denied/", output)
+            self.assertIn("ERROR", output)
+            self.assertIn("test_project", output)
+            self.assertNotIn("Simulated import failure", output)
+
+    def test_unprintable_exception_cannot_abort_reporting(self):
+        """Unprintable error - Keeps later results"""
+        broken = """
+class Broken(Exception):
+    def __str__(self):
+        raise RuntimeError("Simulated formatting error")
+
+raise Broken()
+"""
+        self.write(COMPONENTS / "test_broken.py", broken)
+        skip = "import unittest\nraise unittest.SkipTest(Broken())"
+        broken_skip = broken.replace("raise Broken()", skip)
+        self.write(COMPONENTS / "test_skip.py", broken_skip)
+        message = r'raise ValueError("\udcff")'
+        self.write(COMPONENTS / "test_message.py", message)
+        self.write(COMPONENTS / "test_ready.py", PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            self.assertIn("Broken", output)
+            self.assertIn(r"\udcff", output)
+            self.assertIn("test_project", output)

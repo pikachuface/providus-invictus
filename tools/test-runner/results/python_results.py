@@ -3,7 +3,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-from discovery.paths import REPOSITORY
+from discovery.paths import COMPONENTS, REPOSITORY, SCENARIOS
 from results.result_tree import ResultItem
 
 RUNNER = Path(__file__).resolve().parents[1]
@@ -46,17 +46,23 @@ def describe_error(error, source=None) -> str:
     return message
 
 
+def test_subject(module_name: str) -> str:
+    module = Path(*module_name.split("."))
+    folder = module.parent
+    for root in (COMPONENTS, SCENARIOS):
+        if folder != root and folder.is_relative_to(root):
+            return folder.relative_to(root).as_posix()
+
+    name = module.name.removeprefix("test_")
+    return name.replace("-", " ").replace("_", " ").title()
+
+
 def test_title(test, description) -> str:
-    parts = type(test).__module__.split(".")
-    if len(parts) > 2 and parts[0] == "tests":
-        project = parts[1]
-    else:
-        project = parts[-1].removeprefix("test_")
-    project = project.replace("-", " ").replace("_", " ").title()
+    subject = test_subject(type(test).__module__)
     if not description:
         method = test.id().split(".")[-1].removeprefix("test_")
         description = method.replace("_", " ").capitalize()
-    return f"{project} - {description}"
+    return f"{subject} - {description}"
 
 
 class PythonResults(unittest.TestResult):

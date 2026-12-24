@@ -16,7 +16,7 @@ _complete_run_tests() {
     if (( $#words == 2 )) && [[ -z $word || $word == -* ]]; then
         local -a flags=(
             '--scenarios:Run only tests/scenarios/. May run VMs.'
-            '--self-test:Run only the tests in tests/test-runner/.'
+            '--self-test:Run tests/components/tools/test-runner/.'
             '--mock-test:Preview synthetic results only.'
             '-h:Show this help and exit.'
             '--help:Show this help and exit.'
@@ -25,6 +25,7 @@ _complete_run_tests() {
     fi
     [[ $word != -* ]] || return 0
     local root=$_run_tests_root prefix= dir item
+    local self_tests=tests/components/tools/test-runner
     local -a candidates matches=()
     if [[ $word == ./* ]]; then
         prefix=./
@@ -42,8 +43,10 @@ _complete_run_tests() {
         item=${dir#"$root"/}
         [[ $item == "$word"* ]] || continue
         case $item in
-            tests/test-runner|tests/test-runner/*) continue ;;
+            "$self_tests"|"$self_tests"/*) continue ;;
             tests/scenarios|tests/scenarios/*) continue ;;
+            tests|tests/components|tests/components/*) ;;
+            *) continue ;;
         esac
         case /${(L)item}/ in
             */__pycache__/*|*/expected/*|*/simulation/*) continue ;;

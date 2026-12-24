@@ -51,7 +51,8 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
     results, suites, total = load_project(
         selection, scenarios=scenarios
     )
-    progress = Progress(total, LiveDisplay("Infrastructure tests"))
+    heading = "Scenario tests" if scenarios else "Component tests"
+    progress = Progress(total, LiveDisplay(heading))
     for path, result in results.items():
         report_issue(progress, path, result)
 
@@ -66,7 +67,7 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
         if scenarios:
             tree.messages.append(f"No tests ran in {SCENARIOS}/.")
         else:
-            tree.messages.append("No project tests ran.")
+            tree.messages.append("No component tests ran.")
             advice = f"Use --self-test for {SELF_TESTS}/."
             tree.messages.append(advice)
 

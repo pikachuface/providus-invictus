@@ -24,9 +24,9 @@ Run either command from the repository root as an ordinary user.
 Both replace the [test report][report] at
 `.cache/test-runner/overview.md`.
 
-- **Offline only** — `./bin/run-tests tests/lab` runs the
-  [lab tests][offline] without starting a VM. These tests use
-  substitutes for the sandbox and guest.
+- **Offline only** — `./bin/run-tests tests/components/tools/lab`
+  runs the [lab component tests][offline] without starting a VM.
+  These tests use substitutes for the sandbox and guest.
 - **All scenarios** — `./bin/run-tests --scenarios` includes
   the [KVM checks][cases]. Use the flag alone. Ordinary runs
   skip these checks even if you select their directory.
@@ -112,14 +112,16 @@ Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
 [report]: ../../documents/knowledge/guides/development/test-runner.md
-[offline]: ../../tests/lab/
-[cases]: ../../tests/scenarios/lab/test_isolation.py
-[controller]: ../../tests/scenarios/lab/lifetime.py
+[offline]: ../../tests/components/tools/lab/
+[cases]: ../../tests/scenarios/tools/lab/test_isolation.py
+[controller]: ../../tests/scenarios/tools/lab/lifetime.py
 [lifetime]: execution/lifetime.py
-[interruptions]: ../../tests/lab/execution/test_lifetime.py
+[interruptions]:
+  ../../tests/components/tools/lab/execution/test_lifetime.py
 [supervisor]: execution/supervisor.py
 [sandbox]: adapters/sandbox.py
 [worker]: adapters/worker.py
 [runtime]: adapters/runtime.txt
-[mounts]: ../../tests/lab/adapters/test_sandbox.py
-[cleanup]: ../../tests/lab/execution/test_supervisor.py
+[mounts]: ../../tests/components/tools/lab/adapters/test_sandbox.py
+[cleanup]:
+  ../../tests/components/tools/lab/execution/test_supervisor.py

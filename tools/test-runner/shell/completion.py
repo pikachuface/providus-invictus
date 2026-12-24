@@ -1,7 +1,7 @@
 from shlex import quote
 
-from discovery.paths import FIXTURE_FOLDERS, SCENARIOS, SELF_TESTS
-from discovery.paths import TESTS
+from discovery.paths import COMPONENTS, FIXTURE_FOLDERS, SELF_TESTS
+from discovery.paths import SCENARIOS, TESTS
 
 
 # Resolve the checkout when sourced. Directory arguments still start
@@ -61,6 +61,7 @@ compdef _complete_run_tests @LAUNCHERS@
 '''
 
 DIRECTORIES = r'''    local root=$_run_tests_root prefix= dir item
+    local self_tests=@SELF@
     local -a candidates matches=()
     if [[ $word == ./* ]]; then
         prefix=./
@@ -78,8 +79,10 @@ DIRECTORIES = r'''    local root=$_run_tests_root prefix= dir item
         item=${dir#"$root"/}
         [[ $item == "$word"* ]] || continue
         case $item in
-            @SELF@|@SELF@/*) continue ;;
+            "$self_tests"|"$self_tests"/*) continue ;;
             @SCENARIOS@|@SCENARIOS@/*) continue ;;
+            @TESTS@|@COMPONENTS@|@COMPONENTS@/*) ;;
+            *) continue ;;
         esac
         case /@LOWER@/ in
             @FIXTURES@) continue ;;
@@ -96,6 +99,7 @@ def completion_files(flags, regenerate, launchers):
     )
     folders = (
         DIRECTORIES.replace("@TESTS@", TESTS.as_posix())
+        .replace("@COMPONENTS@", COMPONENTS.as_posix())
         .replace("@SELF@", SELF_TESTS.as_posix())
         .replace("@SCENARIOS@", SCENARIOS.as_posix())
         .replace("@FIXTURES@", fixtures)

@@ -16,12 +16,14 @@ run\-tests, run\-tests.sh \- run local project tests
 .br
 .SH DESCRIPTION
 Run test_*.py files with Python 3.9 or later.
-Choose directories under tests/ from the repository root. Run each
-test once. With no arguments, run ordinary tests.
+Choose directories under tests/components/ from the repository root.
+With no arguments or tests/, run all component tests. Run each test
+once.
 .PP
 Skip folders named __pycache__, expected, simulation, plus
-tests/test\-runner/ and tests/scenarios/ even when selected directly.
-Project and scenario runs write .cache/test\-runner/overview.md.
+tests/components/tools/test\-runner/ and tests/scenarios/ even when
+selected directly. Component and scenario runs write
+\&.cache/test\-runner/overview.md.
 .SH OPTIONS
 Use each mode alone. Self\-tests and previews preserve the project
 report. Simulated failures are part of the preview.
@@ -30,7 +32,7 @@ report. Simulated failures are part of the preview.
 Run only tests/scenarios/. May run VMs.
 .TP
 .B \-\-self\-test
-Run only the tests in tests/test\-runner/.
+Run tests/components/tools/test\-runner/.
 .TP
 .B \-\-mock\-test
 Preview synthetic results only.
