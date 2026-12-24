@@ -149,6 +149,7 @@ class ProjectSelectionTests(unittest.TestCase):
     def test_linked_runner_folder_reserves_its_real_location(self):
         """Linked self-tests - Exclude their real directory"""
         runner = self.runner
+        self.create_file(runner / "manifest.json")
         actual = runner.rename(runner.with_name("shared"))
         try:
             runner.symlink_to(actual.name, target_is_directory=True)
@@ -160,6 +161,17 @@ class ProjectSelectionTests(unittest.TestCase):
 
         explicit = select_tests([str(runner)])
         self.assertEqual([], explicit.files)
+        self.assertEqual([], explicit.manifests)
+
+    def test_component_link_cannot_expand_a_selection(self):
+        """Redirect to a parent - Cannot include sibling components"""
+        alias = self.docs.parent / "alias"
+        alias.symlink_to("..", target_is_directory=True)
+
+        with self.assertRaises(ValueError) as failure:
+            select_tests([str(alias)])
+
+        self.assertIn(str(alias), str(failure.exception))
 
     def test_hard_link_to_self_test_stays_excluded(self):
         """Hard link - Cannot select a self-test"""

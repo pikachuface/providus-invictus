@@ -24,34 +24,71 @@ class Selection:
 
 
 def select_tests(directories: list[str]) -> Selection:
-    root = Path.cwd()
+    requested = directories or [str(COMPONENTS)]
+    return select_directories(requested, COMPONENTS)
+
+
+def select_scenarios(directories: list[str]) -> Selection:
+    if not directories:
+        return select_root(SCENARIOS)
+    return select_directories(directories, SCENARIOS)
+
+
+def select_directories(directories, suite: Path) -> Selection:
     selected = set()
+    includes_scenarios = False
     errors = []
 
-    for argument in directories or [str(COMPONENTS)]:
+    for argument in directories:
         try:
-            path = Path(argument).resolve(strict=True)
-            if path == root / TESTS:
-                path = (root / COMPONENTS).resolve(strict=True)
-        except (OSError, RuntimeError) as error:
+            directory = checked_directory(argument, suite)
+        except (OSError, RuntimeError, ValueError) as error:
             errors.append(f"{argument}: {error}")
             continue
 
-        if not path.is_relative_to(root / TESTS) or not path.is_dir():
-            errors.append(f"{argument}: expected a folder in tests/")
+        if suite == COMPONENTS and directory.is_relative_to(
+            SCENARIOS
+        ):
+            includes_scenarios = True
             continue
-        directory = path.relative_to(root)
-        if directory.is_relative_to(COMPONENTS):
-            selected.add(directory)
+        selected.add(directory)
+
+    if selected and includes_scenarios:
+        errors.append(
+            "Cannot mix component and scenario directories. "
+            "Run scenarios separately with --scenarios."
+        )
+        errors.extend(f"  {argument}" for argument in directories)
 
     if errors:
         raise ValueError("\n".join(errors))
 
-    return discover(selected, exclude=EXCLUSIONS[COMPONENTS])
+    return discover(selected, exclude=EXCLUSIONS[suite])
 
 
-def select_scenarios() -> Selection:
-    return select_root(SCENARIOS)
+def checked_directory(argument: str, suite: Path) -> Path:
+    root = Path.cwd()
+    requested = Path(argument)
+    if suite == COMPONENTS and requested.absolute() == root / TESTS:
+        requested = COMPONENTS
+
+    path = requested.resolve(strict=True)
+    if not path.is_dir() or not path.is_relative_to(root / TESTS):
+        raise ValueError(f"expected a folder in {suite}/")
+
+    directory = path.relative_to(root)
+    # Links to reserved suites stay excluded from ordinary runs.
+    if suite == COMPONENTS:
+        if directory.is_relative_to(SCENARIOS):
+            return directory
+        if path.is_relative_to(SELF_TESTS.resolve()):
+            return directory
+
+    if not directory.is_relative_to(suite):
+        raise ValueError(f"expected a folder in {suite}/")
+    if ".." in requested.parts or path != requested.absolute():
+        raise ValueError("use a local path without links or '..'")
+    return directory
 
 
 def select_root(root: Path) -> Selection:

@@ -2,6 +2,7 @@ import os
 import sys
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 
 from discovery.manifests import plan
 from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
@@ -41,8 +42,8 @@ def capture_errors(path, result, *, scenarios):
 def run_project(directories: list[str], *, scenarios=False) -> int:
     try:
         if scenarios:
-            selection = select_scenarios()
-            directories = [str(SCENARIOS)]
+            selection = select_scenarios(directories)
+            directories = directories or [str(SCENARIOS)]
         else:
             selection = select_tests(directories)
     except (OSError, ValueError) as error:
@@ -67,7 +68,9 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
     if not progress.summary.total and status not in UNSUCCESSFUL:
         tree.status = "NO TESTS"
         if scenarios:
-            tree.messages.append(f"No tests ran in {SCENARIOS}/.")
+            for directory in directories:
+                message = f"No tests ran in {Path(directory)}/."
+                tree.messages.append(message)
         else:
             tree.messages.append("No component tests ran.")
             advice = f"Use --self-test for {SELF_TESTS}/."

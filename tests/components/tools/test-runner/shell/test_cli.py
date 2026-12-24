@@ -77,10 +77,22 @@ class ArgumentTests(unittest.TestCase):
 
     def test_directory_conflict_names_the_mode(self):
         """Directory conflict - Names the incompatible option"""
-        for mode in cli.MODES:
+        for mode in ("--self-test", "--mock-test", "--verify"):
             message = f"{mode} cannot take directories."
             self.assertIn(message, self.usage_error(mode, "tests"))
             self.assertIn(message, self.usage_error("tests", mode))
+
+    def test_scenario_opt_in_precedes_all_directories(self):
+        """Scoped opt-in - Requires the flag first and only once"""
+        paths = ["tests/scenarios/home lab", "tests/scenarios/other"]
+        args = self.parse("--scenarios", *paths)
+        self.assertTrue(args.scenarios)
+        self.assertEqual(paths, args.directories)
+
+        self.usage_error(*paths, "--scenarios")
+        self.usage_error("--scenarios", *paths, "--scenarios")
+        self.usage_error("--scenarios", *paths, "--help")
+        self.usage_error("--scenarios", "--", *paths)
 
     def test_scenarios_requires_the_complete_flag(self):
         """Scenario opt-in - Rejects an abbreviated option"""
@@ -100,7 +112,7 @@ class ArgumentTests(unittest.TestCase):
         self.assertIn(f"'{launcher}'", help_text)
         self.assertIn("--mock-test", help_text)
         self.assertIn("--self-test", help_text)
-        self.assertIn("--scenarios", help_text)
+        self.assertIn("--scenarios [DIRECTORY ...]", help_text)
         self.assertIn("--verify", help_text)
         self.assertIn("manifest.json", help_text)
         self.assertIn("tests/scenarios/", help_text)
@@ -182,6 +194,7 @@ class GeneratedHelpTests(unittest.TestCase):
         """Manual - Either command accepts the same arguments"""
         page = cli.render_man_page()
         self.assertIn(r"\-\-verify", page)
+        self.assertIn(r"\-\-scenarios [DIRECTORY ...]", page)
         self.assertIn("manifest.json", page)
         for launcher in (r"bin/run\-tests", r"tests/run\-tests.sh"):
             self.assertIn(launcher, page)
@@ -231,7 +244,7 @@ class GeneratedHelpTests(unittest.TestCase):
     def test_completions_omit_scenario_paths(self):
         """Directory completion - Hides the reserved tree only"""
         for source in cli.render_completions().values():
-            self.assertIn("tests/scenarios|tests/scenarios/*", source)
+            self.assertIn("tests/scenarios", source)
             self.assertNotIn("*/scenarios/*", source)
 
 
@@ -329,3 +342,60 @@ done
                 if shell == "bash":
                     paths = [path.removesuffix("/") for path in paths]
                 self.assertCountEqual(expected, paths)
+
+    def test_shell_suggestions_follow_the_selected_suite(self):
+        """Directory completion - Opt in once for every argument"""
+        bash = r"""
+suggest() {
+    COMP_WORDS=(run-tests.sh "$@")
+    COMP_CWORD=$#
+    _complete_run_tests
+    for item in "${COMPREPLY[@]}"; do
+        printf '%s\n' "${item%/}"
+    done
+}
+"""
+        zsh = r"""
+compadd() { shift 3; (( $# )) && print -rl -- "$@"; return 0; }
+suggest() {
+    words=(run-tests.sh "$@")
+    CURRENT=$#words
+    PREFIX=$words[CURRENT]
+    _complete_run_tests
+}
+"""
+        queries = """
+suggest --scenarios tests/
+suggest --scenarios tests/scenarios/tools/
+suggest --scenarios tests/scenarios/tools/lab ./tests/scenarios/
+suggest --scenarios tests/components/
+suggest --verify tests/
+suggest --self-test tests/
+suggest --mock-test tests/
+suggest tests/components//tools/
+suggest tests/components/./tools/
+"""
+        directories = [
+            "tests/components/tools/agents",
+            "tests/components/tools/test-runner/discovery",
+            "tests/scenarios/tools/lab",
+            "tests/scenarios/tools/Simulation",
+            "tests/scenarios/tools/expected",
+            "tests/scenarios/tools/__pycache__",
+        ]
+        expected = [
+            "tests/scenarios",
+            "tests/scenarios/tools/lab",
+            "./tests/scenarios/tools",
+            "tests/components//tools/agents",
+            "tests/components/./tools/agents",
+        ]
+        for shell, options, query in (
+            ("bash", ["--noprofile", "--norc"], bash),
+            ("zsh", ["-f"], zsh),
+        ):
+            with self.subTest(shell=shell):
+                output = self.run_completion(
+                    shell, options, query + queries, directories
+                )
+                self.assertEqual(expected, output.splitlines())

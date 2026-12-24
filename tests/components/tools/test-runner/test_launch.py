@@ -383,11 +383,16 @@ Path("test-cache").write_text(sys.pycache_prefix)
         except OSError as error:
             self.skipTest(str(error))
 
-        for arguments in ([], [COMPONENTS / "home", str(alias)]):
+        for arguments in ([], [COMPONENTS / "home"]):
             with self.subTest(arguments=arguments):
                 run = self.run_tests(*arguments)
                 self.assertEqual(0, run.returncode, run.stdout)
                 self.assertRegex(run.stderr, r"Total: +1\n")
+
+        mixed = self.run_tests(COMPONENTS / "home", alias)
+        self.assertEqual(2, mixed.returncode)
+        self.assertIn(str(alias), mixed.stderr)
+        self.assertNotIn("Simulated import", mixed.stdout)
 
     def test_hard_linked_scenario_package_is_never_imported(self):
         """Package setup - Rejects an alias before import"""
@@ -478,16 +483,147 @@ Path("test-cache").write_text(sys.pycache_prefix)
         report = self.report.read_text(encoding="utf-8")
         self.assertEqual(1, report.count("Simulated gateway failure"))
 
+    def test_scoped_scenarios_run_only_selected_cases_once(self):
+        """Both launchers - Honour overlapping scenario paths"""
+        first = LAB_SCENARIOS / "cold start"
+        second = Path("tests/scenarios/network")
+        self.write_scenario(
+            first / "test_start.py",
+            GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+        self.write_scenario(
+            second / "test_project.py",
+            PASSING_TEST,
+            "ProjectTests.test_project",
+        )
+        self.write("tests/scenarios/test_outside.py", IMPORT_TRAP)
+        self.write(LAB_SCENARIOS / "expected/test_x.py", IMPORT_TRAP)
+        self.write(COMPONENTS / "test_trap.py", IMPORT_TRAP)
+
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell(
+                    "--scenarios",
+                    first,
+                    LAB_SCENARIOS,
+                    self.project / second,
+                    second,
+                    launcher=launcher,
+                )
+                self.assertEqual(0, run.returncode, run.stderr)
+                self.assertRegex(run.stderr, r"Total: +2\n")
+                title = "tools/lab/cold start - Start"
+                self.assertIn(title, run.stderr)
+                self.assertIn("test_start.py  PASS", run.stdout)
+                self.assertIn("test_project.py  PASS", run.stdout)
+                self.assertNotIn("test_outside", run.stdout)
+                (self.project / "started").unlink()
+
+    def test_empty_scenario_selection_names_requested_paths(self):
+        """Empty scenario scope - Never falls back to all scenarios"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_start.py",
+            IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+        empty = LAB_SCENARIOS / "empty"
+        (self.project / empty).mkdir()
+        fixture = LAB_SCENARIOS / "Simulation"
+        self.write(fixture / "test_trap.py", IMPORT_TRAP)
+
+        run = self.run_tests("--scenarios", empty, fixture)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("ZERO TESTS", run.stdout)
+        report = self.report.read_text("utf-8")
+        for path in (empty, fixture):
+            self.assertIn(str(path), run.stdout)
+            self.assertIn(str(path), report)
+        self.assertIn("NO TESTS", report)
+        self.assertFalse((self.project / "imported").exists())
+
+    def test_invalid_scenario_paths_block_the_whole_selection(self):
+        """Invalid paths - Name each rejection before any import"""
+        scenario = LAB_SCENARIOS / "test_start.py"
+        self.write_scenario(
+            scenario,
+            IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+        invalid = [
+            "tests/",
+            COMPONENTS,
+            SELF_TESTS,
+            LAB_SCENARIOS / "missing",
+            scenario,
+        ]
+
+        run = self.run_tests("--scenarios", LAB_SCENARIOS, *invalid)
+        self.assertEqual(2, run.returncode)
+        for path in invalid:
+            self.assertIn(str(path), run.stderr)
+        self.assertIn("tests/scenarios/", run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertFalse(self.report.exists())
+
+        empty = self.run_tests("--scenarios", "")
+        self.assertEqual(2, empty.returncode)
+        self.assertIn("tests/scenarios/", empty.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertFalse(self.report.exists())
+
+    def test_redirect_cannot_expand_a_scenario_selection(self):
+        """Linked directory - Cannot grant access to more scenarios"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_start.py",
+            IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+        alias = LAB_SCENARIOS / "alias"
+        root = self.project / "tests/scenarios"
+        link = self.project / alias
+        link.symlink_to(root, target_is_directory=True)
+
+        for path in (alias, alias / "tools", LAB_SCENARIOS / ".."):
+            with self.subTest(path=path):
+                run = self.run_tests("--scenarios", path)
+                self.assertEqual(2, run.returncode, run.stderr)
+                self.assertIn(str(path), run.stderr)
+                self.assertFalse((self.project / "imported").exists())
+                self.assertFalse(self.report.exists())
+
+    def test_mixed_ordinary_paths_fail_before_import(self):
+        """Mixed suites - Reject either order before any import"""
+        docs = COMPONENTS / "docs"
+        source = IMPORT_MARKER + PASSING_TEST
+        self.write(docs / "test_notes.py", source)
+        self.write(LAB_SCENARIOS / "test_trap.py", IMPORT_TRAP)
+
+        for paths in (
+            (docs, LAB_SCENARIOS),
+            (LAB_SCENARIOS, docs),
+            ("tests/", LAB_SCENARIOS),
+            (SELF_TESTS, LAB_SCENARIOS, docs),
+        ):
+            with self.subTest(paths=paths):
+                run = self.run_tests(*paths)
+                self.assertEqual(2, run.returncode, run.stderr)
+                for path in paths:
+                    self.assertIn(str(path), run.stderr)
+                self.assertIn("--scenarios", run.stderr)
+                self.assertFalse((self.project / "imported").exists())
+                self.assertFalse(self.report.exists())
+
     def test_missing_prerequisite_fails_an_opted_in_run(self):
         """Missing prerequisite - Reports an execution error"""
         source = GUARDED_TEST + '            raise OSError("Absent")'
         self.write_scenario(
-            "tests/scenarios/test_lab.py",
+            LAB_SCENARIOS / "test_lab.py",
             source,
             "GuardedTests.test_start",
         )
 
-        run = self.run_tests("--scenarios")
+        run = self.run_tests("--scenarios", LAB_SCENARIOS)
         self.assertEqual(1, run.returncode)
         report = self.report.read_text(encoding="utf-8")
         self.assertIn("OSError: Absent", report)
@@ -668,7 +804,6 @@ if port.read_text(encoding="utf-8") != "22":
 
         run = self.run_tests(
             SELF_TESTS,
-            LAB_SCENARIOS,
             COMPONENTS / "docs",
         )
 

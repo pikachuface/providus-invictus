@@ -7,26 +7,30 @@
 run\-tests, run\-tests.sh \- run local project tests
 .SH SYNOPSIS
 .B bin/run\-tests
-[DIRECTORY ...] | \-\-verify | \-\-scenarios | \-\-self\-test |
-\-\-mock\-test | \-h | \-\-help
+[DIRECTORY ...] | \-\-verify | \-\-scenarios [DIRECTORY ...] |
+\-\-self\-test | \-\-mock\-test | \-h | \-\-help
 .br
 .B tests/run\-tests.sh
-[DIRECTORY ...] | \-\-verify | \-\-scenarios | \-\-self\-test |
-\-\-mock\-test | \-h | \-\-help
+[DIRECTORY ...] | \-\-verify | \-\-scenarios [DIRECTORY ...] |
+\-\-self\-test | \-\-mock\-test | \-h | \-\-help
 .br
 .SH DESCRIPTION
 Run test_*.py files with Python 3.9 or later.
 Choose directories under tests/components/ from the repository root.
-With no arguments or tests/, run all component tests. Run each test
-once.
+With no arguments or tests/, run all component tests. Put
+\-\-scenarios first to select directories under tests/scenarios/
+instead. Overlapping directories run each test once.
 .PP
-Skip folders named __pycache__, expected, simulation, plus
-tests/components/tools/test\-runner/ and tests/scenarios/ even when
-selected directly. Check manifest.json in each selected test folder
-before importing tests. Component and scenario runs write
+Skip folders named __pycache__, expected, simulation. Component runs
+exclude tests/components/tools/test\-runner/ and tests/scenarios/ even
+when selected directly. Mixing component and scenario directories is
+invalid. Check manifest.json in each selected test folder before
+importing tests. Component and scenario runs write
 \&.cache/test\-runner/overview.md.
 .SH OPTIONS
-Use each mode alone. Verification covers components, runner
+Use \-\-scenarios alone to run all scenarios. Select local directories
+without symlinks or '..'. Use \-\-verify, \-\-self\-test and
+\-\-mock\-test alone. Verification covers components, runner
 self\-tests and scenarios without checking host resources.
 Verification, self\-tests and previews preserve the project report.
 Simulated failures are part of the preview.
@@ -34,8 +38,8 @@ Simulated failures are part of the preview.
 .B \-\-verify
 Check all manifests without importing tests.
 .TP
-.B \-\-scenarios
-Run only tests/scenarios/. May run VMs.
+.B \-\-scenarios [DIRECTORY ...]
+Run selected scenarios or all. May run VMs.
 .TP
 .B \-\-self\-test
 Run tests/components/tools/test\-runner/.
