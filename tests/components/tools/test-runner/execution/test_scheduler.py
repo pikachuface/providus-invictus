@@ -41,7 +41,7 @@ class DiskLaunchTests(ScenarioProject):
             measure=measure or (lambda: self.budget),
         )
 
-    def test_serial_grants_share_one_private_directory(self):
+    def serial_cases(self):
         first = self.disk_case("pass")
         second = Target(first.path, "Check.test_other", (), 10, 28)
         self.write(first.path, """\
@@ -67,14 +67,40 @@ class Check(Scenario):
         atexit.register(check_exit)
 
     def test_other(self):
+        # Scratch can overlap the retained disk before any grant.
+        (Path(os.environ["TMPDIR"]) / "scratch").touch()
+        self.assertTrue(Path("ssd/runs/synthetic/first").is_file())
         self.assertIsNone(self.before_boot())
         self.disposed()
 """)
-        results = self.launch(first, second)
+        return first, second
+
+    def test_retained_disk_and_scratch_must_fit_before_start(self):
+        first, second = self.serial_cases()
+        budget = replace(
+            self.budget, storage_mib=47, guest_disk_mib=47
+        )
+
+        results = self.launch(first, second, measure=lambda: budget)
+        self.assertEqual("ERROR", results[first.path].summary())
+        text = self.display.getvalue()
+        self.assertIn("required 48 MiB, available 47 MiB", text)
+        self.assertFalse(self.lease.reserved)
+        self.assertEqual(0, self.progress.summary.total)
+        self.assertFalse(self.directory.parent.exists())
+
+    def test_serial_grants_share_one_private_directory(self):
+        first, second = self.serial_cases()
+        budget = replace(
+            self.budget, storage_mib=48, guest_disk_mib=48
+        )
+
+        results = self.launch(first, second, measure=lambda: budget)
         self.assertEqual(
             "PASS", build_tree(results).summary(),
             self.display.getvalue(),
         )
+        self.assertEqual(2, self.progress.summary.passed)
         self.assertTrue((self.root / "exit").exists())
         self.assertFalse(self.directory.exists())
         self.assertFalse(self.lease.pending)

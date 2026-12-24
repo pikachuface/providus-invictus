@@ -18,6 +18,14 @@ def scenario(case, memory, storage, guest=0):
     )
 
 
+def shared_budget(available):
+    return capacity.Capacity(
+        100, available, 1,
+        guest_disk_mib=available,
+        guest_shares_scratch=True,
+    )
+
+
 class Terminal(StringIO):
     def isatty(self):
         return True
@@ -136,6 +144,77 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("required 20 MiB, available 19 MiB",
                       skipped.message)
 
+    def test_retained_guest_space_blocks_only_excess_scratch(self):
+        guest = scenario("guest", 5, 8, 20)
+        scratch = scenario("scratch", 10, 28)
+        self.targets = (guest, scratch)
+        budget = shared_budget(28)
+
+        decision = self.check_targets(StringIO("skip\n"), budget)
+        self.assertTrue(decision.stopped)
+        self.assertEqual((), decision.ready)
+        self.assertIn("Lab.scratch", decision.diagnostics[0])
+        self.assertNotIn("Lab.guest", self.output.getvalue())
+
+        decision = self.check_targets(Terminal("skip\n"), budget)
+        self.assertEqual((guest,), decision.ready)
+        skipped, = decision.skipped
+        self.assertIs(scratch, skipped.target)
+        self.assertIn("required 48 MiB, available 28 MiB",
+                      skipped.message)
+
+    def test_retained_guest_peak_allows_stop_or_recheck(self):
+        self.targets = (
+            scenario("scratch", 10, 28),
+            scenario("guest", 5, 8, 20),
+        )
+        tight = shared_budget(47)
+        exact = shared_budget(48)
+
+        decision = self.check_targets(Terminal("stop\n"), tight)
+        self.assertTrue(decision.stopped)
+        self.assertEqual((), decision.skipped)
+
+        decision = self.check_targets(
+            Terminal("recheck\n"), tight, exact
+        )
+        self.assertEqual(exact, decision.capacity)
+        self.assertEqual(self.targets, decision.ready)
+        self.assertFalse(decision.incomplete)
+
+    def test_only_eligible_cases_in_this_file_retain_disks(self):
+        guest = scenario("guest", 5, 8, 20)
+        large = scenario("large", 101, 1, 25)
+        oversized = scenario("oversized", 5, 0, 29)
+        another = scenario("other", 5, 28)
+        another.path = Path("tests/scenarios/test_other.py")
+        self.targets = (large, guest, oversized, another)
+
+        decision = self.check_targets(
+            Terminal("skip\n"), shared_budget(28)
+        )
+        self.assertEqual((guest, another), decision.ready)
+        memory, disk = decision.skipped
+        self.assertIs(large, memory.target)
+        self.assertIn("RAM", memory.message)
+        self.assertNotIn("DISK", memory.message)
+        self.assertIs(oversized, disk.target)
+        self.assertIn("required 29 MiB, available 28 MiB",
+                      disk.message)
+
+    def test_diskless_and_separate_devices_keep_full_scratch(self):
+        scratch = scenario("scratch", 10, 28)
+        self.targets = (scenario("other", 5, 8), scratch)
+        diskless = capacity.Capacity(100, 28, 1)
+
+        decision = self.check_targets(StringIO(), diskless)
+        self.assertEqual(self.targets, decision.ready)
+
+        self.targets = (scenario("guest", 5, 8, 20), scratch)
+        separate = capacity.Capacity(100, 28, 1, guest_disk_mib=20)
+        decision = self.check_targets(StringIO(), separate)
+        self.assertEqual(self.targets, decision.ready)
+
     def test_skip_all_is_incomplete(self):
         decision = self.check_targets(
             Terminal("skip\n"), capacity.Capacity(0, 0, 1),
@@ -174,22 +253,32 @@ class PreflightTests(unittest.TestCase):
 
 
 class AdmissionTests(unittest.TestCase):
-    def test_serial_cases_reserve_one_combined_peak(self):
+    def test_retained_disks_overlap_later_scratch_until_exit(self):
         cases = [
-            scenario("scratch", 10, 20),
-            scenario("guest", 20, 2, 19),
-            scenario("both", 15, 12, 12),
+            scenario("guest", 20, 8, 20),
+            scenario("scratch", 10, 28),
         ]
         worker = capacity.peak(iter(cases))
+        tight = shared_budget(47)
+        exact = shared_budget(48)
+
+        self.assertEqual("NO_FIT", capacity.admission(worker, tight))
+        self.assertEqual("FIT", capacity.admission(worker, exact))
         self.assertEqual(cases[0].path, worker.path)
         self.assertEqual(20, worker.memory_mib)
-        self.assertEqual(20, worker.storage_mib)
-        self.assertEqual(19, worker.guest_disk_mib)
-        self.assertEqual(24, worker.shared_storage_mib)
+        self.assertEqual(28, worker.storage_mib)
+        self.assertEqual(20, worker.guest_disk_mib)
+        self.assertEqual(48, worker.shared_storage_mib)
 
-        budget = capacity.Capacity(
-            100, 30, 1, guest_disk_mib=30, guest_shares_scratch=True
-        )
+        separate = capacity.Capacity(100, 28, 1, guest_disk_mib=20)
+        self.assertEqual("FIT", capacity.admission(worker, separate))
+
+    def test_running_worker_keeps_both_reservations(self):
+        worker = capacity.peak([
+            scenario("guest", 20, 8, 20),
+            scenario("scratch", 10, 28),
+        ])
+        budget = shared_budget(54)
         exact = scenario("exact", 5, 1, 5)
         extra = scenario("extra", 5, 1, 6)
         for target, expected in ((exact, "FIT"), (extra, "WAIT")):
@@ -408,6 +497,39 @@ class ProbeTests(unittest.TestCase):
                 budget = self.measure(guest_root=GUEST)
                 self.assertEqual(0, budget.guest_disk_mib)
                 self.assertEqual(80, budget.storage_mib)
+
+    def test_read_only_guest_bind_allows_diskless_sibling(self):
+        self.devices[GUEST] = self.devices[SCRATCH]
+        self.disks[GUEST] = filesystem(81)
+        self.disks[GUEST].f_flag = os.ST_RDONLY
+        guest = scenario("guest", 5, 8, 20)
+        scratch = scenario("scratch", 10, 80)
+
+        budget = self.measure(guest_root=GUEST)
+        self.assertEqual(81, budget.staging_mib)
+        self.assertEqual(4, budget.results_mib)
+        self.assertEqual(80, budget.storage_mib)
+        self.assertEqual(0, budget.guest_disk_mib)
+        self.assertTrue(budget.guest_shares_scratch)
+
+        idle = shared_budget(80)
+        fit = capacity.admission(guest, idle, current=budget)
+        self.assertEqual("NO_FIT", fit)
+
+        decision = capacity.preflight(
+            [guest, scratch], measure=lambda: budget,
+            stdin=Terminal("skip\n"), stderr=Terminal(),
+        )
+        self.assertEqual((scratch,), decision.ready)
+        skipped, = decision.skipped
+        self.assertIs(guest, skipped.target)
+        self.assertIn("GUEST DISK SPACE", skipped.message)
+        self.assertIn("available 0 MiB", skipped.message)
+
+        self.disks[GUEST].f_bavail = filesystem(80).f_bavail
+        tight = self.measure(guest_root=GUEST)
+        self.assertEqual(79, tight.storage_mib)
+        self.assertEqual("NO_FIT", capacity.admission(scratch, tight))
 
     def test_guest_reading_can_reveal_too_few_report_inodes(self):
         self.devices[GUEST] = self.devices[RESULTS.parent]

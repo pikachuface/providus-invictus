@@ -43,6 +43,11 @@ class _Disk:
     free_mib: int
     free_inodes: Optional[int]
     required_inodes: int
+    read_only: bool
+
+    def writable_mib(self, free_mib):
+        # A read-only bind can share blocks with a writable path.
+        return 0 if self.read_only else free_mib
 
 
 MIB = 1024 * 1024
@@ -206,10 +211,11 @@ def _filesystem(directory, required_inodes, *, must_exist=False):
         raise CapacityError(f"Unknown block size for {path}.")
     free_inodes = disk.f_favail if disk.f_files else None
     free = max(0, disk.f_bavail) * disk.f_frsize
-    if disk.f_flag & os.ST_RDONLY or free_inodes == 0:
+    if free_inodes == 0:
         free = 0
     return _Disk(
-        details.st_dev, free // MIB, free_inodes, required_inodes
+        details.st_dev, free // MIB, free_inodes, required_inodes,
+        read_only=bool(disk.f_flag & os.ST_RDONLY),
     )
 
 
@@ -272,16 +278,19 @@ def probe(scratch, results, *, guest_root=None) -> Capacity:
     available[staging.device] = max(0, staging_free - STAGING_MIB)
     results_free = available[history.device]
     available[history.device] = max(0, results_free - RESULTS_MIB)
+    guest_free = 0
+    if guest is not None:
+        guest_free = guest.writable_mib(available[guest.device])
 
     return Capacity(
         memory_mib=memory,
-        storage_mib=available[staging.device],
-        results_mib=results_free,
-        staging_mib=staging_free,
+        storage_mib=staging.writable_mib(available[staging.device]),
+        results_mib=history.writable_mib(results_free),
+        staging_mib=staging.writable_mib(staging_free),
         inode_shortages=tuple(
             _inode_shortages(staging, history, free_inodes)
         ),
-        guest_disk_mib=available[guest.device] if guest else 0,
+        guest_disk_mib=guest_free,
         guest_shares_scratch=(
             guest is not None and guest.device == staging.device
         ),
