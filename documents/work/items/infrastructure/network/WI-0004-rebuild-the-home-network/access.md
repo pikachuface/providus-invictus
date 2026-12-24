@@ -218,7 +218,8 @@ and fresh connections for the following checks.
   DNS resolver or echo responder is exposed. Verify the same
   boundaries cannot be crossed using IPv6.
 
-[ports]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/ports.tf
+[ports]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/variables.tf
 [bridge]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf
 [tags]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/vlans.tf
 [ap-notes]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#access-point-on-port-2

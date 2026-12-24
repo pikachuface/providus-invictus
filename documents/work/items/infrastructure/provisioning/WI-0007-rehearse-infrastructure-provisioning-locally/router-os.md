@@ -57,9 +57,9 @@ covers trusted code and synthetic data only.
 ## Prepare the same configuration
 
 Use the [home OpenTofu root][root] and keep its resource keys.
-Make the RB5009 [factory port names][ports], including SFP+,
-and [fixed bridge MAC][bridge] hardware inputs. Preserve the
-physical defaults. Give CHR unique MAC addresses for this run.
+The [RB5009 hardware defaults][hardware] supply the factory port
+names, including SFP+, and the fixed bridge MAC. Give CHR unique
+MAC addresses for this run.
 
 Build a disposable copy with the [same relative paths][loader].
 From the seven reviewed manifests, copy only network fields,
@@ -239,8 +239,8 @@ Each change would give the reviewer one result to check.
   https://github.com/pikachuface/homelab/blob/7c4c0b859c005d2ccfa8c981944426b2611107d0/backlog/active/WI-0026-vm-proxmox-debug.md#L19-L22
 [root]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/main.tf
-[ports]:
-  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/ports.tf
+[hardware]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/variables.tf
 [bridge]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf
 [loader]:
