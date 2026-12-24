@@ -6,6 +6,7 @@ RouterOS configuration managed with OpenTofu.
 <summary><strong>Contents</strong></summary>
 
 - [Access point on port 2](#access-point-on-port-2)
+- [Choose the router hardware](#choose-the-router-hardware)
 - [Check the home VLANs offline](#check-the-home-vlans-offline)
   - [Review module inputs](#review-changes-to-module-inputs)
 
@@ -32,6 +33,22 @@ mismatch before rollout.
 
 Temporary untagged access for [factory adoption][adoption] is
 a separate proposal. The normal configuration has no such mode.
+
+## Choose the router hardware
+
+**For the RB5009, omit [`hardware`](variables.tf).** This keeps
+the factory port names and fixed bridge MAC. The [spare roles]
+(SFP+ and ports 5–7) stay disabled with either mapping.
+
+To override the defaults, supply both fields in one `hardware`
+object at the root.
+
+- `factory_names` maps each logical role to a unique factory
+  name. Keep exactly the [RB5009 keys](switching/variables.tf).
+  For instance, keep `port_1_wan` as the key and replace
+  `ether1` with the factory name of the WAN port.
+- `bridge_mac` sets the fixed bridge address. Use a nonzero
+  unicast MAC with colons.
 
 ## Check the home VLANs offline
 
@@ -75,7 +92,15 @@ inspect the mocked root plan in the same disposable copy.
 
 ```sh
 offline_tofu test -verbose -filter=tests/topology.tftest.hcl
+offline_tofu test -verbose -filter=tests/hardware.tftest.hcl
 ```
+
+Compare `module.switching` in both root plans. Each port’s
+`factory_name` and the bridge’s `admin_mac` should match the
+RB5009 defaults in **home** and the [synthetic inputs] in
+**alternate_home**. The role names and disabled spares should
+stay the same. These mocks cannot verify CHR adapter order or
+support on a live router.
 
 In the **home** run, check `module.switching`.
 
@@ -94,4 +119,6 @@ Under `module.routing`, match each `vlan-<name>` to its manifest
 ID and check each `vlan_gateway` binds `10.10.<ID>.1/24` to
 that interface.
 
+[spare roles]: switching/ports.tf
+[synthetic inputs]: tests/hardware.tftest.hcl
 [adoption]: ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/recovery.md#recover-the-access-point
