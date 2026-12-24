@@ -6,6 +6,7 @@ Choose a suite and check which tests ran in your checkout.
 <summary><strong>Contents</strong></summary>
 
 - [Choose what to run](#choose-what-to-run)
+  - [Select scenario directories](#select-scenario-directories)
 - [Verify manifests](#verify-manifests)
 - [Write a manifest](#write-a-manifest)
   - [Components and runner self-tests][component-example]
@@ -29,7 +30,8 @@ current shell with the runner.
 | [All manifests](#verify-manifests) | `./bin/run-tests --verify` |
 | Component tests | `./bin/run-tests` |
 | Lab components | `./bin/run-tests tests/components/tools/lab` |
-| Only the scenario suite | `./bin/run-tests --scenarios` |
+| All scenarios | `./bin/run-tests --scenarios` |
+| Lab KVM | `./bin/run-tests --scenarios tests/scenarios/tools/lab` |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
 | Options and exit codes | `./bin/run-tests --help` or `-h` |
@@ -44,26 +46,10 @@ pass one or more component directories. Relative paths start
 at the repository root even if you launch from elsewhere.
 Overlapping selections run each file once.
 
-Use **`--self-test` alone** for the [runner’s own tests][self].
-It checks only its own manifests, so you can still test the
-runner if another suite’s manifest is broken.
-
-Use **`--mock-test` alone** for a preview that loads no suites.
-Both leave the project report unchanged.
-
-Use **`--scenarios` alone** to run the suite under
-[`tests/scenarios/`][scenarios]. A scenario run **replaces the
-project report** and can start a [local diskless KVM guest][lab].
-The runner downloads nothing. With `--scenarios`, missing
-prerequisites and skips count as `ERROR` and give exit status `1`.
-
-> *Why do I see ZERO TESTS when I can see test files?*
-
-Ordinary runs ignore `tests/components/tools/test-runner/` and
-`tests/scenarios/`, including their subdirectories. Selecting
-only those directories gives `ZERO TESTS` and exit status `1`.
-Mix them with a component directory and only the component
-tests run. You can’t select an individual scenario directory yet.
+Use `--verify`, `--self-test` or `--mock-test` **alone**. All three
+preserve the project report. The [runner’s own tests][self] check
+only their own manifests, so a broken component manifest won’t
+stop them. The preview loads no suites.
 
 The runner looks for `unittest` cases in `test_*.py` files.
 It skips `expected/`, `simulation/` and `__pycache__/` even
@@ -73,6 +59,37 @@ The launcher sets `PYTHONPYCACHEPREFIX` to this checkout’s
 `.cache/python/` for the runner and its children. The runner
 uses a fresh temporary directory for test imports. Your shell
 keeps its original setting even if a test fails.
+
+### Select scenario directories
+
+Put **`--scenarios` first**. A scenario run replaces the project
+report and can start a [diskless KVM guest][lab]. The runner
+downloads nothing. Missing prerequisites and skips count as
+`ERROR` and give exit status `1`.
+
+Use `--scenarios [DIRECTORY ...]`. With no directories, all
+scenarios run. To narrow the selection, pass one or more local
+directories under [`tests/scenarios/`][scenarios]. Overlapping
+paths run each test once. This runs only the lab scenarios.
+
+```sh
+./bin/run-tests --scenarios tests/scenarios/tools/lab
+```
+
+> *Why did I get ZERO TESTS when I selected the lab directory?*
+
+A path alone never opts you in. Without `--scenarios`, selecting
+only a scenario directory gives `ZERO TESTS` and exits `1`.
+Selecting only `tests/components/tools/test-runner/` does the
+same. Use `--self-test` for that suite.
+
+- **Exit 1.** If the selected directories contain no tests,
+  the runner never falls back to the full suite.
+- **Exit 2.** A missing directory, file, symlink, `..` or path
+  outside the scenario tree invalidates a scenario selection.
+  Mixing component and scenario paths also stops the command
+  **before test imports**, even without `--scenarios`. Run the
+  two suites separately.
 
 ## Verify manifests
 
@@ -236,9 +253,16 @@ source ./tools/test-runner/shell/completions/run-tests.bash
 ```
 
 Type `./bin/run-tests --mo` and press **Tab** to complete
-`--mock-test`. Use `tests/components/` to browse component
-directories. Neither shell suggests scenarios or runner self-tests
-as directory arguments.
+`--mock-test`. Try these prefixes with either launcher.
+
+| Before Tab | Suggested directory |
+| --- | --- |
+| `./bin/run-tests tests/` | `tests/components/` |
+| `./bin/run-tests --scenarios tests/` | `tests/scenarios/` |
+
+Bash and Zsh keep suggesting scenario directories after the
+first selection. Neither suggests runner self-test directories
+or directories after a standalone flag.
 
 If the launcher path contains spaces, escape each one with a
 backslash for **Tab** completion. For example, type

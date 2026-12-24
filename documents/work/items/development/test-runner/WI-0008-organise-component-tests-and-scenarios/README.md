@@ -12,6 +12,7 @@ that can start guests or need extra resources.
 
 - [Why separate the suites?](#why-separate-the-suites)
 - [Current change](#current-change)
+- [Manifest checks](#manifest-checks)
 - [Migration checks](#migration-checks)
 - [Planned changes](#planned-changes)
 - [Later infrastructure checks](#later-infrastructure-checks)
@@ -36,8 +37,28 @@ fails to load.
 
 ## Current change
 
-**[Manifest verification][verify] passed.** Selecting individual
-scenario directories comes next in a separate PR.
+**[Select scenario directories][scope] with explicit opt-in.**
+[PR #48][move] ran only the components in a mixed selection.
+That could look like a successful run of everything requested.
+Reject mixed paths before importing tests so the caller can
+split the request.
+
+**171/171 runner self-tests passed** in a disposable copy with
+synthetic scenarios. No guest ran.
+
+- [x] Both launchers ran only the selected cases once despite
+  overlapping paths. An empty selection exited 1 without
+  falling back. Missing prerequisites gave `ERROR`.
+- [x] Without opt-in, a scenario path alone gave `ZERO TESTS`
+  and exit 1. Mixed paths and invalid scenario directories
+  failed before test imports with exit 2.
+- [x] Checked help, the generated manual and Bash and Zsh
+  suggestions. Verification, self-tests and previews still
+  rejected directory arguments.
+
+## Manifest checks
+
+**[PR #49][manifests] passed [manifest verification][verify].**
 
 - [x] Both launchers verified **16 manifests** with `--verify`.
 - [x] One run reported a renamed test’s missing declaration,
@@ -89,13 +110,9 @@ new runner capabilities so a new test couldn’t hide a missing one.
 
 ## Planned changes
 
-After manifest verification, each step below gets a separate PR.
+Each step below gets a separate PR after directory selection.
 Keep scenario opt-in and independent runner self-tests throughout.
 
-- [ ] **Scenario directories.** Let someone select one behaviour
-  without running every scenario. With two synthetic suites,
-  opt in to one and check that only its cases run. Repeat
-  without opt-in and check that neither runs.
 - [ ] **Per-test execution locks.** Use a lock under `.cache/`
   to prevent duplicate execution across CLI processes.
   Hold one test open, request it again
@@ -140,7 +157,10 @@ nothing about that assertion.
   https://github.com/pikachuface/magnum-opus/commit/89d501fc5a2e3d6cb5c69d47bffc32a2d4a7d543
 [isolation]: https://github.com/pikachuface/magnum-opus/pull/47
 [move]: https://github.com/pikachuface/magnum-opus/pull/48
+[manifests]: https://github.com/pikachuface/magnum-opus/pull/49
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[scope]:
+  ../../../../../knowledge/guides/development/test-runner.md#select-scenario-directories
 [verify]:
   ../../../../../knowledge/guides/development/test-runner.md#verify-manifests
 [native]:

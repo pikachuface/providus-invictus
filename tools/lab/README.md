@@ -20,16 +20,20 @@ uses no disk image or operating system.
 
 ## Choose a check
 
-Run either command from the repository root as an ordinary user.
-Both replace the [test report][report] at
+Run these checks from the repository root as an ordinary user.
+Each replaces the [test report][report] at
 `.cache/test-runner/overview.md`.
 
 - **Offline only** — `./bin/run-tests tests/components/tools/lab`
   runs the [lab component tests][offline] without starting a VM.
   These tests use substitutes for the sandbox and guest.
+- **Lab scenarios only** — run the [KVM checks][cases] with
+  `./bin/run-tests --scenarios tests/scenarios/tools/lab`.
+  Without the flag, that directory alone gives `ZERO TESTS`
+  and exits `1`.
 - **All scenarios** — `./bin/run-tests --scenarios` includes
-  the [KVM checks][cases]. Use the flag alone. Ordinary runs
-  skip these checks even if you select their directory.
+  every scenario in the checkout. Keep component and scenario
+  paths in [separate commands][scope].
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -40,8 +44,9 @@ The KVM checks expect this workstation’s x86-64 Linux setup.
   `/usr/bin/` with the [listed runtime files][runtime] under
   `/usr/lib64/`.
 
-Missing prerequisites are errors. If KVM is unavailable, use
-the offline check. No downloads, installs or `sudo`.
+Missing prerequisites give `ERROR` and exit status `1`. If KVM
+is unavailable, use the offline check. No downloads, installs
+or `sudo`.
 
 ## Read the evidence
 
@@ -112,6 +117,8 @@ Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
 [report]: ../../documents/knowledge/guides/development/test-runner.md
+[scope]:
+  ../../documents/knowledge/guides/development/test-runner.md#select-scenario-directories
 [offline]: ../../tests/components/tools/lab/
 [cases]: ../../tests/scenarios/tools/lab/test_isolation.py
 [controller]: ../../tests/scenarios/tools/lab/lifetime.py
