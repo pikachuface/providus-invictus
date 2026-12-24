@@ -228,17 +228,19 @@ forwarding, OpenTofu provisioning or physical router recovery.
 
 ### Read a failure report
 
-Check `disposal` first. It tells you whether the guest is gone.
-A failed check can still have confirmed disposal. Reports
-contain no console text, run marker or MAC addresses.
+Check `disposal` first. It tells you whether the lab confirmed
+that the guest is gone. A failed check can still have confirmed
+disposal. Reports contain no console text, run marker or MAC
+addresses.
 
 - **`disposal='not started'`** means this case launched no guest.
   Read `error` for the cause. A missing image can give
   `error="FileNotFoundError: ..."`. If the image is missing
   or invalid, [check its path and checksum][prepare].
 - **`disposal=confirmed`** means the lab stopped and reaped any
-  guest it started. For a failed console check, compare `last` and
-  `reason` with the pair after `Expected`.
+  guest it started. If the message starts with `Expected`,
+  compare `last` and `reason` with the pair that follows.
+  Otherwise read `error` for the cause.
 
   `Expected authenticated and launcher lost. last=verified,
   reason=launcher lost, disposal=confirmed`
@@ -260,7 +262,8 @@ contain no console text, run marker or MAC addresses.
 
 The runner removes guest disks only after the guest is gone.
 If you see **`Scenario cleanup unconfirmed`**, [check the pending
-launch][pending] even with `disposal=confirmed`.
+launch][pending] even with `disposal=confirmed` or no `disposal`
+at all.
 
 ## Trace cleanup
 

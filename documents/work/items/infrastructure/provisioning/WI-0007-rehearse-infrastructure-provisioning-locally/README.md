@@ -130,9 +130,9 @@ checks on its own.
 
 **KVM.** All 12 scenarios passed with zero skips in 60 seconds.
 The run used the same namespaces and temporary bind mount as
-[first boot](#routeros-first-boot). The first console step took
-25.6 seconds, including about 7 seconds waiting for first boot.
-Each console guest used under 19 of its 40 seconds.
+[first boot](#routeros-first-boot). The console steps took 25.6
+and 18.5 seconds. The first included about 7 seconds waiting for
+first boot. Each console guest used under 19 of its 40 seconds.
 
 - **Login.** CHR joined the two halves of this run’s marker.
   Killing the relay after that confirmed disposal.
