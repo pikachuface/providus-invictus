@@ -133,6 +133,8 @@ def rehearse(
                 ready, _, _ = select(readers, [], [], remaining())
                 if reader not in ready:
                     # Read the startup error from the completion pipe.
+                    # The same pipe tells us if the run ended before
+                    # reaching this checkpoint.
                     return False
                 expected = name.encode() + b"\n"
                 if os.read(reader, PIPE_BUF) != expected:
@@ -156,7 +158,7 @@ def rehearse(
         started = monotonic()
         result = run_guarded(
             scenario, start_relay, start_supervisor, drive,
-            chr_boot=chr_boot or bool(console),
+            requires_disk=chr_boot or bool(console),
             run_seconds=CONSOLE_SECONDS if console else RUN_SECONDS,
         )
         if console:
@@ -185,14 +187,14 @@ def rehearse(
 
 
 def run_guarded(
-    scenario, start_relay, start_supervisor, drive, *, chr_boot=False,
-    run_seconds=RUN_SECONDS,
+    scenario, start_relay, start_supervisor, drive, *,
+    requires_disk=False, run_seconds=RUN_SECONDS,
 ):
     lifetime.require_available()
     directory = scenario.before_boot()
     try:
         identity = scenario.guest_directory_identity
-        if chr_boot:
+        if requires_disk:
             require_chr_grant(directory, identity)
             device, inode = identity
             grant = (str(directory), str(device), str(inode))
