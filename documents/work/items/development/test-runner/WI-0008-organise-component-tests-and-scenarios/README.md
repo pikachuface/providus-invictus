@@ -12,13 +12,13 @@ that can start guests or need extra resources.
 
 - [Why separate the suites?](#why-separate-the-suites)
 - [Current change](#current-change)
+- [Resource checks](#resource-checks)
 - [Run history checks](#run-history-checks)
 - [Input change checks](#input-change-checks)
 - [Execution lock checks](#execution-lock-checks)
 - [Scenario directory checks](#scenario-directory-checks)
 - [Manifest checks](#manifest-checks)
 - [Migration checks](#migration-checks)
-- [Planned changes](#planned-changes)
 - [Later infrastructure checks](#later-infrastructure-checks)
 
 </details>
@@ -41,18 +41,35 @@ fails to load.
 
 ## Current change
 
-**[Check scenario resources][resources]** before importing tests
-so you can free resources, skip affected cases or stop the run.
+**[Scenario scheduling][scheduling]** passed the checks below.
+This item stays open pending owner review and merges.
 
-- [ ] Simulate RAM and storage shortages, including a tighter
-  cgroup limit. Free resources and recheck. Confirm that stopping
-  or running unattended during a shortage prevents imports.
-- [ ] Check that unknown capacity or insufficient report space
-  rules out skipping. Test shared and separate filesystems.
-- [ ] Skip the listed cases. Check that only the cases that fit
-  run and that custom suites reject partial selection. Confirm
-  the report gives required and available amounts and that
-  stopping or skipping gives `INCOMPLETE` and exit `1`.
+- [x] In a temporary checkout, four synthetic files with one
+  case each ran together. The fifth started only after one
+  failed an assertion and confirmed cleanup. History retained
+  the failure and the report kept plan order.
+- [x] With synthetic budgets of 8 MiB each for RAM and disk,
+  the 6 MiB and 2 MiB files ran together. The 5 MiB file waited.
+- [x] In separate CLI checks, `SIGINT` and `SIGKILL` interrupted
+  the scheduler during a synthetic launch. In both runs,
+  `tearDownModule` and registered cleanup ran and a second
+  launch was denied. A clean exit after `SIGINT` cleared the
+  markers. After `SIGKILL`, a [pending marker][pending] blocked
+  a retry through the other launcher.
+- [x] The scheduler ran all eight diskless KVM cases in sequence.
+  No processes remained in the private PID namespace.
+
+## Resource checks
+
+**[PR #54][preflight] passed 283/283 runner self-tests and 169
+component tests**. All 16 manifests verified and all 8 isolated
+KVM scenarios passed.
+
+- [x] With both RAM and storage short, we chose `recheck` then
+  `skip` in a pseudo-terminal. Only the smaller case in the same
+  file ran. The [resource check][resources] reported `INCOMPLETE`
+  with exact required and available amounts for both resources.
+- [x] The unattended run stopped before importing scenarios.
 
 ## Run history checks
 
@@ -172,17 +189,6 @@ new runner capabilities so a new test couldn’t hide a missing one.
   paths, help, manual, Bash and Zsh completions, [guide][guide]
   examples and local documentation links.
 
-## Planned changes
-
-Keep scenario opt-in and independent runner self-tests when
-adding scheduling in a separate PR after resource checks.
-
-- [ ] **Bounded scheduling.** Run independent scenarios together
-  when they fit. Give two small cases enough room to overlap
-  and a larger one enough to run alone. Check that it waits,
-  then starts after resources are released. Repeat with a
-  failed case and check that its reservation is released.
-
 ## Later infrastructure checks
 
 Keep native OpenTofu execution and targeted mutation testing
@@ -206,7 +212,10 @@ nothing about that assertion.
 [ownership]: https://github.com/pikachuface/magnum-opus/pull/51
 [hashes]: https://github.com/pikachuface/magnum-opus/pull/52
 [archives]: https://github.com/pikachuface/magnum-opus/pull/53
+[preflight]: https://github.com/pikachuface/magnum-opus/pull/54
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[scheduling]:
+  ../../../../../knowledge/guides/development/test-runner.md#which-scenarios-can-overlap
 [resources]:
   ../../../../../knowledge/guides/development/test-runner.md#check-scenario-resources
 [history]:
@@ -215,6 +224,8 @@ nothing about that assertion.
   ../../../../../knowledge/guides/development/test-runner.md#check-for-changed-inputs
 [locks]:
   ../../../../../knowledge/guides/development/test-runner.md#resolve-a-lock-conflict
+[pending]:
+  ../../../../../knowledge/guides/development/test-runner.md#check-a-pending-launch
 [scope]:
   ../../../../../knowledge/guides/development/test-runner.md#select-scenario-directories
 [verify]:

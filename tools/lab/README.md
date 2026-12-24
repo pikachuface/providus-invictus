@@ -39,8 +39,9 @@ the cached report.
   paths in [separate commands][scope].
 
 The [lab manifest][manifest] estimates **512 MiB of RAM and
-8 MiB of scratch space** per diskless case. Check the runner’s
-[resource limits and choices][resources] before starting.
+8 MiB of scratch space** per diskless case. All eight cases
+share one file, so the [scheduler] runs them one at a time.
+Check the [resource limits and choices][resources] before starting.
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -90,11 +91,12 @@ operation remains untested.
 
 ## Trace cleanup
 
-Before each launch, the [scenario controller][controller] calls
-`before_boot()` to create a `.pending` marker. The [scenario
-runner][lifetime] starts a **launcher relay** and an independent
-**[supervisor]**.
-Only the relay writes requests to the supervisor. The runner
+Before starting the test worker, the scheduler creates a
+`.pending` marker for every lab case that passed preflight.
+The [scenario controller][controller] calls `before_boot()` for
+exclusive permission before each launch. The [lab runner][lifetime]
+starts a **launcher relay** and an independent **[supervisor]**.
+Only the relay writes requests to the supervisor. The lab runner
 stays alive to check the result.
 
 1. The supervisor owns the [Bubblewrap child][sandbox]. On a
@@ -106,17 +108,18 @@ stays alive to check the result.
 3. For normal or interrupted runs, the [supervisor checks][cleanup]
    require `closed`, exit status zero and closed output pipes.
 
-If the runner catches an interruption, it closes the relay’s
+If the lab runner catches an interruption, it closes the relay’s
 input first, waits for the relay to exit, then waits for the
 supervisor’s result. Both waits have time limits.
 See the [interruption tests][interruptions].
 
-The controller calls `disposed()` to clear the marker only after
-confirming cleanup or that nothing launched. This can happen even
-when a test fails. If the marker remains, [check the pending
-launch][pending] before retrying. Account for that run’s relay,
-supervisor, sandbox worker, QEMU guest, TAP handles and network
-namespaces. A stopped runner alone cannot confirm disposal.
+The controller calls `disposed()` after confirming cleanup or
+that nothing launched, even if the test failed. The scheduler
+still waits for the test worker’s results and confirmed exit
+before clearing markers. If a marker remains, [check the pending
+launch][pending] before retrying. Account for the test worker,
+relay, supervisor, sandbox worker, QEMU guest, TAP handles and
+network namespaces. A stopped runner alone cannot confirm disposal.
 
 The simulated failure test first confirms real disposal. It
 then adds `cleanup_error` to a copy of the result and checks
@@ -137,6 +140,8 @@ scenarios to check the actual runtime.
 [report]: ../../documents/knowledge/guides/development/test-runner.md
 [resources]:
   ../../documents/knowledge/guides/development/test-runner.md#check-scenario-resources
+[scheduler]:
+  ../../documents/knowledge/guides/development/test-runner.md#which-scenarios-can-overlap
 [manifest]: ../../tests/scenarios/tools/lab/manifest.json
 [history]:
   ../../documents/knowledge/guides/development/test-runner.md#find-a-saved-run
