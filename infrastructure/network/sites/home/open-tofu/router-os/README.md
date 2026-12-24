@@ -79,9 +79,14 @@ offline_tofu test
 ```
 
 `validate` checks the [real manifests](../../vlans/).
-The negative tests reuse [the same rules](validation.tf) through
-a symlink in `tests/manifests/`. The topology tests mock RouterOS
-and inspect the root, bridge ports, VLANs and gateway addresses.
+The [manifest tests](tests/manifests.tftest.hcl) reuse
+[the same rules](validation.tf) through a symlink in
+`tests/manifests/`. The
+[hardware rejection cases](tests/hardware.tftest.hcl) call
+`./switching` directly and expect
+[input validation](switching/variables.tf#L22-L62) to reject
+`var.hardware`. The topology tests mock RouterOS and inspect
+the root, bridge ports, VLANs and gateway addresses.
 
 These checks cannot verify the AP’s settings or live connectivity.
 The six `XX:XX:XX:XX:XX:XX` placeholders pass offline validation.

@@ -107,7 +107,10 @@ run "bridge" {
       port_6_unused = "ether6"
       port_7_unused = "ether7"
     }
-    error_message = "Keep the RB5009 SFP+ and ports 5–7 disabled."
+    error_message = <<-ERROR
+      Keep the RB5009 spare ports disabled with their expected
+      role names and factory assignments.
+    ERROR
   }
 
   assert {
