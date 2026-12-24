@@ -30,14 +30,14 @@ class IsolationTests(Scenario):
         with self.step("Add a second TAP to the first endpoint"):
             result = rehearse(self, fault="extra-link")
             self.assertEqual(result.reason, "refused extra-link")
-            self.assertGreater(result.exit_code, 0)
+            self.assertEqual(result.exit_code, 1)
 
     def test_swapped_handles(self):
         """Isolation - Detect two exchanged TAP descriptors"""
         with self.step("Swap descriptors without renaming links"):
             result = rehearse(self, fault="swap")
             self.assertEqual(result.reason, "refused swap")
-            self.assertGreater(result.exit_code, 0)
+            self.assertEqual(result.exit_code, 1)
 
     def interrupt(self, checkpoint):
         with self.step(f"Kill the launcher at {checkpoint}"):

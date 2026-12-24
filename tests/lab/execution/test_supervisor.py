@@ -177,18 +177,25 @@ assert sys.stdin.read() == ''
 
         result = self.exercise(WORKER + refused, "swap")
         self.assertEqual(result.reason, "refused swap")
+        self.assertEqual(result.exit_code, 1)
         self.assertFalse(result.error)
         self.assertFalse(result.cleanup_error)
 
         wrong = self.exercise(WORKER + refused, "extra-link")
         self.assertIn("refused swap", wrong.error)
 
-    def test_zero_exit_is_no_refusal(self):
-        refused = "print('refused swap', flush=True)"
+    def test_refusal_requires_exit_one(self):
+        for fault in ("swap", "extra-link"):
+            reason = f"refused {fault}"
+            refused = f"print('{reason}', flush=True)\n"
+            for code in (0, 2, 137):
+                with self.subTest(fault=fault, exit_code=code):
+                    source = WORKER + refused + f"sys.exit({code})"
 
-        result = self.exercise(WORKER + refused, "swap")
-
-        self.assertTrue(result.error)
+                    result = self.exercise(source, fault)
+                    self.assertEqual(result.reason, reason)
+                    self.assertEqual(result.exit_code, code)
+                    self.assertIn("refusal", result.error)
 
     def test_partial_line_cannot_hold_up_cleanup(self):
         stall = "os.write(1, b'verifi')\ntime.sleep(10)"

@@ -1,4 +1,5 @@
 import io
+import signal
 import subprocess
 import sys
 from contextlib import ExitStack, redirect_stdout
@@ -214,6 +215,8 @@ class ProtocolTests(TestCase):
 
     def test_only_bios_and_three_taps_survive_exec(self):
         guest = self.launch.return_value
+        guest.poll.return_value = None
+        guest.wait.return_value = 0
         self.wire.return_value = [11, 12, 13]
         self.bios.return_value = 19
 
@@ -236,6 +239,77 @@ class ProtocolTests(TestCase):
         self.assertEqual(launch["stdin"], subprocess.DEVNULL)
         self.assertEqual(launch["stdout"], subprocess.PIPE)
         self.assertEqual(launch["stderr"], subprocess.DEVNULL)
+
+    def test_bad_exit_after_ready_never_reports_closed(self):
+        release = Mock()
+
+        def wire(stack, fault):
+            stack.callback(release)
+            return [11, 12, 13]
+
+        self.wire.side_effect = wire
+        self.bios.return_value = 19
+        self.wait.side_effect = lambda guest, marker: print("ready")
+        for status in (-11, 7):
+            with self.subTest(status=status):
+                guest = Mock()
+                guest.poll.return_value = None
+                guest.wait.return_value = status
+                self.launch.return_value = guest
+                release.reset_mock()
+
+                with redirect_stdout(io.StringIO()) as events:
+                    with self.assertRaises(ValueError) as error:
+                        worker.run(MARKER, "")
+                self.assertIn(str(status), str(error.exception))
+                expected = "verified\nready\n"
+                self.assertEqual(events.getvalue(), expected)
+                guest.stdout.close.assert_called_once()
+                release.assert_called_once()
+
+
+class ShutdownTests(TestCase):
+    def test_exit_before_stop_always_fails(self):
+        for status in (0, -signal.SIGTERM, -11, 7):
+            with self.subTest(status=status):
+                guest = Mock()
+                guest.poll.return_value = status
+                guest.wait.return_value = status
+
+                with self.assertRaisesRegex(ValueError, "before"):
+                    worker.stop(guest)
+                guest.terminate.assert_not_called()
+                guest.stdout.close.assert_called_once()
+
+    def test_requested_termination_accepts_both_clean_outcomes(self):
+        for status in (0, -signal.SIGTERM):
+            with self.subTest(status=status):
+                guest = Mock()
+                guest.poll.return_value = None
+                guest.wait.return_value = status
+
+                worker.stop(guest)
+                guest.terminate.assert_called_once()
+                guest.wait.assert_called_once_with(
+                    timeout=worker.CHILD_TIMEOUT_SECONDS
+                )
+                guest.kill.assert_not_called()
+
+    def test_forced_shutdown_fails_even_if_reaped_cleanly(self):
+        guest = Mock()
+        guest.poll.return_value = None
+        timeout = worker.CHILD_TIMEOUT_SECONDS
+        guest.wait.side_effect = [
+            subprocess.TimeoutExpired("guest", timeout),
+            0,
+        ]
+
+        with self.assertRaisesRegex(ValueError, "forced"):
+            worker.stop(guest)
+        guest.kill.assert_called_once()
+        self.assertEqual(guest.wait.call_count, 2)
+        guest.wait.assert_called_with(timeout=timeout)
+        guest.stdout.close.assert_called_once()
 
 
 class MarkerTests(TestCase):

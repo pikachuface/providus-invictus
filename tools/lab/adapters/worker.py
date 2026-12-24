@@ -335,13 +335,20 @@ def wait_for_shutdown(guest, marker):
 
 def stop(guest):
     guest.stdout.close()
+    status = guest.poll()
+    if status is not None:
+        raise ValueError(f"Guest exited before shutdown ({status}).")
+
     guest.terminate()
     try:
-        guest.wait(timeout=CHILD_TIMEOUT_SECONDS)
+        status = guest.wait(timeout=CHILD_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         guest.kill()
         guest.wait(timeout=CHILD_TIMEOUT_SECONDS)
         raise ValueError("Guest required forced shutdown.")
+
+    if status not in (0, -signal.SIGTERM):
+        raise ValueError(f"Unexpected guest exit status {status}.")
 
 
 def run(marker, fault):

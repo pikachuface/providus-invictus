@@ -15,6 +15,7 @@ CLOSE_SECONDS = 5
 REAP_SECONDS = 2
 MAX_LINE = 64
 MAX_DIAGNOSTIC = 1024
+REFUSAL_EXIT_CODE = 1
 
 
 @dataclass
@@ -174,7 +175,7 @@ def _read_to_eof(stream):
 
 def _verify_cleanup(result, output):
     if result.reason.startswith("refused "):
-        if result.exit_code <= 0 or output:
+        if result.exit_code != REFUSAL_EXIT_CODE or output:
             result.error += " Invalid refusal exit or output"
         return
     if output != b"closed\n" or result.exit_code != 0:
