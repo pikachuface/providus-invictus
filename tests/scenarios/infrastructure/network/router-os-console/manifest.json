@@ -1,0 +1,24 @@
+{
+  "files": {
+    "test_console.py": {
+      "inputs": [
+        "tests/scenarios/tools/lab/lifetime.py",
+        "tools/lab/execution/lifetime.py",
+        "tools/lab/execution/supervisor.py",
+        "tools/lab/adapters/chr_image.py",
+        "tools/lab/adapters/sandbox.py",
+        "tools/lab/adapters/runtime.txt",
+        "tools/lab/adapters/worker.py",
+        "tools/lab/models/chr_interfaces.py",
+        "tools/lab/adapters/chr_console.py"
+      ],
+      "memory_mib": 768,
+      "storage_mib": 8,
+      "guest_disk_mib": 256,
+      "cases": {
+        "ConsoleTests.test_authentication": {},
+        "ConsoleTests.test_interfaces": {}
+      }
+    }
+  }
+}
