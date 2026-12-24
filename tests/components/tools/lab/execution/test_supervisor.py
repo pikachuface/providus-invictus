@@ -57,6 +57,41 @@ for line in sys.stdin:
 
 
 class SupervisorTests(unittest.TestCase):
+    def test_only_console_goals_recheck_time_after_stop(self):
+        launcher = Mock()
+        available = ([launcher], [], [])
+        deadline = 10
+        before = 9.999
+        for goal, chr_boot, now, expected in (
+            ("ready", False, before, "stop"),
+            ("ready", False, deadline, "stop"),
+            ("ready", True, before, "stop"),
+            ("ready", True, deadline, "stop"),
+            ("authenticated", True, before, "stop"),
+            ("authenticated", True, deadline, "deadline"),
+            ("identified", True, before, "stop"),
+            ("identified", True, deadline, "deadline"),
+        ):
+            pending = supervisor.Pending(
+                event=None, chr_boot=chr_boot, goal=goal
+            )
+            result = supervisor.Result(last=goal)
+            with (
+                self.subTest(goal=goal, chr_boot=chr_boot, now=now),
+                patch.object(
+                    supervisor, "monotonic", side_effect=[before, now]
+                ),
+                patch.object(
+                    supervisor, "select", return_value=available
+                ),
+                patch.object(os, "read", return_value=b"stop\n"),
+            ):
+                reason = supervisor._monitor(
+                    Mock(), launcher, Mock(), deadline, "",
+                    result, pending,
+                )
+                self.assertEqual(reason, expected)
+
     def console_run(self, source, goal="identified", **options):
         with (
             TemporaryFile() as disk,

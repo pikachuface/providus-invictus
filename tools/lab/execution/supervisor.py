@@ -191,7 +191,10 @@ def _monitor(
             ):
                 raise ValueError("Unexpected output before request")
             if request == b"stop\n" and result.last == pending.goal:
-                if monotonic() >= deadline:
+                if (
+                    pending.goal in CONSOLE_GOALS
+                    and monotonic() >= deadline
+                ):
                     return "deadline"
                 return "stop"
             if request == b"continue\n" and result.last == "creating":
