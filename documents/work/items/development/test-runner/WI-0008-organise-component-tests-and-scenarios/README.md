@@ -12,6 +12,7 @@ that can start guests or need extra resources.
 
 - [Why separate the suites?](#why-separate-the-suites)
 - [Current change](#current-change)
+- [Migration checks](#migration-checks)
 - [Planned changes](#planned-changes)
 - [Later infrastructure checks](#later-infrastructure-checks)
 
@@ -35,9 +36,24 @@ fails to load.
 
 ## Current change
 
-**Migration checks passed for [`89d501f`][migration].** We checked
-the move separately from new runner capabilities so a new test
-couldn’t hide a missing one.
+**[Manifest verification][verify] passed.** Selecting individual
+scenario directories comes next in a separate PR.
+
+- [x] Both launchers verified **16 manifests** with `--verify`.
+- [x] One run reported a renamed test’s missing declaration,
+  stale entries and an undeclared scenario together. The import
+  marker was never created and the previous report stayed intact.
+- [x] `--self-test` passed **163/163** even with a component
+  manifest removed.
+- [x] The author and an independent reviewer each reproduced a
+  duplicate scenario from `load_tests`. No tests ran and module
+  cleanup completed.
+
+## Migration checks
+
+**[PR #48][move] passed the migration checks at
+[`89d501f`][migration].** We checked the move separately from
+new runner capabilities so a new test couldn’t hide a missing one.
 
 - [x] All 310 original method IDs from [`2d1b541`][base] on
   [PR #47][isolation] matched after mapping the paths below.
@@ -73,16 +89,9 @@ couldn’t hide a missing one.
 
 ## Planned changes
 
-The owner agreed to one PR per step below. **Next up after the
-move is manifest verification.** The [current commands][guide]
-do not yet offer these capabilities. Keep scenario opt-in and
-independent runner self-tests throughout.
+After manifest verification, each step below gets a separate PR.
+Keep scenario opt-in and independent runner self-tests throughout.
 
-- [ ] **Folder manifests and `--verify`.** List each test and
-  its requirements where you’d add the next test. Remove a
-  target, then add an undeclared test.
-  Report both paths without importing or executing the tests.
-  Repair both and check that verification succeeds.
 - [ ] **Scenario directories.** Let someone select one behaviour
   without running every scenario. With two synthetic suites,
   opt in to one and check that only its cases run. Repeat
@@ -130,6 +139,9 @@ nothing about that assertion.
 [migration]:
   https://github.com/pikachuface/magnum-opus/commit/89d501fc5a2e3d6cb5c69d47bffc32a2d4a7d543
 [isolation]: https://github.com/pikachuface/magnum-opus/pull/47
+[move]: https://github.com/pikachuface/magnum-opus/pull/48
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[verify]:
+  ../../../../../knowledge/guides/development/test-runner.md#verify-manifests
 [native]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline

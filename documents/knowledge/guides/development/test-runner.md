@@ -6,6 +6,10 @@ Choose a suite and check which tests ran in your checkout.
 <summary><strong>Contents</strong></summary>
 
 - [Choose what to run](#choose-what-to-run)
+- [Verify manifests](#verify-manifests)
+- [Write a manifest](#write-a-manifest)
+  - [Components and runner self-tests][component-example]
+  - [Scenarios](#scenarios)
 - [Read the results](#read-the-results)
 - [Enable Tab completion](#enable-tab-completion)
 - [Name a test and its steps](#name-a-test-and-its-steps)
@@ -22,6 +26,7 @@ current shell with the runner.
 
 | What do you want to check? | Command |
 | --- | --- |
+| [All manifests](#verify-manifests) | `./bin/run-tests --verify` |
 | Component tests | `./bin/run-tests` |
 | Lab components | `./bin/run-tests tests/components/tools/lab` |
 | Only the scenario suite | `./bin/run-tests --scenarios` |
@@ -40,6 +45,9 @@ at the repository root even if you launch from elsewhere.
 Overlapping selections run each file once.
 
 Use **`--self-test` alone** for the [runner’s own tests][self].
+It checks only its own manifests, so you can still test the
+runner if another suite’s manifest is broken.
+
 Use **`--mock-test` alone** for a preview that loads no suites.
 Both leave the project report unchanged.
 
@@ -66,6 +74,111 @@ The launcher sets `PYTHONPYCACHEPREFIX` to this checkout’s
 uses a fresh temporary directory for test imports. Your shell
 keeps its original setting even if a test fails.
 
+## Verify manifests
+
+Run this command **alone**, without directories or other flags,
+after adding, moving or renaming tests.
+
+```sh
+./bin/run-tests --verify
+```
+
+It checks component, runner and scenario manifests against the
+files in your checkout. It reads scenario source without
+importing or executing test code. It never probes host resources,
+starts a guest or changes test outputs, including the last report.
+
+- **Exit 0.** Look for the number of verified manifests and
+  `No tests ran.`
+- **Exit 1.** Check the paths in the diagnostic. Add missing
+  declarations, remove stale entries or correct invalid inputs.
+  Finding no manifests also fails. Run `--verify` again.
+- **Exit 2.** Check the arguments. You can’t scope `--verify`
+  to one directory.
+
+> *Does successful verification mean my scenarios will run?*
+
+No. Verification checks methods defined directly on top-level
+classes. Inheritance or a custom loader can change which cases
+Python loads. An explicit `--scenarios` run compares the loaded
+cases with the manifest before running that file. A mismatch
+fails the check. You still need the [lab prerequisites][lab].
+
+## Write a manifest
+
+Create one `manifest.json` in **each directory that directly
+contains** `test_*.py` files, including new test directories.
+List each file once by filename under `files`. A parent manifest
+doesn’t cover subdirectories. Remove the manifest when you move
+the last test out. Leave helper-only directories without one.
+
+The runner checks the selected manifests before importing tests.
+The manifest and test source are automatic inputs. Use `inputs`
+for additional files, one path per file from the repository root.
+Use regular files without links. Avoid duplicates, directories,
+globs, `./`, `..` and private files. The only allowed hidden paths
+are `.config/ai-rulez/config.toml`, `.config/mise.toml` and
+`.config/mise.lock`.
+
+### For example
+
+#### Components and runner self-tests
+
+Suppose your directory has two test files and only the launcher
+tests need `bin/run-tests`. Declare the files once, regardless
+of how many test methods they contain. Use `{}` when there are
+no additional inputs or settings.
+
+```json
+{
+  "files": {
+    "test_launch.py": {
+      "inputs": ["bin/run-tests"]
+    },
+    "test_command.py": {}
+  }
+}
+```
+
+#### Scenarios
+
+List **every scenario test method** under `cases` using
+`ClassName.test_method`. Each case inherits the file settings.
+Case inputs extend the file inputs. A case can override either
+resource estimate.
+
+Use whole MiB. Each case must have a positive `memory_mib`
+after overrides. `storage_mib` defaults to 0 and cannot be
+negative. These are estimates. The runner doesn’t check available
+RAM or storage before starting a scenario yet.
+
+The lab currently estimates **512 MiB of RAM and 8 MiB of
+storage** for each of its eight cases. Suppose only the extra
+link case needs 1024 MiB of RAM. Here’s how you’d change
+`tests/scenarios/tools/lab/manifest.json`.
+
+```json
+{
+  "files": {
+    "test_isolation.py": {
+      "inputs": ["tests/scenarios/tools/lab/lifetime.py"],
+      "memory_mib": 512,
+      "storage_mib": 8,
+      "cases": {
+        "IsolationTests.test_normal_shutdown": {},
+        "IsolationTests.test_extra_link": {"memory_mib": 1024},
+        "IsolationTests.test_swapped_handles": {},
+        "IsolationTests.test_interrupted_creation": {},
+        "IsolationTests.test_interrupted_before_boot": {},
+        "IsolationTests.test_interrupted_guest": {},
+        "IsolationTests.test_stalled_launcher": {},
+        "IsolationTests.test_cleanup_failure": {}
+      }
+    }
+  }
+}
+```
+
 ## Read the results
 
 Look for **Component tests**, **Scenario tests** or
@@ -75,8 +188,8 @@ too. A successful preview can show simulated failures and even
 
 | Exit status | Meaning |
 | --- | --- |
-| `0` | Successful run, preview or help request |
-| `1` | Failed run, empty selection or error saving the report |
+| `0` | Successful verification, run, preview or help request |
+| `1` | Failed check, empty selection or error saving the report |
 | `2` | Invalid arguments or directories. No tests ran. |
 
 One invalid directory stops the whole selection. Component and
@@ -186,7 +299,20 @@ class ReportTests(Scenario):
             self.assertEqual(0, len(results))
 ```
 
-Run `./bin/run-tests tests/components/tools/reports` from the root
+Save this as `tests/components/tools/reports/manifest.json`.
+The test uses the runner’s step helper but runs as a component,
+so you only need the filename.
+
+```json
+{
+  "files": {
+    "test_empty.py": {}
+  }
+}
+```
+
+From the root, run `./bin/run-tests --verify` first. Once it
+passes, run `./bin/run-tests tests/components/tools/reports`
 or `../bin/run-tests tests/components/tools/reports` from `tests/`.
 Look for `tools/reports - Empty report - Contains no results`
 with both steps marked `OK`.
@@ -207,6 +333,7 @@ PYTHONPATH=tools/test-runner python3 -B -m shell.cli
 Run `./bin/run-tests --self-test` to check that the files
 match the command definitions.
 
+[component-example]: #components-and-runner-self-tests
 [update]: #update-the-manual-and-completions
 [launcher]: ../../../../bin/run-tests
 [lab]: ../../../../tools/lab/README.md
