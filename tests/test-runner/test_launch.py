@@ -322,6 +322,56 @@ Path("test-cache").write_text(sys.pycache_prefix)
         self.assertIn("OSError: Absent", report)
         self.assertIn("ERROR", report)
 
+    def test_skipped_scenario_is_an_error(self):
+        """Skipped scenario - Fails the step and the run"""
+        source = GUARDED_TEST + '            self.skipTest("Absent")'
+        self.write("tests/scenarios/test_lab.py", source)
+        self.write("tests/scenarios/test_ready.py", PASSING_TEST)
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertRegex(run.stderr, r"Errors: +1\n")
+        self.assertRegex(run.stderr, r"Skipped: +0\n")
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("Absent", report)
+        self.assertIn("test_ready.py  PASS", run.stdout)
+        self.assertIn("Start synthetic lab  ERROR", run.stdout)
+
+    def test_skipped_scenario_module_is_an_error(self):
+        """Skipped module - A passing sibling cannot hide it"""
+        source = 'import unittest\nraise unittest.SkipTest("Absent")'
+        self.write("tests/scenarios/test_lab.py", source)
+        self.write("tests/scenarios/test_ready.py", PASSING_TEST)
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_lab.py  ERROR", run.stdout)
+        self.assertIn("test_ready.py  PASS", run.stdout)
+        self.assertIn("Absent", self.report.read_text("utf-8"))
+        self.assertRegex(run.stderr, r"Errors outside tests: +1\n")
+
+    def test_hard_linked_scenarios_are_rejected_before_import(self):
+        """Two names for one scenario - Neither gets imported"""
+        source = 'from pathlib import Path\n'
+        source += 'Path("imported").touch()\n'
+        source += PASSING_TEST
+        self.write("tests/scenarios/lab/test_lab.py", source)
+        scenarios = self.project / "tests/scenarios"
+        try:
+            os.link(
+                scenarios / "lab/test_lab.py",
+                scenarios / "test_alias.py",
+            )
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn("test_lab.py  ERROR", run.stdout)
+        self.assertIn("test_alias.py  ERROR", run.stdout)
+        self.assertIn("hard link", self.report.read_text("utf-8"))
+
     def test_scenario_mode_never_falls_back_to_project_tests(self):
         """Missing or empty scenarios - Fails and names the root"""
         self.write("tests/home/test_trap.py", IMPORT_TRAP)
@@ -347,6 +397,7 @@ Path("test-cache").write_text(sys.pycache_prefix)
         for arguments in ([], ["--self-test"]):
             with self.subTest(arguments=arguments):
                 run = self.run_tests(*arguments)
+                self.assertEqual(0, run.returncode, run.stderr)
                 self.assertIn("SKIP", run.stderr)
                 self.assertFalse((self.project / "started").exists())
 

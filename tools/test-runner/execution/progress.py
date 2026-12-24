@@ -1,3 +1,4 @@
+import unittest
 from time import monotonic
 
 from results.python_results import PythonResults
@@ -61,6 +62,14 @@ class LiveResults(PythonResults):
     def startTest(self, test):
         super().startTest(test)
         self.progress.start_test(self.active_title)
+
+    def addSkip(self, test, reason):
+        if not self.scenarios_enabled:
+            return super().addSkip(test, reason)
+
+        # An explicit scenario run requires every selected check.
+        error = unittest.SkipTest(reason)
+        self.addError(test, (unittest.SkipTest, error, None))
 
     def stopTest(self, test):
         super().stopTest(test)

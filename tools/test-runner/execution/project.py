@@ -20,13 +20,15 @@ from shell.cli import print_empty_selection, print_problem
 
 
 @contextmanager
-def capture_errors(path, result):
+def capture_errors(path, result, *, scenarios):
     try:
         yield
-    except unittest.SkipTest as reason:
-        result.status = "SKIP"
-        result.messages.append(safe_message(reason))
-    except (Exception, SystemExit):
+    except (Exception, SystemExit) as reason:
+        if isinstance(reason, unittest.SkipTest) and not scenarios:
+            result.status = "SKIP"
+            result.messages.append(safe_message(reason))
+            return
+
         # A broken suite must not prevent the next one running.
         result.status = "ERROR"
         error = describe_error(sys.exc_info(), source=path)
@@ -46,7 +48,9 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
         print_problem(f"No tests ran.\n{error}")
         return 2
 
-    results, suites, total = load_project(selection)
+    results, suites, total = load_project(
+        selection, scenarios=scenarios
+    )
     progress = Progress(total, LiveDisplay("Infrastructure tests"))
     for path, result in results.items():
         report_issue(progress, path, result)
@@ -86,7 +90,7 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
     return 1 if status in UNSUCCESSFUL else 0
 
 
-def load_project(selection):
+def load_project(selection, *, scenarios):
     results = {}
     for path, message in selection.errors.items():
         results[path] = ResultItem(
@@ -101,7 +105,7 @@ def load_project(selection):
     for path in selection.files:
         result = ResultItem(label=path.name)
         results[path] = result
-        with capture_errors(path, result):
+        with capture_errors(path, result, scenarios=scenarios):
             suite = load_suite(path)
             total += suite.countTestCases()
             suites[path] = suite
@@ -121,7 +125,7 @@ def execute(suites, results, progress, *, scenarios):
         outcomes = LiveResults(progress, scenarios=scenarios)
         result = results[path]
         result.children = outcomes.items
-        with capture_errors(path, result):
+        with capture_errors(path, result, scenarios=scenarios):
             suite.run(result=outcomes)
         report_issue(progress, path, result)
         if not outcomes.wasSuccessful():

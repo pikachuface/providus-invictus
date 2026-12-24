@@ -122,10 +122,12 @@ class PythonResults(unittest.TestResult):
 
     @staticmethod
     def take_step(pending, error, status):
+        # unittest forwards only the reason for a skipped check.
+        skip = (
+            status == "SKIP" or isinstance(error, unittest.SkipTest)
+        )
         for index, (item, cause) in enumerate(pending):
-            skipped = status == "SKIP" and isinstance(
-                cause, unittest.SkipTest
-            )
+            skipped = skip and isinstance(cause, unittest.SkipTest)
             if cause is error or skipped:
                 pending.pop(index)
                 return item

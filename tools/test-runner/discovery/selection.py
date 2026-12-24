@@ -91,6 +91,11 @@ def find_tests(
             continue
 
         try:
+            if (
+                path.is_relative_to(SCENARIOS)
+                and path.stat().st_nlink > 1
+            ):
+                raise ValueError("Use a file without hard links.")
             if links_to_excluded_file(path, excluded):
                 continue
             # PathFinder treats dots as package separators.
