@@ -6,8 +6,10 @@ from threading import Lock
 from time import monotonic
 
 from .supervisor import (
+    CANCELLATIONS,
     CLOSE_SECONDS,
     REAP_SECONDS,
+    REFUSALS,
     REFUSAL_EXIT_CODE,
     RUN_SECONDS,
     Result,
@@ -41,8 +43,13 @@ def run(start_relay, start_supervisor, drive):
     except BaseException as original:
         try:
             _finish(relay, supervisor, deadline)
-        except BaseException as cleanup:
-            raise original from cleanup
+        except Exception as cleanup:
+            if not isinstance(original, Exception):
+                raise original from cleanup
+            # The runner reports only the outer exception message.
+            raise RuntimeError(
+                f"{original}\nLab shutdown failed. {cleanup}"
+            ) from original
         raise
     return _finish(relay, supervisor, deadline)
 
@@ -92,9 +99,18 @@ def _completion(supervisor, deadline):
     return read_result(evidence)
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise RuntimeError("Duplicate supervisor result field")
+    return fields
+
+
 def read_result(evidence):
     try:
-        fields = json.loads(evidence)
+        fields = json.loads(
+            evidence, object_pairs_hook=_unique_fields
+        )
     except ValueError as error:
         raise RuntimeError("Missing or malformed evidence") from error
     expected = vars(Result()).keys()
@@ -124,15 +140,16 @@ def read_result(evidence):
 def _consistent_exit(result):
     if type(result.exit_code) is not int:
         return False
-    if result.reason in ("refused swap", "refused extra-link"):
+    cancelled = result.reason in CANCELLATIONS
+    if result.last in REFUSALS:
         return (
-            result.last == result.reason
-            and result.exit_code == REFUSAL_EXIT_CODE
+            result.exit_code == REFUSAL_EXIT_CODE
+            and (cancelled or result.reason == result.last)
         )
     if result.exit_code != 0:
         return False
     if result.reason == "stop":
         return result.last == "ready"
-    if result.reason in ("deadline", "launcher lost"):
+    if cancelled:
         return result.last in ("creating", "verified", "ready")
     return False

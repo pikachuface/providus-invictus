@@ -77,6 +77,7 @@ def rehearse(
     scenario, *, fault="", interrupt="", stall=False,
 ):
     scenario.require_scenarios()
+    killed_relay = None
     with ExitStack() as stack:
         reader, writer = os.pipe()
         stack.callback(os.close, reader)
@@ -100,6 +101,7 @@ def rehearse(
                 return max(0, deadline - monotonic())
 
             def checkpoint(name):
+                nonlocal killed_relay
                 readers = [reader, supervisor.stderr]
                 ready, _, _ = select(readers, [], [], remaining())
                 if reader not in ready:
@@ -110,6 +112,7 @@ def rehearse(
                     raise RuntimeError(f"Expected {name}")
                 if interrupt == name:
                     relay.kill()
+                    killed_relay = relay
                     return False
                 return True
 
@@ -119,11 +122,14 @@ def rehearse(
             select([supervisor.stderr], [], [], remaining())
             if stall and relay.poll() is not None:
                 raise RuntimeError("Stalled launcher relay exited")
-            if interrupt and relay.poll() != -signal.SIGKILL:
-                raise RuntimeError("Missing launcher relay kill")
 
         started = monotonic()
         result = lifetime.run(start_relay, start_supervisor, drive)
+        if interrupt and (
+            killed_relay is None
+            or killed_relay.returncode != -signal.SIGKILL
+        ):
+            raise RuntimeError("Missing launcher relay kill")
         if stall and monotonic() - started < RUN_SECONDS:
             raise RuntimeError("Premature deadline")
         return result
@@ -145,7 +151,8 @@ def exchange(checkpoint, requests, progress, fault, stall):
 
 
 def fill_pipe(writer):
-    os.set_blocking(writer, False)
+    if os.get_blocking(writer):
+        raise AssertionError("Supervisor progress pipe is blocking")
     try:
         # No reader drains this pipe until the supervisor exits.
         while True:

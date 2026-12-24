@@ -1,11 +1,14 @@
+import json
 import os
 import signal
 import subprocess
 import sys
 import unittest
+from dataclasses import asdict
 from unittest.mock import patch
 
 from tools.lab.execution import supervisor
+from tools.lab.execution.lifetime import read_result
 
 
 PYTHON = [sys.executable, "-I", "-B", "-S", "-c"]
@@ -161,6 +164,61 @@ print('fied', flush=True)
         self.assertFalse(result.error)
         self.assertFalse(result.cleanup_error)
         self.assertEqual(result.disposal, "confirmed")
+
+    def test_ready_after_deadline_only_confirms_disposal(self):
+        late = VERIFIED + """
+assert sys.stdin.readline() == 'boot\\n'
+assert sys.stdin.read() == ''
+print('ready', flush=True)
+"""
+        with patch.object(supervisor, "RUN_SECONDS", 0.5):
+            result = self.exercise(WORKER + late + CLOSED)
+
+        self.assertEqual(result.reason, "deadline")
+        self.assertEqual(result.last, "verified")
+        self.assertEqual(result.disposal, "confirmed")
+        self.assertFalse(result.cleanup_error)
+
+    def test_cancellation_finishes_only_the_pending_refusal(self):
+        lost = "assert input() == 'creating'\nprint('continue')"
+        wait = WORKER + "assert sys.stdin.read() == ''\n"
+        for fault in ("swap", "extra-link"):
+            with self.subTest(fault=fault):
+                event = f"refused {fault}"
+                source = wait + f"print('{event}')\nsys.exit(1)"
+
+                result = self.exercise(source, fault, lost)
+                self.assertEqual(result.reason, "launcher lost")
+                self.assertEqual(result.last, event)
+                self.assertEqual(result.disposal, "confirmed")
+                evidence = json.dumps(asdict(result))
+                self.assertEqual(read_result(evidence), result)
+
+    def test_deadline_during_refusal(self):
+        source = WORKER + "assert sys.stdin.read() == ''\n"
+        source += "print('refused swap')\nsys.exit(1)"
+        with patch.object(supervisor, "RUN_SECONDS", 0.5):
+            result = self.exercise(source, "swap")
+
+        self.assertEqual(result.reason, "deadline")
+        self.assertEqual(result.last, "refused swap")
+        self.assertEqual(result.disposal, "confirmed")
+
+    def test_cancellation_rejects_bad_refusal_evidence(self):
+        lost = "assert input() == 'creating'\nprint('continue')"
+        wait = WORKER + "assert sys.stdin.read() == ''\n"
+        for output, code in (
+            ("refused extra-link", 1),
+            ("refused swap\nclosed", 1),
+            ("refused swap", 0),
+            ("refused swap", 137),
+        ):
+            with self.subTest(output=output, code=code):
+                source = wait + f"print({output!r})\nsys.exit({code})"
+
+                result = self.exercise(source, "swap", lost)
+                self.assertEqual(result.reason, "launcher lost")
+                self.assertEqual(result.disposal, "unconfirmed")
 
     def test_unrequested_ready_during_cancellation(self):
         lost = LAUNCHER.replace("print('boot', flush=True)", "break")

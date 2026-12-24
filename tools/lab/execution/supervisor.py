@@ -16,6 +16,8 @@ REAP_SECONDS = 2
 MAX_LINE = 64
 MAX_DIAGNOSTIC = 1024
 REFUSAL_EXIT_CODE = 1
+REFUSALS = ("refused swap", "refused extra-link")
+CANCELLATIONS = ("launcher lost", "deadline")
 
 
 @dataclass
@@ -146,6 +148,9 @@ def _monitor(
             raise ValueError("Worker stopped before completion")
         if pending.event is None:
             raise ValueError(f"Unexpected output after {result.last}")
+        if monotonic() >= deadline:
+            line.extend(byte)
+            return "deadline"
         if byte != b"\n":
             line.extend(byte)
             if len(line) > MAX_LINE:
@@ -205,16 +210,28 @@ def _read_to_eof(stream):
 
 
 def _verify_cleanup(result, output, pending):
-    if result.reason.startswith("refused "):
+    cancelled = result.reason in CANCELLATIONS
+    if cancelled and pending in REFUSALS:
+        if (
+            result.exit_code != REFUSAL_EXIT_CODE
+            or output != f"{pending}\n".encode("ascii")
+            or result.error
+        ):
+            raise ValueError(f"Expected {pending} and exit one")
+        result.last = pending
+    elif result.reason in REFUSALS:
         if result.exit_code != REFUSAL_EXIT_CODE or output:
             result.error += " Invalid refusal exit or output"
             return
     elif result.exit_code != 0:
         raise ValueError("Expected closed and exit zero")
-    elif result.reason in ("launcher lost", "deadline") and pending:
+    elif cancelled and pending:
         if output != f"{pending}\nclosed\n".encode("ascii"):
             raise ValueError(f"Expected {pending} then closed")
-        result.last = pending
+        # A late ready confirms shutdown but cannot prove the guest
+        # was live before cancellation.
+        if pending != "ready":
+            result.last = pending
     elif output != b"closed\n":
         raise ValueError("Expected closed and exit zero")
 

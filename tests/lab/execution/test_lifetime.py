@@ -58,13 +58,13 @@ class LifetimeTests(unittest.TestCase):
         )
         self.evidence = json.dumps({**asdict(result), **changes})
         drive = Mock(side_effect=original)
-        with self.assertRaises(type(original)) as caught:
+        expected = (type(original), RuntimeError)
+        with self.assertRaises(expected) as caught:
             lifetime.run(self.launch, self.monitor, drive)
 
-        self.assertIs(caught.exception, original)
         self.assertEqual(self.launcher.returncode, 0)
         self.assertEqual(self.supervisor.returncode, 0)
-        return caught.exception.__cause__
+        return caught.exception
 
     def test_interrupt_reaps_both_children_and_allows_restart(self):
         sentinel = child(WAIT, stdin=subprocess.PIPE)
@@ -73,7 +73,8 @@ class LifetimeTests(unittest.TestCase):
                 for error in (KeyboardInterrupt(), ValueError()):
                     with self.subTest(last=last, error=type(error)):
                         failure = self.interrupt(error, last=last)
-                        self.assertIsNone(failure)
+                        self.assertIs(failure, error)
+                        self.assertIsNone(failure.__cause__)
                         self.assertIsNone(sentinel.poll())
         finally:
             lifetime.close_launcher(sentinel)
@@ -86,18 +87,46 @@ class LifetimeTests(unittest.TestCase):
         self.assertEqual(self.starts, 1)
 
     def test_missing_exit_after_creation_blocks_retries(self):
-        failure = self.interrupt(KeyboardInterrupt(), exit_code=None)
+        original = KeyboardInterrupt()
+        failure = self.interrupt(original, exit_code=None)
 
-        self.assertIsInstance(failure, RuntimeError)
+        self.assertIs(failure, original)
+        self.assertIsInstance(failure.__cause__, RuntimeError)
         self.assert_blocked()
 
     def test_cleanup_error_preserves_checkpoint_error(self):
         failure = self.interrupt(
-            ValueError("checkpoint failed"),
+            RuntimeError("Expected verified"),
             cleanup_error="worker still running",
         )
 
+        self.assertIn("Expected verified", str(failure))
         self.assertIn("worker still running", str(failure))
+        self.assert_blocked()
+
+    def test_bad_evidence_and_checkpoint_both_reach_the_report(self):
+        self.evidence = "malformed"
+        drive = Mock(side_effect=RuntimeError("Expected verified"))
+
+        with self.assertRaises(RuntimeError) as caught:
+            lifetime.run(self.launch, self.monitor, drive)
+
+        self.assertIn("Expected verified", str(caught.exception))
+        self.assertIn("malformed evidence", str(caught.exception))
+        self.assert_blocked()
+
+    def test_duplicate_field_cannot_hide_a_cleanup_error(self):
+        result = Result(
+            last="ready",
+            reason="stop",
+            exit_code=0,
+            disposal="confirmed",
+        )
+        duplicate = '{"cleanup_error":"worker alive",'
+        self.evidence = duplicate + json.dumps(asdict(result))[1:]
+
+        with self.assertRaisesRegex(RuntimeError, "Duplicate"):
+            lifetime.run(self.launch, self.monitor, Mock())
         self.assert_blocked()
 
     def test_malformed_evidence_blocks_retries(self):
@@ -139,4 +168,5 @@ class LifetimeTests(unittest.TestCase):
         )
 
         self.assertIn("missing prerequisite", str(failure))
-        self.assertIsNone(self.interrupt(KeyboardInterrupt()))
+        original = KeyboardInterrupt()
+        self.assertIs(self.interrupt(original), original)
