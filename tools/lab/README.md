@@ -38,6 +38,10 @@ the cached report.
   every scenario in the checkout. Keep component and scenario
   paths in [separate commands][scope].
 
+The [lab manifest][manifest] estimates **512 MiB of RAM and
+8 MiB of scratch space** per diskless case. Check the runner’s
+[resource limits and choices][resources] before starting.
+
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
 - Permission to create user, PID, mount and network namespaces
@@ -56,9 +60,10 @@ or `sudo`.
 Check the overall result first. If [inputs changed during the
 run][inputs], the result is incomplete even if every guest shut
 down cleanly. Find [the isolation tests][cases] in the report
-and check that the cases passed and their steps ran. With
-`--scenarios` the runner reports skips as errors. A blocked step
-leaves its behaviour unverified.
+and check that the cases passed and their steps ran. A skip
+during execution gives `ERROR`. Choosing to skip cases during
+preflight gives `INCOMPLETE`. Both exit with status `1`.
+A blocked step leaves its behaviour unverified.
 
 - **Wiring.** Each of ports 2, 3 and 4 gets one temporary
   virtual Ethernet link (TAP) in its own network namespace.
@@ -130,6 +135,9 @@ Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
 [report]: ../../documents/knowledge/guides/development/test-runner.md
+[resources]:
+  ../../documents/knowledge/guides/development/test-runner.md#check-scenario-resources
+[manifest]: ../../tests/scenarios/tools/lab/manifest.json
 [history]:
   ../../documents/knowledge/guides/development/test-runner.md#find-a-saved-run
 [inputs]:

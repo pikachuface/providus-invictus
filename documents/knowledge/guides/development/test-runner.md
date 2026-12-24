@@ -7,6 +7,7 @@ Choose a suite and check which tests ran in your checkout.
 
 - [Choose what to run](#choose-what-to-run)
   - [Select scenario directories](#select-scenario-directories)
+  - [Check scenario resources](#check-scenario-resources)
 - [Verify manifests](#verify-manifests)
 - [Write a manifest](#write-a-manifest)
   - [Components and runner self-tests][component-example]
@@ -70,11 +71,11 @@ keeps its original setting even if a test fails.
 
 Put **`--scenarios` first**. A scenario run replaces the project
 report and can start a [diskless KVM guest][lab]. The runner
-downloads nothing. Missing prerequisites and skips count as
-`ERROR` and give exit status `1`.
+downloads nothing. Missing prerequisites and skips during
+scenario execution count as `ERROR` and give exit status `1`.
 
-Use `--scenarios [DIRECTORY ...]`. With no directories, all
-scenarios run. To narrow the selection, pass one or more local
+Use `--scenarios [DIRECTORY ...]`. With no directories, the
+runner selects all scenarios. To narrow the selection, pass
 directories under [`tests/scenarios/`][scenarios]. Overlapping
 paths run each test once. This runs only the lab scenarios.
 
@@ -96,6 +97,45 @@ same. Use `--self-test` for that suite.
   Mixing component and scenario paths also stops the command
   **before test imports**, even without `--scenarios`. Run the
   two suites separately.
+
+### Check scenario resources
+
+Before importing scenario tests, the runner compares each case’s
+[estimates](#scenarios) with the same [Linux readings][capacity].
+Cases run one at a time. The check neither reserves resources
+nor guarantees they’ll still be available when a case starts.
+
+- **RAM** starts at `MemAvailable` minus 256 MiB of headroom.
+  The runner caps this at the smallest remaining memory allowance
+  in its cgroup and visible ancestors. On cgroup v2 it considers
+  both `memory.high` and `memory.max`.
+- **Storage** uses space available to you on the filesystem
+  holding `.cache/test-runner/`. Allow 1 MiB there for staging
+  and 1 MiB on the filesystem holding `.local/test-results/` for
+  history. On a shared filesystem, an 8 MiB case needs at least
+  **10 MiB free**. The runner also checks free inodes where
+  reported.
+
+If a case won’t fit, look for its name and the shortfall, such
+as `NOT ENOUGH RAM (required 512 MiB, available 384 MiB)`.
+When standard input and standard error are both terminals,
+the runner [offers these choices][preflight].
+
+- **`recheck`** measures again for the whole selection after
+  you free resources.
+- **`skip`** omits **all listed cases** and runs any that fit.
+  This choice requires known capacity and enough space and
+  inodes for both reports.
+- **`stop`** ends the run before importing scenarios. Pressing
+  Enter or closing the input does the same.
+
+If either stream is redirected, the runner stops on a preflight
+problem without prompting or automatically skipping cases.
+
+Stopping or skipping here gives **`INCOMPLETE` and exit `1`**,
+even if every case that ran passed. For each case you skip,
+the report shows `SKIPPED BY USER` and the required and
+available amounts.
 
 ## Verify manifests
 
@@ -172,13 +212,19 @@ resource estimate.
 
 Use whole MiB. Each case must have a positive `memory_mib`
 after overrides. `storage_mib` defaults to 0 and cannot be
-negative. These are estimates. The runner doesn’t check available
-RAM or storage before starting a scenario yet.
+negative. Estimate peak use across the whole process tree for
+the [resource check](#check-scenario-resources).
+
+If you skip every case in a file, the runner leaves it
+unimported. To run a subset, it checks the full suite against
+the manifest before [filtering cases][suites]. Only standard
+`unittest.TestSuite` trees support a subset. Custom suites
+can still run in full.
 
 The lab currently estimates **512 MiB of RAM and 8 MiB of
 storage** for each of its eight cases. Suppose only the extra
 link case needs 1024 MiB of RAM. Here’s how you’d change
-`tests/scenarios/tools/lab/manifest.json`.
+[`tests/scenarios/tools/lab/manifest.json`][lab-manifest].
 
 ```json
 {
@@ -212,7 +258,7 @@ too. A successful preview can show simulated failures and even
 | Exit status | Meaning |
 | --- | --- |
 | `0` | Successful verification, run, preview or help request |
-| `1` | Failed check, lock conflict, empty run or report error |
+| `1` | Failed, incomplete or empty run, lock or report error |
 | `2` | Invalid arguments or directories. No tests ran. |
 
 Component and scenario runs share `.cache/test-runner/overview.md`.
@@ -259,8 +305,10 @@ The [runner][history] stages the hashes before test imports in
 `.cache/test-runner/runs/<id>/inputs.lock`. It publishes all
 three files together, then updates the cached report.
 
-- **Failed tests** still get an archive. A run invalidated by
-  changed inputs is saved as `INCOMPLETE` if publication succeeds.
+- **Failed tests** still get an archive. Changed inputs, a
+  preflight stop or an explicit resource skip give `INCOMPLETE`.
+  See `user_skips` in `results.json` for the cases you skipped
+  and why.
 - **Interruption before publication** can leave staged files
   or a hidden temporary directory under `.local/test-results/`.
   Ignore those partial copies. A selection with no planned
@@ -499,6 +547,10 @@ match the command definitions.
 [update]: #update-the-manual-and-completions
 [launcher]: ../../../../bin/run-tests
 [lab]: ../../../../tools/lab/README.md
+[lab-manifest]: ../../../../tests/scenarios/tools/lab/manifest.json
+[capacity]: ../../../../tools/test-runner/execution/linux_capacity.py
+[preflight]: ../../../../tools/test-runner/execution/capacity.py
+[suites]: ../../../../tools/test-runner/discovery/suites.py
 [cleanup]: ../../../../tools/lab/README.md#trace-cleanup
 [locks]: ../../../../tools/test-runner/execution/locks.py
 [history]: ../../../../tools/test-runner/reporting/history.py

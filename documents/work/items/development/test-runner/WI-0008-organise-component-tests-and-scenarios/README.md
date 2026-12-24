@@ -12,6 +12,7 @@ that can start guests or need extra resources.
 
 - [Why separate the suites?](#why-separate-the-suites)
 - [Current change](#current-change)
+- [Run history checks](#run-history-checks)
 - [Input change checks](#input-change-checks)
 - [Execution lock checks](#execution-lock-checks)
 - [Scenario directory checks](#scenario-directory-checks)
@@ -40,17 +41,30 @@ fails to load.
 
 ## Current change
 
-**[Keep local run history][history]** so you can compare a retry
-with the failed run after the cached report changes.
+**[Check scenario resources][resources]** before importing tests
+so you can free resources, skip affected cases or stop the run.
 
-- [ ] Finish two runs and interrupt a third before publication.
-  Check that both archives survive and the third stays unpublished.
-- [ ] Repeat the same selection in a different order. Check that
-  the comparison uses the latest valid completed match, skipping
-  damaged, incomplete and unrelated runs.
-- [ ] Make the cache update fail after publication. Expect exit 1
-  and a readable archive. Check that verification, previews and
-  runner self-tests leave history untouched.
+- [ ] Simulate RAM and storage shortages, including a tighter
+  cgroup limit. Free resources and recheck. Confirm that stopping
+  or running unattended during a shortage prevents imports.
+- [ ] Check that unknown capacity or insufficient report space
+  rules out skipping. Test shared and separate filesystems.
+- [ ] Skip the listed cases. Check that only the cases that fit
+  run and that custom suites reject partial selection. Confirm
+  the report gives required and available amounts and that
+  stopping or skipping gives `INCOMPLETE` and exit `1`.
+
+## Run history checks
+
+**[PR #53][archives] passed 248/248 runner self-tests and 169/169
+component tests**. All 16 manifests verified and all 8 diskless
+KVM scenarios passed.
+
+- [x] An interruption during staging left published [run
+  history][history] intact. A retry skipped an invalidated run
+  when comparing results.
+- [x] Review rechecked damaged metadata, symlink redirection,
+  permissions and cache update failure.
 
 ## Input change checks
 
@@ -160,15 +174,9 @@ new runner capabilities so a new test couldn’t hide a missing one.
 
 ## Planned changes
 
-Each step below gets a separate PR after local run history.
-Keep scenario opt-in and independent runner self-tests throughout.
+Keep scenario opt-in and independent runner self-tests when
+adding scheduling in a separate PR after resource checks.
 
-- [ ] **Resource preflight and explicit skips.** Compare each
-  scenario’s RAM and storage requests with available resources
-  before starting. Simulate a shortfall for each resource.
-  Offer to stop or skip the affected cases. Check that a user
-  skip records the reason, required and available amounts.
-  Never count it as a pass or silently skip a case.
 - [ ] **Bounded scheduling.** Run independent scenarios together
   when they fit. Give two small cases enough room to overlap
   and a larger one enough to run alone. Check that it waits,
@@ -197,7 +205,10 @@ nothing about that assertion.
 [directories]: https://github.com/pikachuface/magnum-opus/pull/50
 [ownership]: https://github.com/pikachuface/magnum-opus/pull/51
 [hashes]: https://github.com/pikachuface/magnum-opus/pull/52
+[archives]: https://github.com/pikachuface/magnum-opus/pull/53
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[resources]:
+  ../../../../../knowledge/guides/development/test-runner.md#check-scenario-resources
 [history]:
   ../../../../../knowledge/guides/development/test-runner.md#find-a-saved-run
 [inputs]:
