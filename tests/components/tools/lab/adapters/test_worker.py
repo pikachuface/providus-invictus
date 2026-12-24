@@ -13,6 +13,7 @@ from tools.lab.models import chr_interfaces
 
 
 MARKER = "0123456789abcdef"
+SPARE_BYTES = 1024
 CHR_PROMPT = b"MikroTik 7.24.8 (long-term)\r\r\nCHR Login: "
 
 
@@ -483,7 +484,6 @@ class WorkerDialogueTests(ChrFixture):
         with redirect_stderr(io.StringIO()) as errors:
             with self.assertRaises(ValueError) as error:
                 worker.run(MARKER, "", "authenticated")
-
         self.assertEqual(str(error.exception), expected)
         self.assertEqual(self.output.getvalue(), "verified\n")
         self.assertEqual(errors.getvalue(), "")
@@ -499,13 +499,13 @@ class WorkerDialogueTests(ChrFixture):
 
         self.check_serial_failure(script, self.SERIAL_EOF)
 
-    def test_extra_byte_after_wrong_marker_blocks_confirmation(self):
+    def test_wrong_marker_then_overflow_blocks_confirmation(self):
         steps = test_chr_console.login(b"fedcba9876543210")
         script = test_chr_console.Dialogue(steps, trailing_read=b"x")
-        replies = sum(len(reply) for _, reply in steps)
-        allowance = len(self.BANNER) + replies
+        reply_bytes = sum(len(reply) for _, reply in steps)
+        limit_bytes = len(self.BANNER) + reply_bytes
 
-        with patch.object(worker, "SERIAL_LIMIT_BYTES", allowance):
+        with patch.object(worker, "SERIAL_LIMIT_BYTES", limit_bytes):
             self.check_serial_failure(
                 script, "CHR serial output limit exceeded."
             )
@@ -635,13 +635,15 @@ class ChrTests(ChrFixture):
 
 
 class ConsoleTests(ChrFixture):
+    EXPECTED_LIMIT_BYTES = 64 * 1024
+
     def setUp(self):
         super().setUp()
         self.addresses = chr_interfaces.addresses(MARKER)
         self.verify = self.stack.enter_context(
             patch.object(chr_console, "verify")
         )
-        self.verify.return_value = ("identified", 1024)
+        self.verify.return_value = ("identified", SPARE_BYTES)
 
     def assert_disposed(self):
         self.guest.stdin.close.assert_called_once()
@@ -653,16 +655,15 @@ class ConsoleTests(ChrFixture):
     def test_authentication_gets_remaining_bytes_after_prompt(self):
         banner = b"private\x1bc" + CHR_PROMPT
         self.console([banner[:-1], banner[-1:]])
-        self.verify.return_value = ("authenticated", 1024)
+        self.verify.return_value = ("authenticated", SPARE_BYTES)
 
         code = worker.run(MARKER, "", "authenticated")
-
         self.assertEqual(code, 0)
         expected = "verified\nauthenticated\nclosed\n"
         self.assertEqual(self.output.getvalue(), expected)
         self.verify.assert_called_once_with(
             self.guest, MARKER, self.addresses, "authenticated",
-            64 * 1024 - len(banner),
+            self.EXPECTED_LIMIT_BYTES - len(banner),
         )
         self.assertEqual(
             self.launch.call_args.kwargs["stdin"], subprocess.PIPE
@@ -673,13 +674,12 @@ class ConsoleTests(ChrFixture):
         self.console([CHR_PROMPT])
 
         code = worker.run(MARKER, "", "identified")
-
         self.assertEqual(code, 0)
         expected = "verified\nidentified\nclosed\n"
         self.assertEqual(self.output.getvalue(), expected)
         self.verify.assert_called_once_with(
             self.guest, MARKER, self.addresses, "identified",
-            64 * 1024 - len(CHR_PROMPT),
+            self.EXPECTED_LIMIT_BYTES - len(CHR_PROMPT),
         )
 
         def device(role, port=None):
@@ -720,7 +720,6 @@ class ConsoleTests(ChrFixture):
         self.console([CHR_PROMPT, b"extra"])
 
         worker.run(MARKER, "", "identified")
-
         self.verify.assert_not_called()
         self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
         self.assert_disposed()
@@ -728,6 +727,7 @@ class ConsoleTests(ChrFixture):
     def test_missing_tap_role_stops_before_launch(self):
         self.console([])
         del self.addresses["port_3_personal_workstation"]
+
         with patch.object(
             chr_interfaces, "addresses", return_value=self.addresses
         ):
@@ -741,7 +741,6 @@ class ConsoleTests(ChrFixture):
         self.verify.return_value = None
 
         worker.run(MARKER, "", "authenticated")
-
         self.verify.assert_called_once()
         self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
         self.assert_disposed()
@@ -750,7 +749,6 @@ class ConsoleTests(ChrFixture):
         self.console([CHR_PROMPT], [], [self.source, self.serial])
 
         worker.run(MARKER, "", "identified")
-
         self.verify.assert_called_once()
         self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
         self.assert_disposed()
@@ -758,10 +756,9 @@ class ConsoleTests(ChrFixture):
     def test_rejection_reports_only_failure_then_disposal(self):
         self.console([CHR_PROMPT], [], [self.serial])
         self.serial.read.side_effect = [CHR_PROMPT, b"private"]
-        self.verify.return_value = ("console failed", 1024)
+        self.verify.return_value = ("console failed", SPARE_BYTES)
 
         code = worker.run(MARKER, "", "identified")
-
         self.assertEqual(code, 0)
         expected = "verified\nconsole failed\nclosed\n"
         self.assertEqual(self.output.getvalue(), expected)
@@ -770,17 +767,16 @@ class ConsoleTests(ChrFixture):
 
     def test_control_eof_wins_over_rejection(self):
         self.console([CHR_PROMPT], [], [self.source])
-        self.verify.return_value = ("console failed", 1024)
+        self.verify.return_value = ("console failed", SPARE_BYTES)
 
         worker.run(MARKER, "", "identified")
-
         self.verify.assert_called_once()
         self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
         self.assert_disposed()
 
     def test_rejection_with_bad_exit_never_confirms_disposal(self):
         self.console([CHR_PROMPT])
-        self.verify.return_value = ("console failed", 1024)
+        self.verify.return_value = ("console failed", SPARE_BYTES)
         self.guest.wait.return_value = 7
 
         with self.assertRaisesRegex(ValueError, "exit status"):
@@ -814,9 +810,10 @@ class ConsoleTests(ChrFixture):
 
         def proof(*args):
             self.guest.poll.return_value = 0
-            return "authenticated", 1024
+            return "authenticated", SPARE_BYTES
 
         self.verify.side_effect = proof
+
         with self.assertRaisesRegex(ValueError, "before shutdown"):
             worker.run(MARKER, "", "authenticated")
         self.assertEqual(self.output.getvalue(), "verified\n")

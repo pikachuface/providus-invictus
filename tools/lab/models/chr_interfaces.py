@@ -14,7 +14,8 @@ ROLES = (
     "port_8_work_laptop",
     "sfp_1_unused",
 )
-MARKER_OCTETS = 4
+MAC_FIRST_OCTET = "02"  # Locally administered unicast
+MAC_MARKER_OCTETS = 4
 FACTORY_NAMES = {f"ether{i}" for i in range(1, len(ROLES) + 1)}
 
 
@@ -24,14 +25,15 @@ def addresses(marker):
     ):
         raise ValueError("Invalid run marker.")
 
-    prefix = bytes.fromhex(marker)[:MARKER_OCTETS].hex(":").upper()
+    marker_bytes = bytes.fromhex(marker)[:MAC_MARKER_OCTETS]
+    prefix = MAC_FIRST_OCTET + ":" + marker_bytes.hex(":").upper()
     return {
-        role: f"02:{prefix}:{port:02X}"
-        for port, role in enumerate(ROLES, start=1)
+        role: f"{prefix}:{role_index:02X}"
+        for role_index, role in enumerate(ROLES, start=1)
     }
 
 
-def identify(assigned, rows, dhcp_client):
+def identify(assigned, rows, dhcp_interface):
     if assigned.keys() != set(ROLES) or len(rows) != len(ROLES):
         raise ValueError("Incomplete CHR inventory.")
 
@@ -53,6 +55,8 @@ def identify(assigned, rows, dhcp_client):
         raise ValueError("Unexpected CHR factory names.")
 
     names = {role: by_mac[mac] for role, mac in assigned.items()}
-    if dhcp_client != names["port_1_wan"]:
-        raise ValueError("Expected one CHR DHCP client on WAN.")
+    if dhcp_interface != names["port_1_wan"]:
+        raise ValueError(
+            "Expected the DHCP client on the observed WAN interface."
+        )
     return names

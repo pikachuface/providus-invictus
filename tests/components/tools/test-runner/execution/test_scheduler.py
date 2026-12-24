@@ -211,7 +211,6 @@ with self.assertRaisesRegex(RuntimeError, "Scenario launch refused"):
         ):
             with self.assertRaises(KeyboardInterrupt) as caught:
                 self.launch(target)
-
         case, = caught.exception.results[target.path].children
         self.assertEqual(
             "PASS", case.summary(), self.display.getvalue()

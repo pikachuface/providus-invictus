@@ -20,18 +20,19 @@ FACTORY_NAMES = {
 class AddressTests(TestCase):
     def test_role_order_and_unique_local_addresses(self):
         assigned = addresses(MARKER)
-
         self.assertEqual(list(assigned), list(FACTORY_NAMES))
-        for port, mac in enumerate(assigned.values(), start=1):
-            with self.subTest(port=port):
-                self.assertTrue(mac == f"02:AB:CD:EF:01:0{port}")
+        for role_index, role in enumerate(assigned, start=1):
+            with self.subTest(role=role):
+                expected = f"02:AB:CD:EF:01:0{role_index}"
+                self.assertTrue(assigned[role] == expected)
 
         second = addresses("0123456789abcdef")
         first = set(assigned.values())
         self.assertTrue(first.isdisjoint(second.values()))
 
-    def test_invalid_marker_never_enters_a_command(self):
+    def test_address_assignment_rejects_invalid_markers(self):
         invalid = (None, MARKER[:-1], MARKER.upper(), MARKER + "\r")
+
         for marker in invalid:
             with self.assertRaisesRegex(ValueError, "marker"):
                 addresses(marker)
@@ -49,13 +50,22 @@ class IdentityTests(TestCase):
         rows = self.rows[3:] + self.rows[:3]
 
         names = identify(self.assigned, rows, "ether4")
-
         self.assertEqual(names, FACTORY_NAMES)
 
-    def test_only_one_client_on_observed_wan(self):
-        for client in ("", "ether1", "ether4 ", "ether4\r\nether4"):
-            with self.assertRaises(ValueError):
-                identify(self.assigned, self.rows, client)
+    def test_dhcp_interface_must_match_observed_wan(self):
+        for dhcp_interface in (
+            "",
+            "ether1",
+            "ether4 ",
+            "ether4\r\nether4",
+        ):
+            with self.assertRaises(ValueError) as error:
+                identify(self.assigned, self.rows, dhcp_interface)
+            self.assertEqual(
+                str(error.exception),
+                "Expected the DHCP client on the observed WAN "
+                "interface.",
+            )
 
     def test_missing_extra_or_repeated_row(self):
         for rows in (
@@ -84,9 +94,11 @@ class IdentityTests(TestCase):
             "extra field": last + ",",
             "padding": last + " ",
         }
+
         for fault, row in invalid.items():
             with self.subTest(fault=fault):
                 rows = self.rows[:-1] + [row]
+
                 with self.assertRaises(ValueError) as error:
                     identify(self.assigned, rows, "ether4")
                 self.assertFalse("02:" in str(error.exception))

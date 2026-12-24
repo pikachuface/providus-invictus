@@ -102,6 +102,7 @@ class SandboxTests(TestCase):
     def test_console_requires_disk_and_exact_fault_free_goal(self):
         with TemporaryFile() as disk:
             fd = disk.fileno()
+
             for fault, descriptor, goal in (
                 ("", None, "authenticated"),
                 ("", None, "identified"),

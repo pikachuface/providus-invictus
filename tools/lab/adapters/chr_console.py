@@ -7,16 +7,23 @@ from tools.lab.models import chr_interfaces
 
 
 CONSOLE_FAILURE = "console failed"
-LOGIN = b"admin+ct250w"
-PASSWORD = LOGIN + b"\r\nPassword: "
-LICENCE = b"\r\nDo you want to see the software license? [Y/n]: "
-CHANGE = (
+LOGIN_NAME = b"admin+ct250w"
+PASSWORD_PROMPT = LOGIN_NAME + b"\r\nPassword: "
+LICENCE_PROMPT = (
+    b"\r\nDo you want to see the software license? [Y/n]: "
+)
+PASSWORD_CHANGE_PROMPT = (
     b"Change your password (Ctrl-C to skip)"
     b"\r\n\r\r\r\x1b[9999Bnew password> "
 )
-PROMPT = b"\r\r\r\x1b[9999B[admin@CHR] > "
-PROMPTS = (PASSWORD, LICENCE, CHANGE, PROMPT)
-SKIPPED = b"\rnew password> \r\n\r" + PROMPT
+SHELL_PROMPT = b"\r\r\r\x1b[9999B[admin@CHR] > "
+PROMPTS = (
+    PASSWORD_PROMPT,
+    LICENCE_PROMPT,
+    PASSWORD_CHANGE_PROMPT,
+    SHELL_PROMPT,
+)
+SKIP_REPLY = b"\rnew password> \r\n\r" + SHELL_PROMPT
 INVENTORY = (
     b':foreach i in=[/interface/ethernet/find] do={'
     b':local p [/interface/ethernet/get $i];'
@@ -52,9 +59,9 @@ def _reply_complete(reply, previous_size, ending):
 
 
 class _Console:
-    def __init__(self, guest, remaining):
+    def __init__(self, guest, remaining_bytes):
         self.guest = guest
-        self.remaining = remaining
+        self.remaining_bytes = remaining_bytes
 
     def _serial_ready(self, timeout):
         serial = self.guest.stdout
@@ -77,20 +84,20 @@ class _Console:
 
     def wait_for_reply(self):
         self._serial_ready(timeout=None)
-        return self.read(self.remaining + 1)
+        return self.read(self.remaining_bytes + 1)
 
     def read(self, size):
         chunk = self.guest.stdout.read(size)
         if not chunk:
             raise ValueError("CHR serial output closed.")
-        self.remaining -= len(chunk)
-        if self.remaining < 0:
+        self.remaining_bytes -= len(chunk)
+        if self.remaining_bytes < 0:
             raise ValueError("CHR serial output limit exceeded.")
         return chunk
 
     def exchange(self, request, ending):
         self.require_quiet()
-        if self.remaining < len(ending):
+        if self.remaining_bytes < len(ending):
             raise ValueError("CHR serial output limit exceeded.")
         if self.guest.stdin.write(request) != len(request):
             raise ValueError("Incomplete CHR console write.")
@@ -107,9 +114,9 @@ class _Console:
                 return bytes(reply)
 
     def command(self, text):
-        reply = self.exchange(text + b"\r", PROMPT)
+        reply = self.exchange(text + b"\r", SHELL_PROMPT)
         echo = text + b"\r\n\r"
-        ending = b"\r\n" + PROMPT
+        ending = b"\r\n" + SHELL_PROMPT
         if not reply.startswith(echo) or not reply.endswith(ending):
             raise ProofRefused("Invalid CHR command response.")
         result = reply[len(echo):-len(ending)]
@@ -119,11 +126,12 @@ class _Console:
 
 
 def _authenticate(console, marker):
-    if console.exchange(LOGIN + b"\r", PASSWORD) != PASSWORD:
+    reply = console.exchange(LOGIN_NAME + b"\r", PASSWORD_PROMPT)
+    if reply != PASSWORD_PROMPT:
         raise ProofRefused("Unexpected CHR password prompt.")
-    console.exchange(b"\r", LICENCE)
-    console.exchange(b"n", CHANGE)
-    if console.exchange(b"\x03", PROMPT) != SKIPPED:
+    console.exchange(b"\r", LICENCE_PROMPT)
+    console.exchange(b"n", PASSWORD_CHANGE_PROMPT)
+    if console.exchange(b"\x03", SHELL_PROMPT) != SKIP_REPLY:
         raise ProofRefused("CHR password change was not skipped.")
 
     # The complete marker must never appear in the terminal echo.
@@ -137,14 +145,16 @@ def _identify(console, addresses):
     rows = console.command(INVENTORY).split("\r\n")
     if console.command(CLIENT_COUNT) != "1":
         raise ProofRefused("Expected one CHR DHCP client.")
-    client = console.command(CLIENT_INTERFACE)
+    dhcp_interface = console.command(CLIENT_INTERFACE)
     try:
-        return chr_interfaces.identify(addresses, rows, client)
+        return chr_interfaces.identify(
+            addresses, rows, dhcp_interface
+        )
     except ValueError:
         raise ProofRefused("Unexpected CHR inventory.") from None
 
 
-def verify(guest, marker, addresses, goal, remaining):
+def verify(guest, marker, addresses, goal, remaining_bytes):
     """Start after the versioned login prompt.
 
     Control pipe EOF cancels the proof. Serial EOF is an error.
@@ -154,7 +164,7 @@ def verify(guest, marker, addresses, goal, remaining):
     if addresses != chr_interfaces.addresses(marker):
         raise ValueError("Unexpected CHR address assignment.")
 
-    console = _Console(guest, remaining)
+    console = _Console(guest, remaining_bytes)
     try:
         _authenticate(console, marker)
         if goal == "identified":
@@ -163,5 +173,5 @@ def verify(guest, marker, addresses, goal, remaining):
     except _Cancelled:
         return None
     except ProofRefused:
-        return CONSOLE_FAILURE, console.remaining
-    return goal, console.remaining
+        return CONSOLE_FAILURE, console.remaining_bytes
+    return goal, console.remaining_bytes

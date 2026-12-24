@@ -12,6 +12,7 @@ class ConsoleTests(Scenario):
     def test_authentication(self):
         """RouterOS CHR - Prove login with a fresh console command"""
         self.require_scenarios()
+
         with self.step("Kill the relay after login and verify exit"):
             result = rehearse(
                 self,
@@ -25,6 +26,7 @@ class ConsoleTests(Scenario):
     def test_interfaces(self):
         """RouterOS CHR - Match nine roles and the WAN DHCP client"""
         self.require_scenarios()
+
         with self.step("Stop a fresh guest after checking all roles"):
             result = rehearse(self, console="identified")
             self.check_disposal(result, "identified", "stop")

@@ -410,16 +410,16 @@ def chr_activity(guest, timeout):
 
 def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
     serial = guest.stdout
-    remaining = SERIAL_LIMIT_BYTES
+    remaining_bytes = SERIAL_LIMIT_BYTES
     # Treat the start of the stream as the start of a line.
     tail = b"\n"
-    pending = None
+    pending_event = None
 
     while True:
         # Drain queued bytes and check for cancellation before
         # accepting a prompt that could end at a read boundary.
         prompt = tail is not None and tail.endswith(CHR_PROMPTS)
-        timeout = 0 if prompt or pending else None
+        timeout = 0 if prompt or pending_event else None
         readable = chr_activity(guest, timeout)
         if readable is None:
             return
@@ -428,18 +428,18 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
             chunk = serial.read(SERIAL_READ_BYTES)
             if not chunk:
                 raise ValueError("CHR serial output closed.")
-            remaining -= len(chunk)
-            if remaining < 0:
+            remaining_bytes -= len(chunk)
+            if remaining_bytes < 0:
                 raise ValueError("CHR serial output limit exceeded.")
             if tail is not None:
                 tail = (tail + chunk)[-PROMPT_BYTES:]
             continue
 
-        if pending:
-            print(pending, flush=True)
-            if pending != goal:
+        if pending_event:
+            print(pending_event, flush=True)
+            if pending_event != goal:
                 return
-            pending = None
+            pending_event = None
             continue
 
         if not prompt:
@@ -456,11 +456,11 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
         # Keep success and refusal pending until we drain the console
         # again. EOF or excess output must still prevent confirmation.
         outcome = chr_console.verify(
-            guest, marker, addresses, goal, remaining
+            guest, marker, addresses, goal, remaining_bytes
         )
         if outcome is None:
             return
-        pending, remaining = outcome
+        pending_event, remaining_bytes = outcome
 
 
 def stop(guest):

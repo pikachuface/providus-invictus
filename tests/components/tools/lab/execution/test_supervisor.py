@@ -88,7 +88,6 @@ class SupervisorTests(unittest.TestCase):
                     goal,
                     launcher=replace_once(LAUNCHER, "ready", goal),
                 )
-
                 self.assertEqual(result.last, goal)
                 self.assertEqual(result.reason, "stop")
                 self.assertEqual(result.disposal, "confirmed")
@@ -101,7 +100,6 @@ class SupervisorTests(unittest.TestCase):
                 result = self.console_run(
                     replace_once(READY, "ready", event) + CLOSED
                 )
-
                 self.assertEqual(result.last, "verified")
                 self.assertEqual(result.disposal, "unconfirmed")
                 self.assertIn("identified", result.error)
@@ -109,11 +107,11 @@ class SupervisorTests(unittest.TestCase):
 
     def test_console_rejects_repeated_boot_after_identification(self):
         launcher = replace_once(LAUNCHER, "ready", "identified")
+
         result = self.console_run(
             replace_once(READY, "ready", "identified") + CLOSED,
             launcher=replace_once(launcher, "'stop'", "'boot'"),
         )
-
         self.assertIn("launcher request", result.error)
         self.assertNotEqual(result.reason, "stop")
 
@@ -125,8 +123,8 @@ class SupervisorTests(unittest.TestCase):
             "print('boot', flush=True)\n        break",
         )
         wait = VERIFIED + "sys.stdin.read()\n"
-        result = self.console_run(wait + CLOSED, launcher=launcher)
 
+        result = self.console_run(wait + CLOSED, launcher=launcher)
         self.assertEqual(result.reason, "launcher lost")
         self.assertEqual(result.last, "verified")
         self.assertEqual(result.disposal, "confirmed")
@@ -140,8 +138,8 @@ class SupervisorTests(unittest.TestCase):
                 source = WAIT_FOR_CANCEL
                 if late:
                     source += f"print({late!r})\n"
-                result = self.console_run(source + CLOSED)
 
+                result = self.console_run(source + CLOSED)
                 self.assertEqual(result.reason, "deadline")
                 self.assertEqual(result.last, "verified")
                 self.assertEqual(result.disposal, "confirmed")
@@ -149,8 +147,8 @@ class SupervisorTests(unittest.TestCase):
 
     def test_rejected_console_proof_still_needs_cleanup(self):
         rejected = replace_once(READY, "ready", "console failed")
-        result = self.console_run(rejected + CLOSED)
 
+        result = self.console_run(rejected + CLOSED)
         self.assertEqual(result.reason, "console failed")
         self.assertEqual(result.last, "verified")
         self.assertFalse(result.error)
@@ -163,14 +161,13 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(result.disposal, "confirmed")
         self.assertNotIn("private text", str(result))
 
-        for end in (
-            "",
-            CLOSED + "sys.exit(1)",
-            CLOSED + CLOSED,
+        for fault, end in (
+            ("missing closed", ""),
+            ("nonzero exit", CLOSED + "sys.exit(1)"),
+            ("duplicate closed", CLOSED + CLOSED),
         ):
-            with self.subTest(end=end):
+            with self.subTest(fault=fault):
                 result = self.console_run(rejected + end)
-
                 self.assertEqual(result.disposal, "unconfirmed")
                 self.assertNotIn("private text", str(result))
 
@@ -179,11 +176,11 @@ class SupervisorTests(unittest.TestCase):
         identified = replace_once(READY, "ready", "identified")
         launcher = replace_once(LAUNCHER, "ready", "identified")
 
-        for source in (
-            failed + CLOSED,
-            identified + failed + CLOSED,
+        for fault, source in (
+            ("before verified", failed + CLOSED),
+            ("after identified", identified + failed + CLOSED),
         ):
-            with self.subTest(source=source):
+            with self.subTest(fault=fault):
                 result = self.console_run(source, launcher=launcher)
                 self.assertEqual(result.disposal, "unconfirmed")
 
@@ -191,21 +188,25 @@ class SupervisorTests(unittest.TestCase):
         reader, writer = os.pipe()
         self.addCleanup(os.close, reader)
         self.addCleanup(os.close, writer)
-        for options in (
-            dict(console="identified"),
-            dict(console="ready", **DISK_GRANT),
-            dict(console=None, **DISK_GRANT),
-            dict(console="authenticated", fault="swap", **DISK_GRANT),
-        ):
+
+        invalid = {
+            "missing grant": dict(console="identified"),
+            "first boot goal": dict(console="ready", **DISK_GRANT),
+            "null goal": dict(console=None, **DISK_GRANT),
+            "wiring fault": dict(
+                console="authenticated", fault="swap", **DISK_GRANT
+            ),
+        }
+
+        for fault, options in invalid.items():
             with (
-                self.subTest(options=options),
+                self.subTest(fault=fault),
                 patch.object(chr_image, "open_disk") as open_disk,
                 patch.object(supervisor, "_command") as command,
             ):
                 result = supervisor.supervise(
                     reader, writer, **options
                 )
-
                 open_disk.assert_not_called()
                 command.assert_not_called()
                 self.assertTrue(result.error)
@@ -403,6 +404,7 @@ print('ready', flush=True)
         reader, writer = os.pipe()
         self.addCleanup(os.close, reader)
         self.addCleanup(os.close, writer)
+
         for goal in ("", "authenticated", "identified"):
             with (
                 self.subTest(goal=goal),
@@ -420,7 +422,6 @@ print('ready', flush=True)
                 result = supervisor.supervise(
                     reader, writer, console=goal, **DISK_GRANT
                 )
-
                 command.assert_called_once_with(
                     ANY, "", disk_fd=descriptor, console=goal
                 )
@@ -491,7 +492,7 @@ print('ready', flush=True)
         result = supervisor.Result(
             last="verified", reason="launcher lost", exit_code=0,
         )
-        state = supervisor.Pending(event="ready", chr_boot=True)
+        state = supervisor.Pending(event="ready", is_chr_guest=True)
 
         supervisor._verify_cleanup(result, b"closed\n", state)
         self.assertEqual(result.last, "verified")
@@ -506,7 +507,7 @@ print('ready', flush=True)
                     last="verified", reason="deadline", exit_code=0
                 )
                 state = supervisor.Pending(
-                    event=goal, chr_boot=True, goal=goal
+                    event=goal, is_chr_guest=True, goal=goal
                 )
                 expected = f"Expected closed or {goal} then closed"
                 if goal != "ready":
@@ -516,7 +517,6 @@ print('ready', flush=True)
                     supervisor._verify_cleanup(
                         result, b"private\nclosed\n", state
                     )
-
                 self.assertEqual(str(error.exception), expected)
                 self.assertEqual(result.disposal, "unconfirmed")
 
@@ -535,7 +535,9 @@ print('ready', flush=True)
                 result = supervisor.Result(
                     reason="launcher lost", exit_code=status,
                 )
-                state = supervisor.Pending(event=event, chr_boot=True)
+                state = supervisor.Pending(
+                    event=event, is_chr_guest=True
+                )
 
                 with self.assertRaises(ValueError):
                     supervisor._verify_cleanup(result, output, state)
@@ -543,7 +545,7 @@ print('ready', flush=True)
 
     def test_chr_closed_needs_cancellation_to_replace_ready(self):
         result = supervisor.Result(last="verified", exit_code=0)
-        state = supervisor.Pending(event="ready", chr_boot=True)
+        state = supervisor.Pending(event="ready", is_chr_guest=True)
 
         with self.assertRaises(ValueError):
             supervisor._verify_cleanup(result, b"closed\n", state)
@@ -551,6 +553,7 @@ print('ready', flush=True)
 
     def test_chr_warning_preserves_the_cleanup_result(self):
         bad_exit = "Expected closed and exit zero"
+
         for end, disposal, cleanup_error in (
             (CLOSED, "confirmed", ""),
             ("sys.exit(1)", "unconfirmed", bad_exit),
@@ -563,8 +566,8 @@ print('ready', flush=True)
                 ),
             ):
                 source = WORKER + READY + WARNING + end
-                result = self.exercise(source, **DISK_GRANT)
 
+                result = self.exercise(source, **DISK_GRANT)
                 self.assertEqual(result.error, "CHR worker failed")
                 self.assertEqual(result.cleanup_error, cleanup_error)
                 self.assertEqual(result.disposal, disposal)
@@ -747,7 +750,6 @@ assert sys.stdin.read() == ''
         result = supervisor.Result()
 
         supervisor._dispose(worker, result, supervisor.Pending())
-
         worker.assert_has_calls([
             call.wait(timeout=supervisor.CLOSE_SECONDS),
             call.kill(),

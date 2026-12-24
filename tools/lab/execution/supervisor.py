@@ -39,7 +39,7 @@ class Result:
 class Pending:
     event: str | None = "creating"
     line: bytearray = field(default_factory=bytearray)
-    chr_boot: bool = False
+    is_chr_guest: bool = False
     goal: str = "ready"
 
 
@@ -93,21 +93,25 @@ def supervise(
     seconds = CONSOLE_SECONDS if console else RUN_SECONDS
     deadline = monotonic() + seconds
     os.set_blocking(progress, False)
-    chr_boot = chr_directory is not None or chr_identity is not None
-    pending = Pending(chr_boot=chr_boot, goal=console or "ready")
+    is_chr_guest = (
+        chr_directory is not None or chr_identity is not None
+    )
+    pending = Pending(
+        is_chr_guest=is_chr_guest, goal=console or "ready"
+    )
     worker = None
     launch_attempted = False
 
     try:
         require_goal(console)
-        if console and not chr_boot:
+        if console and not is_chr_guest:
             raise ValueError("Missing CHR disk grant")
-        if chr_boot and fault:
+        if is_chr_guest and fault:
             raise ValueError("Unexpected CHR wiring fault")
         with ExitStack() as disks:
             descriptor = None
             descriptors = ()
-            if chr_boot:
+            if is_chr_guest:
                 require_chr_grant(chr_directory, chr_identity)
                 from tools.lab.adapters.chr_image import open_disk
 
@@ -222,7 +226,7 @@ def _monitor(
             pending.event = None
             return CONSOLE_FAILURE
         if line != event.encode("ascii"):
-            if pending.chr_boot:
+            if pending.is_chr_guest:
                 raise ValueError(f"Expected worker event {event}")
             actual = line.decode("ascii")
             raise ValueError(f"Unexpected worker event {actual!r}")
@@ -251,7 +255,7 @@ def _dispose(worker, result, pending):
         result.exit_code = worker.returncode
 
         diagnostic = _read_to_eof(worker.stderr)
-        if diagnostic and pending.chr_boot:
+        if diagnostic and pending.is_chr_guest:
             result.error = f"{result.error} CHR worker failed".strip()
         elif diagnostic:
             detail = diagnostic.decode("ascii", "replace").strip()
@@ -297,14 +301,14 @@ def _verify_cleanup(result, output, state):
             return
     elif result.exit_code != 0:
         raise ValueError("Expected closed and exit zero")
-    elif state.chr_boot and pending and not cancelled:
+    elif state.is_chr_guest and pending and not cancelled:
         raise ValueError(f"Missing CHR worker event {pending}")
     elif cancelled and pending:
         # CHR may see control EOF while waiting for the login prompt.
         # The same can happen during the dialogue, before the worker
         # reports either the requested goal or a refused proof.
         endings = [(pending, "closed")]
-        if state.chr_boot and pending == state.goal:
+        if state.is_chr_guest and pending == state.goal:
             endings.insert(0, ("closed",))
             if pending in CONSOLE_GOALS:
                 endings.append((CONSOLE_FAILURE, "closed"))

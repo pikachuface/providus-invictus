@@ -70,25 +70,25 @@ class GrantTests(unittest.TestCase):
             dict(chr_boot=True, fault="extra-link"),
         ):
             scenario = Mock()
+
             with (
                 self.subTest(options=options),
                 patch.object(controller, "Child") as child,
                 self.assertRaises(ValueError),
             ):
                 controller.rehearse(scenario, **options)
-
             scenario.before_boot.assert_not_called()
             child.assert_not_called()
 
     def test_console_cannot_use_diskless_permission(self):
         scenario = Mock(guest_directory_identity=None)
         scenario.before_boot.return_value = None
+
         with (
             patch.object(controller, "Child") as child,
             self.assertRaisesRegex(RuntimeError, "CHR disk grant"),
         ):
             controller.rehearse(scenario, console="authenticated")
-
         child.assert_not_called()
         scenario.disposed.assert_called_once_with()
 
@@ -103,6 +103,7 @@ class GrantTests(unittest.TestCase):
                 last=last, reason=reason, exit_code=0,
                 disposal="confirmed",
             )
+
             with (
                 self.subTest(last=last, reason=reason),
                 patch.object(
@@ -257,7 +258,6 @@ def open_disk(directory, identity):
 
                 with self.assertRaises(RuntimeError) as error:
                     controller.rehearse(scenario, **options)
-
                 message = str(error.exception)
                 self.assertIn("FileNotFoundError:", message)
                 self.assertIn(chr_image.IMAGE.name, message)
@@ -297,13 +297,13 @@ supervisor._command = command
             "os.write(1, line)",
             r'os.write(1, b"boot\n" if line == b"stop\n" else line)',
         )
+
         with (
             patch.object(controller, "LAUNCHER", launcher),
             self.worker("print(sys.argv[1], flush=True)"),
             self.assertRaises(RuntimeError) as error,
         ):
             controller.rehearse(self.scenario, console="identified")
-
         self.assertEqual(
             str(error.exception),
             "Disposal unconfirmed: Result(last='identified', "
@@ -311,6 +311,7 @@ supervisor._command = command
             "request', cleanup_error='', disposal='unconfirmed')",
         )
         self.scenario.disposed.assert_not_called()
+
         with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
             controller.lifetime.require_available()
 
@@ -319,12 +320,12 @@ supervisor._command = command
 assert sys.stdin.read() == ""
 print("console failed")
 """
+
         with (
             self.worker(proof, seconds=1),
             self.assertRaisesRegex(RuntimeError, "deadline"),
         ):
             controller.rehearse(self.scenario, console="identified")
-
         self.scenario.disposed.assert_called_once_with()
 
     def test_fresh_grant_for_each_console_goal(self):
@@ -376,6 +377,7 @@ with patch.object(worker.select, "select", dialogue.select):
 
     def test_serial_eof_after_wrong_marker_keeps_grant(self):
         goal = "authenticated"
+
         with (
             self.wrong_marker(),
             self.assertRaisesRegex(
@@ -386,6 +388,7 @@ with patch.object(worker.select, "select", dialogue.select):
         self.scenario.disposed.assert_called_once_with()
 
         self.scenario.disposed.reset_mock()
+
         with (
             self.wrong_marker(trailing_read=b""),
             self.assertRaisesRegex(RuntimeError, "unconfirmed"),
@@ -407,6 +410,7 @@ with patch.object(worker.select, "select", dialogue.select):
         self.scenario.disposed.assert_called_once_with()
 
         self.scenario.disposed.reset_mock()
+
         with (
             self.worker("sys.exit('private text')"),
             self.assertRaises(RuntimeError) as error,

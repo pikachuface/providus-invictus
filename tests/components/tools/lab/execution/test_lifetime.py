@@ -65,6 +65,7 @@ class LifetimeTests(unittest.TestCase):
             supervisor.communicate.return_value = None, data
             drive = Mock()
             relay = Mock()
+
             with (
                 self.subTest(goal=goal),
                 patch.object(lifetime, "monotonic", return_value=0),
@@ -73,7 +74,6 @@ class LifetimeTests(unittest.TestCase):
                     lambda: relay, lambda pipe: supervisor, drive,
                     **options,
                 )
-
                 self.assertEqual(actual, result)
                 drive.assert_called_once_with(
                     relay, supervisor, seconds
@@ -90,6 +90,7 @@ class LifetimeTests(unittest.TestCase):
             disposal="confirmed",
         )
         self.evidence = json.dumps(asdict(result))
+
         actual = lifetime.run(self.launch, self.monitor, Mock())
         self.assertEqual(actual, result)
         lifetime.require_available()
@@ -104,6 +105,7 @@ class LifetimeTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes):
                 evidence = json.dumps({**asdict(result), **changes})
+
                 with self.assertRaises(RuntimeError):
                     lifetime.read_result(evidence)
 
@@ -181,7 +183,6 @@ class LifetimeTests(unittest.TestCase):
             RuntimeError("Expected verified"),
             cleanup_error="worker still running",
         )
-
         self.assertEqual(
             str(failure),
             "Expected verified\n"
@@ -235,6 +236,7 @@ class LifetimeTests(unittest.TestCase):
     def test_supervisor_timeout_blocks_retries(self):
         self.evidence = ""
         stall = "import time\ntime.sleep(5)"
+
         with (
             patch(__name__ + ".OBSERVE", stall),
             patch.object(lifetime, "OVERHEAD_SECONDS", 0),
@@ -243,7 +245,6 @@ class LifetimeTests(unittest.TestCase):
             lifetime.run(
                 self.launch, self.monitor, Mock(), run_seconds=0.2
             )
-
         self.assertIsNotNone(self.supervisor.returncode)
         self.assert_blocked()
 
