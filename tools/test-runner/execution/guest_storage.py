@@ -87,6 +87,11 @@ class GuestStorage:
             self.created = True
             self.descriptor = os.open(self.path, DIRECTORY)
 
+            # Only a new directory can inherit setgid from runs/.
+            if os.fstat(self.descriptor).st_mode & stat.S_ISGID:
+                self.check_directory(mode=PRIVATE | stat.S_ISGID)
+                os.fchmod(self.descriptor, PRIVATE)
+
         self.check_directory()
         return self.path
 
@@ -94,14 +99,14 @@ class GuestStorage:
         if check_mount(self.root) != self.mount:
             raise OSError(f"Guest mount changed at {self.root}")
 
-    def check_directory(self):
+    def check_directory(self, *, mode=PRIVATE):
         self.check_mount()
         info = self.path.lstat()
         if (
             self.descriptor is None
             or not os.path.samestat(info, os.fstat(self.descriptor))
             or info.st_uid != os.geteuid()
-            or stat.S_IMODE(info.st_mode) != PRIVATE
+            or stat.S_IMODE(info.st_mode) != mode
         ):
             raise OSError(f"Unsafe guest directory at {self.path}")
 

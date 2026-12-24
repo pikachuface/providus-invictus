@@ -1,3 +1,4 @@
+import stat
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,6 +29,27 @@ class GuestStorageTests(unittest.TestCase):
                 f"{mount_id} 1 8:1 /bind {point} rw - ext4 /dev/x rw",
                 file=stream,
             )
+
+    def test_setgid_on_mount_root(self):
+        self.check_inherited_setgid(self.root)
+
+    def test_setgid_on_existing_runs_directory(self):
+        runs = self.root / "runs"
+        runs.mkdir()
+        self.check_inherited_setgid(runs)
+
+    def check_inherited_setgid(self, parent):
+        mount_id = guest_storage.visible_mount_id(self.root)
+        self.mount(self.root, mount_id)
+        parent.chmod(0o2755)
+
+        folder = self.disks.prepare()
+        self.assertEqual(0o700, stat.S_IMODE(folder.stat().st_mode))
+        self.assertEqual(folder, self.disks.prepare())
+
+        self.disks.cleanup()
+        self.assertFalse(folder.exists())
+        self.assertEqual(0o2755, stat.S_IMODE(parent.stat().st_mode))
 
     def test_hidden_mount_refuses_creation(self):
         self.mount(self.root, 2)
