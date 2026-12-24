@@ -7,9 +7,10 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**The diskless KVM checks passed.** The owner approved continuing
-with local isolation and cleanup. The [RouterOS rehearsal][design]
-remains a proposal.
+**Diskless KVM isolation and cleanup.** On the initial snapshot
+of [draft PR #47][isolation] (`b4d338d`), all 50 [offline lab tests]
+and all 8 [KVM scenarios][vm] passed with zero skips.
+The [RouterOS rehearsal][design] remains a proposal.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -22,22 +23,20 @@ remains a proposal.
 
 ## What we checked
 
-**Isolation and cleanup at `e7bd847`.** The coordinator repeated
-the checks on an archive of that commit. All 31 [offline lab
-tests][offline] and all 7 [KVM scenarios][vm] passed. No
-scenarios were skipped.
+**Isolation.** The scenarios ran inside an extra disconnected
+network namespace and a fresh PID namespace. The [lab] rejected
+an extra link and swapped TAP handles before boot. An observer
+sampled seven QEMU processes. Each had its own loopback-only
+network, three TAP handles, KVM access and no effective capabilities.
 
-The scenarios ran inside an extra disconnected network namespace
-and a fresh PID namespace. Each of five sampled QEMU processes
-had its own loopback-only network, three TAP handles, KVM access
-and no effective capabilities. Before exiting, the observer
-found no other processes left in its PID namespace.
-
-The [lab] rejected an extra link and swapped TAP handles before
-boot. Guest firmware returned the expected marker. Fresh boots
-succeeded after launcher loss during setup and after guest
-startup. The supervisor enforced its deadline and reported
-an injected cleanup verification error.
+**Cleanup.** Three tests killed the launcher relay at different
+points — with one TAP allocated, after verification but before
+boot, and after the guest marker. Each confirmed cleanup
+and a fresh boot. The observer found no other processes left in
+its PID namespace. Interrupting the runner with Ctrl-C during a
+separate stall check also left none. In an offline test,
+simulated missing cleanup evidence blocked further launches
+in the same test process.
 
 These checks used trusted code and synthetic data. CHR, packet
 forwarding, the real provider and private restores remain untested.
@@ -97,9 +96,10 @@ guest for tools.
 [packets]: router-os.md#acceptance-checks
 [recovery]:
   ../../network/WI-0004-rebuild-the-home-network/recovery.md#prove-the-rebuild
-[offline]: ../../../../../../tests/lab/
+[offline lab tests]: ../../../../../../tests/lab/
 [vm]: ../../../../../../tests/scenarios/lab/test_isolation.py
 [lab]: ../../../../../../tools/lab/README.md
+[isolation]: https://github.com/pikachuface/magnum-opus/pull/47
 [proposal]: https://github.com/pikachuface/magnum-opus/pull/45
 [hardware]: https://github.com/pikachuface/magnum-opus/pull/46
 [observation]: router-os.md#tagged-vlan-99-entering-port-4
