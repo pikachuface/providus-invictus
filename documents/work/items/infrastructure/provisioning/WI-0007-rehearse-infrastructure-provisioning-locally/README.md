@@ -7,10 +7,10 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**In progress.** We agreed to check [first boot and cleanup][boot]
-for MikroTik Cloud Hosted Router (CHR) in the isolated KVM lab.
-Verification of these scenarios is pending. Console provisioning
-and traffic checks still need separate approval.
+**All 10 KVM scenarios passed at `500e8c4` with zero skips.**
+Both MikroTik Cloud Hosted Router (CHR) guests reached the
+login prompt. [Cleanup succeeded after both boots][results].
+Console provisioning and traffic checks still need approval.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -44,8 +44,8 @@ separate stall check also left none. In an offline test,
 simulated missing cleanup evidence blocked further launches
 in the same test process.
 
-These checks used trusted code and synthetic data. They didn’t
-cover CHR, packet forwarding, the real provider or private restores.
+The diskless checks used trusted code and synthetic data. They
+didn’t cover CHR, forwarding, the real provider or private restores.
 
 **Hardware inputs.** [PR #45][proposal] recorded the design.
 [PR #46][hardware] made the factory port names and bridge MAC
@@ -71,15 +71,32 @@ PR #56 covered the runner and synthetic checks only.
 
 ## RouterOS first boot
 
-Use the existing storage grant for one focused PR. Keep the
-[diskless checks][vm] independent so you can still check KVM
-without an SSD or image. [Prepare the image][image] manually on
-an existing dedicated mount. Host setup stays outside this PR.
+An ordinary user ran the checks from a clean archive of
+`500e8c4`. All 17 manifests passed offline verification, as did
+all 98 [lab component tests][offline lab tests]. The KVM run
+then covered eight [diskless cases][vm] and two CHR boots.
 
-Check a normal stop and loss of the launcher relay at `ready`.
-Require [fresh RouterOS output and confirmed disposal][boot]
-in both cases. Run the [offline checks][lab] first, then verify
-both cases in the isolated lab and record the tested revision.
+**Isolation.** The run used extra user, PID, mount and
+disconnected network namespaces. `MAGNUM_OPUS_LAB_SSD` pointed
+to an initially empty, dedicated bind mount under `/tmp` visible
+only inside the lab. No persistent `/srv` setup was needed.
+
+**First boot.** The first case killed the launcher relay at the
+[login prompt][boot]. A fresh guest reached the same prompt
+and stopped normally. Neither guest received input.
+
+An observer sampled both QEMU processes. Each had its own
+loopback-only network namespace,
+three TAPs, an empty environment, no effective capabilities,
+`/dev/null` as input, a pipe for output, a read-only BIOS and
+a distinct private 128 MiB disk.
+
+**Cleanup.** No CHR processes, run directories or pending markers
+remained after exit. The [source image][image] SHA-256 was
+unchanged.
+
+The checks stopped at the prompt. Factory interface mapping,
+provisioning, forwarding and physical recovery remain unverified.
 
 ## Next decision
 
@@ -123,6 +140,7 @@ Docker images locally for tasks like this and hasn’t decided
 whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
+[results]: #routeros-first-boot
 [boot]: router-os.md#first-boot-only
 [image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
 [disks]: https://github.com/pikachuface/magnum-opus/pull/56
