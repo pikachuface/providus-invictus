@@ -19,30 +19,53 @@ DESCRIPTION = "Run test_*.py files with Python 3.9 or later."
 DIRECTORIES = (
     f"Choose directories under {COMPONENTS.as_posix()}/ from the "
     f"repository root. With no arguments or {TESTS.as_posix()}/, "
-    "run all component tests. Run each test once."
+    "run all component tests. Put --scenarios first to select "
+    f"directories under {SCENARIOS.as_posix()}/ instead. "
+    "Overlapping directories run each test once."
 )
 DISCOVERY = (
-    f"Skip folders named {', '.join(sorted(FIXTURE_FOLDERS))}, "
-    f"plus {SELF_TESTS.as_posix()}/ and {SCENARIOS.as_posix()}/ "
-    "even when selected directly. "
-    f"Component and scenario runs write {REPORT.as_posix()}."
+    f"Skip folders named {', '.join(sorted(FIXTURE_FOLDERS))}. "
+    f"Component runs exclude {SELF_TESTS.as_posix()}/ and "
+    f"{SCENARIOS.as_posix()}/ even when selected directly. "
+    "Mixing component and scenario directories is invalid. "
+    "Check manifest.json in each selected folder before importing "
+    "tests. Component and scenario runs cache the latest report at "
+    f"{REPORT.as_posix()} and archive results in "
+    ".local/test-results/<id>/."
 )
 MODES = {
-    "--scenarios": f"Run only {SCENARIOS.as_posix()}/. May run VMs.",
+    "--verify": "Check all manifests without importing tests.",
+    "--scenarios": "Run selected scenarios or all. May run VMs.",
     "--self-test": f"Run {SELF_TESTS.as_posix()}/.",
     "--mock-test": "Preview synthetic results only.",
 }
 MODE_RULE = (
-    "Use each mode alone. Self-tests and previews preserve the "
-    "project report. "
+    "Use --scenarios alone to run all scenarios. "
+    "Select local directories without symlinks or '..'. "
+    "The runner checks available RAM and storage before running "
+    "scenarios. Non-interactive runs stop on shortages. "
+    "Choosing to skip affected scenarios marks the run INCOMPLETE. "
+    "Use --verify, --self-test and --mock-test alone. "
+    "Verification covers components, runner "
+    "self-tests and scenarios without checking host resources. "
+    "Verification, self-tests and previews "
+    "preserve the project report. "
     "Simulated failures are part of the preview."
 )
 HELP_FLAGS = ("-h", "--help")
 HELP_TEXT = "Show this help and exit."
-USAGE = " | ".join(["[DIRECTORY ...]", *MODES, *HELP_FLAGS])
+DIRECTORY_USAGE = "[DIRECTORY ...]"
+MODE_USAGE = {flag: flag for flag in MODES}
+MODE_USAGE["--scenarios"] = f"--scenarios {DIRECTORY_USAGE}"
+USAGE = " | ".join([
+    DIRECTORY_USAGE,
+    *MODE_USAGE.values(),
+    *HELP_FLAGS,
+])
 EXIT_STATUS = (
-    "Successful runs and previews exit with status 0. "
-    "Failed runs and selections with no tests exit with status 1. "
+    "Success and previews exit with status 0. "
+    "Failed checks, empty selections and INCOMPLETE runs exit "
+    "with status 1. "
     "Invalid arguments exit with status 2."
 )
 
@@ -97,6 +120,10 @@ def parse_arguments() -> argparse.Namespace:
     args = parser.parse_args()
     for mode in MODES:
         if mode not in sys.argv[1:]:
+            continue
+        if mode == "--scenarios":
+            if sys.argv[1:] != [mode, *args.directories]:
+                parser.error(f"Use {mode} first, then directories.")
             continue
         if args.directories:
             parser.error(f"{mode} cannot take directories.")
@@ -181,7 +208,7 @@ def render_man_page() -> str:
         man_text(MODE_RULE),
     ])
     for mode, help_text in MODES.items():
-        lines.extend([".TP", ".B " + man_text(mode)])
+        lines.extend([".TP", ".B " + man_text(MODE_USAGE[mode])])
         lines.append(man_text(help_text))
     lines.extend([
         ".TP",

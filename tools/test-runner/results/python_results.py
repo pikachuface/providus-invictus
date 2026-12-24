@@ -60,8 +60,11 @@ def test_subject(module_name: str) -> str:
 def test_title(test, description) -> str:
     subject = test_subject(type(test).__module__)
     if not description:
-        method = test.id().split(".")[-1].removeprefix("test_")
+        raw_method = test.id().split(".")[-1]
+        method = raw_method.removeprefix("test_")
         description = method.replace("_", " ").capitalize()
+        if not description.strip():
+            description = raw_method
     return f"{subject} - {description}"
 
 

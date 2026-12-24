@@ -34,6 +34,24 @@ class PythonResultsTests(unittest.TestCase):
         )
         self.assertEqual(expected, result.label)
 
+    def test_blank_title_falls_back_to_the_raw_method_name(self):
+        """Underscores alone - Keep a distinct title for each case"""
+        class GuardedTests(unittest.TestCase):
+            def test_(self):
+                pass
+
+            def test___(self):
+                pass
+
+        GuardedTests.__module__ = "tests.scenarios.tools.lab.test_lab"
+        for method in ("test_", "test___"):
+            with self.subTest(method=method):
+                results = PythonResults()
+                results.startTest(GuardedTests(method))
+                self.assertEqual(
+                    f"tools/lab - {method}", results.active_title
+                )
+
     def test_subtests_keep_their_own_diagnostics(self):
         """Subtests - Keep separate diagnostics"""
         class NetworkTests(unittest.TestCase):

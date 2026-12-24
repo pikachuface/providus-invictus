@@ -20,16 +20,28 @@ uses no disk image or operating system.
 
 ## Choose a check
 
-Run either command from the repository root as an ordinary user.
-Both replace the [test report][report] at
-`.cache/test-runner/overview.md`.
+Run these checks from the repository root as an ordinary user.
+These runs share the [cached report][report] at
+`.cache/test-runner/overview.md`. To review an earlier guest
+run after an offline check, open its [saved report][history].
+A [lock conflict][locks] stops the new run before it replaces
+the cached report.
 
 - **Offline only** — `./bin/run-tests tests/components/tools/lab`
   runs the [lab component tests][offline] without starting a VM.
   These tests use substitutes for the sandbox and guest.
+- **Lab scenarios only** — run the [KVM checks][cases] with
+  `./bin/run-tests --scenarios tests/scenarios/tools/lab`.
+  Without the flag, that directory alone gives `ZERO TESTS`
+  and exits `1`.
 - **All scenarios** — `./bin/run-tests --scenarios` includes
-  the [KVM checks][cases]. Use the flag alone. Ordinary runs
-  skip these checks even if you select their directory.
+  every scenario in the checkout. Keep component and scenario
+  paths in [separate commands][scope].
+
+The [lab manifest][manifest] estimates **512 MiB of RAM and
+8 MiB of scratch space** per diskless case. All eight cases
+share one file, so the [scheduler] runs them one at a time.
+Check the [resource limits and choices][resources] before starting.
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -40,15 +52,19 @@ The KVM checks expect this workstation’s x86-64 Linux setup.
   `/usr/bin/` with the [listed runtime files][runtime] under
   `/usr/lib64/`.
 
-Missing prerequisites are errors. If KVM is unavailable, use
-the offline check. No downloads, installs or `sudo`.
+Missing prerequisites give `ERROR` and exit status `1`. If KVM
+is unavailable, use the offline check. No downloads, installs
+or `sudo`.
 
 ## Read the evidence
 
-Look for [the isolation tests][cases] in the report. Check that
-the cases passed and their steps ran. With `--scenarios` the
-runner reports skips as errors. A blocked step leaves its
-behaviour unverified.
+Check the overall result first. If [inputs changed during the
+run][inputs], the result is incomplete even if every guest shut
+down cleanly. Find [the isolation tests][cases] in the report
+and check that the cases passed and their steps ran. A skip
+during execution gives `ERROR`. Choosing to skip cases during
+preflight gives `INCOMPLETE`. Both exit with status `1`.
+A blocked step leaves its behaviour unverified.
 
 - **Wiring.** Each of ports 2, 3 and 4 gets one temporary
   virtual Ethernet link (TAP) in its own network namespace.
@@ -75,9 +91,12 @@ operation remains untested.
 
 ## Trace cleanup
 
-For each lab launch, the [scenario runner][lifetime] starts
-a **launcher relay** and an independent **[supervisor]**.
-Only the relay writes requests to the supervisor. The runner
+Before starting the test worker, the scheduler creates a
+`.pending` marker for every lab case that passed preflight.
+The [scenario controller][controller] calls `before_boot()` for
+exclusive permission before each launch. The [lab runner][lifetime]
+starts a **launcher relay** and an independent **[supervisor]**.
+Only the relay writes requests to the supervisor. The lab runner
 stays alive to check the result.
 
 1. The supervisor owns the [Bubblewrap child][sandbox]. On a
@@ -89,11 +108,18 @@ stays alive to check the result.
 3. For normal or interrupted runs, the [supervisor checks][cleanup]
    require `closed`, exit status zero and closed output pipes.
 
-If the runner catches an interruption, it closes the relay’s
+If the lab runner catches an interruption, it closes the relay’s
 input first, waits for the relay to exit, then waits for the
 supervisor’s result. Both waits have time limits.
-**Unconfirmed cleanup blocks further lab launches in this test
-process.** See the [interruption tests][interruptions].
+See the [interruption tests][interruptions].
+
+The controller calls `disposed()` after confirming cleanup or
+that nothing launched, even if the test failed. The scheduler
+still waits for the test worker’s results and confirmed exit
+before clearing markers. If a marker remains, [check the pending
+launch][pending] before retrying. Account for the test worker,
+relay, supervisor, sandbox worker, QEMU guest, TAP handles and
+network namespaces. A stopped runner alone cannot confirm disposal.
 
 The simulated failure test first confirms real disposal. It
 then adds `cleanup_error` to a copy of the result and checks
@@ -112,6 +138,21 @@ Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
 [report]: ../../documents/knowledge/guides/development/test-runner.md
+[resources]:
+  ../../documents/knowledge/guides/development/test-runner.md#check-scenario-resources
+[scheduler]:
+  ../../documents/knowledge/guides/development/test-runner.md#which-scenarios-can-overlap
+[manifest]: ../../tests/scenarios/tools/lab/manifest.json
+[history]:
+  ../../documents/knowledge/guides/development/test-runner.md#find-a-saved-run
+[inputs]:
+  ../../documents/knowledge/guides/development/test-runner.md#check-for-changed-inputs
+[locks]:
+  ../../documents/knowledge/guides/development/test-runner.md#resolve-a-lock-conflict
+[pending]:
+  ../../documents/knowledge/guides/development/test-runner.md#check-a-pending-launch
+[scope]:
+  ../../documents/knowledge/guides/development/test-runner.md#select-scenario-directories
 [offline]: ../../tests/components/tools/lab/
 [cases]: ../../tests/scenarios/tools/lab/test_isolation.py
 [controller]: ../../tests/scenarios/tools/lab/lifetime.py

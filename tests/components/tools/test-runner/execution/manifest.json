@@ -1,0 +1,35 @@
+{
+  "files": {
+    "test_capacity.py": {
+      "inputs": [
+        "tools/test-runner/execution/capacity.py",
+        "tools/test-runner/execution/linux_capacity.py"
+      ]
+    },
+    "test_locks.py": {
+      "inputs": [
+        "tools/test-runner/execution/locks.py"
+      ]
+    },
+    "test_scheduler.py": {
+      "inputs": [
+        "tests/components/tools/test-runner/execution/scenario_project.py",
+        "tools/test-runner/execution/scheduler.py"
+      ]
+    },
+    "test_step_progress.py": {},
+    "test_steps.py": {},
+    "test_worker.py": {
+      "inputs": [
+        "tests/components/tools/test-runner/execution/scenario_project.py",
+        "tools/test-runner/execution/worker.py"
+      ]
+    },
+    "test_worker_process.py": {
+      "inputs": [
+        "tests/components/tools/test-runner/execution/scenario_project.py",
+        "tools/test-runner/execution/worker_process.py"
+      ]
+    }
+  }
+}

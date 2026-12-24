@@ -1,0 +1,21 @@
+{
+  "files": {
+    "test_isolation.py": {
+      "inputs": [
+        "tests/scenarios/tools/lab/lifetime.py"
+      ],
+      "memory_mib": 512,
+      "storage_mib": 8,
+      "cases": {
+        "IsolationTests.test_normal_shutdown": {},
+        "IsolationTests.test_extra_link": {},
+        "IsolationTests.test_swapped_handles": {},
+        "IsolationTests.test_interrupted_creation": {},
+        "IsolationTests.test_interrupted_before_boot": {},
+        "IsolationTests.test_interrupted_guest": {},
+        "IsolationTests.test_stalled_launcher": {},
+        "IsolationTests.test_cleanup_failure": {}
+      }
+    }
+  }
+}

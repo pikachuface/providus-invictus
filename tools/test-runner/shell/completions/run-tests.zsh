@@ -10,12 +10,18 @@ _run_tests_root=${${(%):-%x}:A:h}/../../../..
 _complete_run_tests() {
     setopt localoptions nullglob
     local word=${(Q)PREFIX} i
+    local suite=tests/components
     for ((i=2; i<CURRENT; i++)); do
+        if (( i == 2 )) && [[ $words[i] == --scenarios ]]; then
+            suite=tests/scenarios
+            continue
+        fi
         [[ $words[i] != -* ]] || return 0
     done
     if (( $#words == 2 )) && [[ -z $word || $word == -* ]]; then
         local -a flags=(
-            '--scenarios:Run only tests/scenarios/. May run VMs.'
+            '--verify:Check all manifests without importing tests.'
+            '--scenarios:Run selected scenarios or all. May run VMs.'
             '--self-test:Run tests/components/tools/test-runner/.'
             '--mock-test:Preview synthetic results only.'
             '-h:Show this help and exit.'
@@ -25,7 +31,7 @@ _complete_run_tests() {
     fi
     [[ $word != -* ]] || return 0
     local root=$_run_tests_root prefix= dir item
-    local self_tests=tests/components/tools/test-runner
+    local self_tests=tests/components/tools/test-runner canonical
     local -a candidates matches=()
     if [[ $word == ./* ]]; then
         prefix=./
@@ -34,6 +40,11 @@ _complete_run_tests() {
     if [[ $word != */* ]]; then
         candidates=("$root/tests")
     elif [[ $word == tests/* && /$word/ != */../* ]]; then
+        dir=$word
+        while [[ $dir == */* ]]; do
+            dir=${dir%/*}
+            [[ ! -L $root/$dir ]] || return 0
+        done
         candidates=("$root/$word"*)
     else
         return 0
@@ -42,10 +53,15 @@ _complete_run_tests() {
         [[ -d $dir && ! -L $dir ]] || continue
         item=${dir#"$root"/}
         [[ $item == "$word"* ]] || continue
-        case $item in
+        # Match the suite boundary without changing the typed prefix.
+        canonical=$item
+        while [[ $canonical == *//* || $canonical == */./* ]]; do
+            canonical=${canonical//\/\//\/}
+            canonical=${canonical//\/.\//\/}
+        done
+        case $canonical in
             "$self_tests"|"$self_tests"/*) continue ;;
-            tests/scenarios|tests/scenarios/*) continue ;;
-            tests|tests/components|tests/components/*) ;;
+            tests|"$suite"|"$suite"/*) ;;
             *) continue ;;
         esac
         case /${(L)item}/ in

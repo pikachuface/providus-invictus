@@ -7,29 +7,42 @@
 run\-tests, run\-tests.sh \- run local project tests
 .SH SYNOPSIS
 .B bin/run\-tests
-[DIRECTORY ...] | \-\-scenarios | \-\-self\-test | \-\-mock\-test |
-\-h | \-\-help
+[DIRECTORY ...] | \-\-verify | \-\-scenarios [DIRECTORY ...] |
+\-\-self\-test | \-\-mock\-test | \-h | \-\-help
 .br
 .B tests/run\-tests.sh
-[DIRECTORY ...] | \-\-scenarios | \-\-self\-test | \-\-mock\-test |
-\-h | \-\-help
+[DIRECTORY ...] | \-\-verify | \-\-scenarios [DIRECTORY ...] |
+\-\-self\-test | \-\-mock\-test | \-h | \-\-help
 .br
 .SH DESCRIPTION
 Run test_*.py files with Python 3.9 or later.
 Choose directories under tests/components/ from the repository root.
-With no arguments or tests/, run all component tests. Run each test
-once.
+With no arguments or tests/, run all component tests. Put
+\-\-scenarios first to select directories under tests/scenarios/
+instead. Overlapping directories run each test once.
 .PP
-Skip folders named __pycache__, expected, simulation, plus
-tests/components/tools/test\-runner/ and tests/scenarios/ even when
-selected directly. Component and scenario runs write
-\&.cache/test\-runner/overview.md.
+Skip folders named __pycache__, expected, simulation. Component runs
+exclude tests/components/tools/test\-runner/ and tests/scenarios/ even
+when selected directly. Mixing component and scenario directories is
+invalid. Check manifest.json in each selected folder before importing
+tests. Component and scenario runs cache the latest report at
+\&.cache/test\-runner/overview.md and archive results in
+\&.local/test\-results/<id>/.
 .SH OPTIONS
-Use each mode alone. Self\-tests and previews preserve the project
-report. Simulated failures are part of the preview.
+Use \-\-scenarios alone to run all scenarios. Select local directories
+without symlinks or '..'. The runner checks available RAM and storage
+before running scenarios. Non\-interactive runs stop on shortages.
+Choosing to skip affected scenarios marks the run INCOMPLETE. Use
+\-\-verify, \-\-self\-test and \-\-mock\-test alone. Verification
+covers components, runner self\-tests and scenarios without checking
+host resources. Verification, self\-tests and previews preserve the
+project report. Simulated failures are part of the preview.
 .TP
-.B \-\-scenarios
-Run only tests/scenarios/. May run VMs.
+.B \-\-verify
+Check all manifests without importing tests.
+.TP
+.B \-\-scenarios [DIRECTORY ...]
+Run selected scenarios or all. May run VMs.
 .TP
 .B \-\-self\-test
 Run tests/components/tools/test\-runner/.
@@ -40,6 +53,6 @@ Preview synthetic results only.
 .B \-h, \-\-help
 Show this help and exit.
 .SH EXIT STATUS
-Successful runs and previews exit with status 0. Failed runs and
-selections with no tests exit with status 1. Invalid arguments exit
-with status 2.
+Success and previews exit with status 0. Failed checks, empty
+selections and INCOMPLETE runs exit with status 1. Invalid arguments
+exit with status 2.

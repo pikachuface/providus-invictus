@@ -9,49 +9,93 @@ from discovery.paths import is_fixture, local_files, module_name
 #   Find each project test once, including suites whose directory
 #   names cannot be used in a Python import statement.
 
+EXCLUSIONS = {
+    COMPONENTS: (SELF_TESTS, SCENARIOS),
+    SELF_TESTS: (SCENARIOS,),
+    SCENARIOS: (SELF_TESTS,),
+}
+
 
 @dataclass
 class Selection:
     files: list[Path] = field(default_factory=list)
     errors: dict[Path, str] = field(default_factory=dict)
+    manifests: list[Path] = field(default_factory=list)
 
 
 def select_tests(directories: list[str]) -> Selection:
-    root = Path.cwd()
+    requested = directories or [str(COMPONENTS)]
+    return select_directories(requested, COMPONENTS)
+
+
+def select_scenarios(directories: list[str]) -> Selection:
+    if not directories:
+        return select_root(SCENARIOS)
+    return select_directories(directories, SCENARIOS)
+
+
+def select_directories(directories, suite: Path) -> Selection:
     selected = set()
+    includes_scenarios = False
     errors = []
 
-    for argument in directories or [str(COMPONENTS)]:
+    for argument in directories:
         try:
-            path = Path(argument).resolve(strict=True)
-            if path == root / TESTS:
-                path = (root / COMPONENTS).resolve(strict=True)
-        except (OSError, RuntimeError) as error:
+            directory = checked_directory(argument, suite)
+        except (OSError, RuntimeError, ValueError) as error:
             errors.append(f"{argument}: {error}")
             continue
 
-        if not path.is_relative_to(root / TESTS) or not path.is_dir():
-            errors.append(f"{argument}: expected a folder in tests/")
+        if suite == COMPONENTS and directory.is_relative_to(
+            SCENARIOS
+        ):
+            includes_scenarios = True
             continue
-        directory = path.relative_to(root)
-        if directory.is_relative_to(COMPONENTS):
-            selected.add(directory)
+        selected.add(directory)
+
+    if selected and includes_scenarios:
+        errors.append(
+            "Cannot mix component and scenario directories. "
+            "Run scenarios separately with --scenarios."
+        )
+        errors.extend(f"  {argument}" for argument in directories)
 
     if errors:
         raise ValueError("\n".join(errors))
 
-    return discover(selected, exclude=(SELF_TESTS, SCENARIOS))
+    return discover(selected, exclude=EXCLUSIONS[suite])
 
 
-def select_scenarios() -> Selection:
-    if (
-        not SCENARIOS.is_dir()
-        or SCENARIOS.resolve() != SCENARIOS.absolute()
-    ):
-        message = f"Expected a local directory at {SCENARIOS}/."
-        return Selection(errors={SCENARIOS: message})
+def checked_directory(argument: str, suite: Path) -> Path:
+    root = Path.cwd()
+    requested = Path(argument)
+    if suite == COMPONENTS and requested.absolute() == root / TESTS:
+        requested = COMPONENTS
 
-    return discover([SCENARIOS], exclude=(SELF_TESTS,))
+    path = requested.resolve(strict=True)
+    if not path.is_dir() or not path.is_relative_to(root / TESTS):
+        raise ValueError(f"expected a folder in {suite}/")
+
+    directory = path.relative_to(root)
+    # Links to reserved suites stay excluded from ordinary runs.
+    if suite == COMPONENTS:
+        if directory.is_relative_to(SCENARIOS):
+            return directory
+        if path.is_relative_to(SELF_TESTS.resolve()):
+            return directory
+
+    if not directory.is_relative_to(suite):
+        raise ValueError(f"expected a folder in {suite}/")
+    if ".." in requested.parts or path != requested.absolute():
+        raise ValueError("use a local path without links or '..'")
+    return directory
+
+
+def select_root(root: Path) -> Selection:
+    if not root.is_dir() or root.resolve() != root.absolute():
+        message = f"Expected a local directory at {root}/."
+        return Selection(errors={root: message})
+    return discover([root], exclude=EXCLUSIONS[root])
 
 
 def discover(selected, *, exclude) -> Selection:
@@ -63,6 +107,7 @@ def discover(selected, *, exclude) -> Selection:
         find_tests(directory, excluded, selection)
 
     selection.files.sort()
+    selection.manifests.sort()
     return selection
 
 
@@ -84,6 +129,11 @@ def find_tests(
         return
 
     for path in paths:
+        # Report invalid manifest links even in empty folders.
+        if path.name == "manifest.json":
+            selection.manifests.append(path)
+            continue
+
         # A link could lead back into self-tests or out of tests/.
         if path.is_symlink() or path.resolve() != path.absolute():
             continue

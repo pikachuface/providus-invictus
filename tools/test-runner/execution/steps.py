@@ -18,6 +18,13 @@ class Scenario(unittest.TestCase):
         if getattr(reporter, "scenarios_enabled", False) is not True:
             self.skipTest("Run with --scenarios to enable this test")
 
+    def before_boot(self) -> None:
+        self.require_scenarios()
+        self._reporter.before_boot()
+
+    def disposed(self) -> None:
+        self._reporter.disposed()
+
     def step(self, label: str):
         if not isinstance(label, str) or not label.strip():
             raise ValueError("A step label must be non-empty text")

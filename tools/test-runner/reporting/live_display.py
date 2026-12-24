@@ -1,6 +1,8 @@
 import os
 import shutil
+import stat
 import sys
+from select import PIPE_BUF
 from unicodedata import combining, east_asian_width
 
 from results.summary import RunSummary
@@ -112,7 +114,36 @@ class LiveDisplay:
             marker = self._status("RUNNING", RUNNING)
             self._write(prefix + " " * space + marker, end="")
 
+    def scenario_started(self, path, case):
+        """A full progress pipe must never delay worker cleanup."""
+        line = printable(f"Started {path}  {case}") + "\n"
+        data = line.encode("utf-8", "backslashreplace")
+        try:
+            descriptor = self.stream.fileno()
+            if stat.S_ISREG(os.fstat(descriptor).st_mode):
+                os.write(descriptor, data)
+                return
+
+            # Reopen instead of changing the caller's blocking mode.
+            # One atomic pipe write either fits or drops the notice.
+            if len(data) > PIPE_BUF:
+                return
+            flags = os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY
+            notice = os.open(f"/proc/self/fd/{descriptor}", flags)
+            try:
+                os.write(notice, data)
+            finally:
+                os.close(notice)
+        except (AttributeError, OSError, ValueError):
+            # The ordered report still uses the original stream.
+            return
+
     def start_test(self, label: str, current: int, total: int):
+        self.test_heading(label, current, total)
+        if self.interactive:
+            self._running("")
+
+    def test_heading(self, label: str, current: int, total: int):
         self._separate()
         count = f"{current}/{total}"
         gap = self._width() - columns(self.title) - len(count)
@@ -122,8 +153,6 @@ class LiveDisplay:
         else:
             self._write(self.title + " " * gap + count)
         self._lines(label)
-        if self.interactive:
-            self._running("")
 
     def _step_prefix(self, label):
         prefix = "  " + printable(label)
@@ -146,16 +175,19 @@ class LiveDisplay:
         if not self.interactive:
             self._write(" ...")
 
-    def finish_step(self, label, status, message, elapsed):
+    def finish_step(
+        self, label, status, message, elapsed, *, replay=False
+    ):
         if status == "PASS":
             status = "OK"
-        if elapsed is None:
+        started = elapsed is not None and not replay
+        if not started:
             self.step_prefix = self._step_prefix(label)
 
-        self._completed_step(status, elapsed)
+        self._completed_step(status, elapsed, started)
         self._details(message, "    ")
 
-    def _completed_step(self, status, elapsed):
+    def _completed_step(self, status, elapsed, started):
         marker = self._status(status, f"[{status}]")
         column = self._width() - STATUS_WIDTH
         duration = ""
@@ -167,7 +199,7 @@ class LiveDisplay:
 
         prefix = self.step_prefix
         space = column - columns(prefix)
-        if elapsed is not None and not self.interactive:
+        if started and not self.interactive:
             # The log already contains the first half of this row.
             prefix = ""
 
@@ -202,6 +234,8 @@ class LiveDisplay:
             "Errors": results.errors,
             "Skipped": results.skipped,
         }
+        if results.skipped_by_user:
+            summary["Skipped by user"] = results.skipped_by_user
         if results.expected_failures:
             summary["Expected failures"] = results.expected_failures
         if results.outside_errors:

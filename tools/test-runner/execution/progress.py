@@ -1,3 +1,4 @@
+import sys
 import unittest
 from time import monotonic
 
@@ -54,13 +55,48 @@ class Progress:
 class LiveResults(PythonResults):
     """Update progress as unittest records cases and steps."""
 
-    def __init__(self, progress: Progress, *, scenarios=False):
+    def __init__(
+        self, progress: Progress, *,
+        scenarios=False, cases=None, lease=None, inputs_stable=None,
+    ):
         super().__init__()
         self.progress = progress
         self.scenarios_enabled = scenarios
+        self.unstarted = dict(cases or {})
+        self._target = None
+        self._lease = lease
+        self._inputs_stable = inputs_stable
+        self._pending = None
+
+    @property
+    def cleanup_pending(self):
+        return self._pending is not None
+
+    def before_boot(self):
+        """Reserve the active case before starting any lab child."""
+        if not self.scenarios_enabled or self._lease is None:
+            raise RuntimeError("Scenario launch not authorised")
+        if self.cleanup_pending:
+            raise RuntimeError("Previous cleanup unconfirmed")
+
+        if self._target is None:
+            raise RuntimeError("No active scenario target")
+        if self._inputs_stable and not self._inputs_stable():
+            raise RuntimeError("Scenario blocked by changed inputs")
+        self._lease.reserve(self._target)
+        self._pending = self._target
+
+    def disposed(self):
+        if not self.cleanup_pending:
+            raise RuntimeError("No outstanding scenario launch")
+        self._lease.confirm_cleanup(self._pending)
+        self._pending = None
 
     def startTest(self, test):
         super().startTest(test)
+        if self.scenarios_enabled:
+            case = f"{type(test).__qualname__}.{test._testMethodName}"
+            self._target = self.unstarted.pop(case, None)
         self.progress.start_test(self.active_title)
 
     def addSkip(self, test, reason):
@@ -72,6 +108,16 @@ class LiveResults(PythonResults):
         self.addError(test, (unittest.SkipTest, error, None))
 
     def stopTest(self, test):
+        # unittest propagates Ctrl+C without recording an outcome.
+        # Reporting NO TESTS here would mask the interruption.
+        failure = sys.exc_info()
+        if isinstance(failure[1], KeyboardInterrupt):
+            self.addError(test, failure)
+        if self.cleanup_pending:
+            self.stop()
+            error = RuntimeError("Scenario cleanup unconfirmed")
+            self.addError(test, (RuntimeError, error, None))
+        self._target = None
         super().stopTest(test)
         item = self.items[-1]
         for step in item.children:
@@ -79,6 +125,11 @@ class LiveResults(PythonResults):
                 self.progress.finish_step(step.label, "BLOCKED")
         message = "\n".join(item.messages)
         self.progress.finish_test(item.summary(), message)
+
+        # Stopping between cases preserves class and module cleanup.
+        if not self.shouldStop and self._inputs_stable:
+            if not self._inputs_stable():
+                self.stop()
 
     def start_step(self, item):
         super().start_step(item)
