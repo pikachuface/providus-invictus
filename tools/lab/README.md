@@ -21,8 +21,9 @@ uses no disk image or operating system.
 ## Choose a check
 
 Run these checks from the repository root as an ordinary user.
-Each replaces the [test report][report] at
-`.cache/test-runner/overview.md`.
+These runs share the [test report][report] at
+`.cache/test-runner/overview.md`. A [lock conflict][locks]
+stops the new run before it replaces the report.
 
 - **Offline only** — `./bin/run-tests tests/components/tools/lab`
   runs the [lab component tests][offline] without starting a VM.
@@ -80,8 +81,10 @@ operation remains untested.
 
 ## Trace cleanup
 
-For each lab launch, the [scenario runner][lifetime] starts
-a **launcher relay** and an independent **[supervisor]**.
+Before each launch, the [scenario controller][controller] calls
+`before_boot()` to create a `.pending` marker. The [scenario
+runner][lifetime] starts a **launcher relay** and an independent
+**[supervisor]**.
 Only the relay writes requests to the supervisor. The runner
 stays alive to check the result.
 
@@ -97,8 +100,14 @@ stays alive to check the result.
 If the runner catches an interruption, it closes the relay’s
 input first, waits for the relay to exit, then waits for the
 supervisor’s result. Both waits have time limits.
-**Unconfirmed cleanup blocks further lab launches in this test
-process.** See the [interruption tests][interruptions].
+See the [interruption tests][interruptions].
+
+The controller calls `disposed()` to clear the marker only after
+confirming cleanup or that nothing launched. This can happen even
+when a test fails. If the marker remains, [check the pending
+launch][pending] before retrying. Account for that run’s relay,
+supervisor, sandbox worker, QEMU guest, TAP handles and network
+namespaces. A stopped runner alone cannot confirm disposal.
 
 The simulated failure test first confirms real disposal. It
 then adds `cleanup_error` to a copy of the result and checks
@@ -117,6 +126,10 @@ Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
 [report]: ../../documents/knowledge/guides/development/test-runner.md
+[locks]:
+  ../../documents/knowledge/guides/development/test-runner.md#resolve-a-lock-conflict
+[pending]:
+  ../../documents/knowledge/guides/development/test-runner.md#check-a-pending-launch
 [scope]:
   ../../documents/knowledge/guides/development/test-runner.md#select-scenario-directories
 [offline]: ../../tests/components/tools/lab/

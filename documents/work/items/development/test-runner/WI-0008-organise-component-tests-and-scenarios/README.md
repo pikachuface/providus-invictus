@@ -12,6 +12,7 @@ that can start guests or need extra resources.
 
 - [Why separate the suites?](#why-separate-the-suites)
 - [Current change](#current-change)
+- [Scenario directory checks](#scenario-directory-checks)
 - [Manifest checks](#manifest-checks)
 - [Migration checks](#migration-checks)
 - [Planned changes](#planned-changes)
@@ -37,14 +38,33 @@ fails to load.
 
 ## Current change
 
-**[Select scenario directories][scope] with explicit opt-in.**
+**[Execution lock checks][locks] passed** with both launchers
+in two disposable Git worktrees sharing one private `HOME`.
+Locks span worktrees so a second checkout can’t run the same
+test concurrently. Source files remain editable.
+
+- [x] A duplicate component request failed before test imports.
+  An unrelated component ran concurrently.
+- [x] While one synthetic launch held the scheduler lock, the
+  second runner could start neither the same case nor another.
+- [x] Killing the synthetic runner left a `.pending` marker that
+  blocked a retry in the second checkout. In a separate check,
+  confirmed disposal allowed a retry.
+
+## Scenario directory checks
+
+**[PR #50][directories] added [scenario directory selection][scope].**
 [PR #48][move] ran only the components in a mixed selection.
 That could look like a successful run of everything requested.
 Reject mixed paths before importing tests so the caller can
 split the request.
 
-**171/171 runner self-tests passed** in a disposable copy with
-synthetic scenarios. No guest ran.
+The coordinator ran **8/8 scoped diskless KVM scenarios** in
+private PID and disconnected network namespaces. All passed
+and no processes remained.
+
+The independent **171/171 runner self-tests** passed in a
+disposable copy using synthetic scenarios without guests.
 
 - [x] Both launchers ran only the selected cases once despite
   overlapping paths. An empty selection exited 1 without
@@ -110,15 +130,9 @@ new runner capabilities so a new test couldn’t hide a missing one.
 
 ## Planned changes
 
-Each step below gets a separate PR after directory selection.
+Each step below gets a separate PR after execution locks.
 Keep scenario opt-in and independent runner self-tests throughout.
 
-- [ ] **Per-test execution locks.** Use a lock under `.cache/`
-  to prevent duplicate execution across CLI processes.
-  Hold one test open, request it again
-  and check that only one copy runs. A different test can run.
-  Interrupt the holder and check that a retry can acquire the
-  lock. Source files remain editable.
 - [ ] **Input hashes.** Detect edits while a test runs. Change
   a declared input during a run and identify the affected
   result. Repeat with unchanged inputs and confirm that every
@@ -158,7 +172,10 @@ nothing about that assertion.
 [isolation]: https://github.com/pikachuface/magnum-opus/pull/47
 [move]: https://github.com/pikachuface/magnum-opus/pull/48
 [manifests]: https://github.com/pikachuface/magnum-opus/pull/49
+[directories]: https://github.com/pikachuface/magnum-opus/pull/50
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[locks]:
+  ../../../../../knowledge/guides/development/test-runner.md#resolve-a-lock-conflict
 [scope]:
   ../../../../../knowledge/guides/development/test-runner.md#select-scenario-directories
 [verify]:

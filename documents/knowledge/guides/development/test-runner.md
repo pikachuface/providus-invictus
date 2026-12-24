@@ -12,6 +12,8 @@ Choose a suite and check which tests ran in your checkout.
   - [Components and runner self-tests][component-example]
   - [Scenarios](#scenarios)
 - [Read the results](#read-the-results)
+- [Resolve a lock conflict](#resolve-a-lock-conflict)
+  - [Check a pending launch](#check-a-pending-launch)
 - [Enable Tab completion](#enable-tab-completion)
 - [Name a test and its steps](#name-a-test-and-its-steps)
 - [Update the manual and completions][update]
@@ -206,12 +208,14 @@ too. A successful preview can show simulated failures and even
 | Exit status | Meaning |
 | --- | --- |
 | `0` | Successful verification, run, preview or help request |
-| `1` | Failed check, empty selection or error saving the report |
+| `1` | Failed check, lock conflict, empty run or report error |
 | `2` | Invalid arguments or directories. No tests ran. |
 
 One invalid directory stops the whole selection. Component and
 scenario runs share `.cache/test-runner/overview.md`.
 Even an empty selection replaces the previous project report.
+A [lock conflict](#resolve-a-lock-conflict) stops the new run
+before it writes a report.
 
 The counter tracks tests. Steps appear under their test and
 never increase the count.
@@ -234,6 +238,57 @@ run, redirect standard output.
 mkdir -p .cache/test-runner
 ./bin/run-tests --self-test 2> .cache/test-runner/progress.log
 ```
+
+## Resolve a lock conflict
+
+If you see **`is locked`**, check the other terminal or worktree.
+Wait for the active run to finish, then retry. The last owner
+record lists a run ID, PID and target. It can be stale. Never
+stop a process based on that PID alone or delete a lock file
+to force a retry.
+
+For component and scenario runs, both launchers [acquire
+locks][locks] for the entire selection before importing test
+modules. They lock each selected component file
+by its repository path and each scenario by path and case.
+If any lock is busy, the new run releases any locks it acquired
+and exits `1` immediately. Source files remain editable.
+
+Different component files can run concurrently. A **per-user
+scheduler lock** allows only one scenario run at a time, even
+when two runs select different cases.
+
+This coordinates cooperating launchers across worktrees using
+the **same account and stable `HOME`**. Separate accounts or
+different home directories have no such guarantee. Keep the two
+runner directories private to your account (`0700`, files `0600`).
+
+- `~/.cache/magnum-opus/` holds `.lock` files.
+- `~/.local/state/magnum-opus/` holds separately locked `.owner`
+  records and `.pending` markers. Clearing the cache cannot
+  release ownership or clear an unresolved launch.
+
+### Check a pending launch
+
+**`Scenario cleanup unconfirmed`** means the runner lacks proof
+that nothing launched or that all resources were released.
+A single `.pending` marker blocks all further scenario runs,
+including those from other worktrees sharing that home. The
+runner never clears a marker based on its age or a missing PID.
+
+1. Keep the marker. Match its run ID and case to the original
+   run. Check whether that run is still active.
+2. Confirm that nothing launched or verify [lab cleanup][cleanup]
+   for that run.
+3. Once the run has stopped and you have that evidence, remove
+   **only the unchanged marker named in the error**.
+   If ownership or cleanup is uncertain, leave it in place.
+   Never switch `HOME` to bypass the check.
+
+This protects against **runner process failure**. The operating
+system releases the process locks when the runner dies. An
+outstanding marker remains. There is no recovery guarantee for
+power loss, a host crash or lost state files.
 
 ## Enable Tab completion
 
@@ -361,6 +416,8 @@ match the command definitions.
 [update]: #update-the-manual-and-completions
 [launcher]: ../../../../bin/run-tests
 [lab]: ../../../../tools/lab/README.md
+[cleanup]: ../../../../tools/lab/README.md#trace-cleanup
+[locks]: ../../../../tools/test-runner/execution/locks.py
 [original launcher]: ../../../../tests/run-tests.sh
 [components]: ../../../../tests/components/
 [scenarios]: ../../../../tests/scenarios/
