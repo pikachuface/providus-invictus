@@ -51,8 +51,10 @@ or `sudo`.
 
 ## Read the evidence
 
-Look for [the isolation tests][cases] in the report. Check that
-the cases passed and their steps ran. With `--scenarios` the
+Check the overall result first. [Changed inputs][inputs] invalidate
+the run even if every guest shut down cleanly. Then look for
+[the isolation tests][cases] in the report. Check that the
+cases passed and their steps ran. With `--scenarios` the
 runner reports skips as errors. A blocked step leaves its
 behaviour unverified.
 
@@ -126,6 +128,8 @@ Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
 [report]: ../../documents/knowledge/guides/development/test-runner.md
+[inputs]:
+  ../../documents/knowledge/guides/development/test-runner.md#check-for-changed-inputs
 [locks]:
   ../../documents/knowledge/guides/development/test-runner.md#resolve-a-lock-conflict
 [pending]:

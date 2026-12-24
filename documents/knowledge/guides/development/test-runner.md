@@ -12,6 +12,7 @@ Choose a suite and check which tests ran in your checkout.
   - [Components and runner self-tests][component-example]
   - [Scenarios](#scenarios)
 - [Read the results](#read-the-results)
+  - [Check for changed inputs](#check-for-changed-inputs)
 - [Resolve a lock conflict](#resolve-a-lock-conflict)
   - [Check a pending launch](#check-a-pending-launch)
 - [Enable Tab completion](#enable-tab-completion)
@@ -238,6 +239,39 @@ run, redirect standard output.
 mkdir -p .cache/test-runner
 ./bin/run-tests --self-test 2> .cache/test-runner/progress.log
 ```
+
+### Check for changed inputs
+
+> *Every test passed. Why did the run exit 1?*
+
+Look for **Test inputs** in the terminal and `ADDED`, `MISSING`
+or `CHANGED` beside a path in the report. A detected change
+invalidates the whole run, even if the last test passed.
+Finish your edits, check the listed paths and rerun the same
+selection. Restoring a file after detection won’t rescue the run.
+
+Before importing component or scenario suites, the runner saves
+each input’s path and initial SHA-256 hash in
+`.cache/test-runner/runs/<id>/inputs.lock`. This cache file
+doesn’t lock source files or provide durable result history.
+Matching hashes never cause the runner to skip a selected test.
+
+The runner checks selected test sources, manifests and explicit
+[`inputs`](#write-a-manifest). In a Git checkout it also checks
+relevant tracked files, including the runner, launchers and the
+selected tool’s implementation and tests. It reads your working
+files, including unstaged edits. Unrelated parts of the checkout
+stay outside the selection.
+
+Checks run before suite imports and execution, between scenario
+cases, before lab launches and at the end. Once the runner
+detects a change, it starts no further suites or scenarios.
+Remaining work appears as `BLOCKED`. A component file already
+running can finish.
+
+An edit restored between checks can escape detection. So can an
+untracked helper. Declare extra dependencies explicitly in the
+manifest, even if a test imports them.
 
 ## Resolve a lock conflict
 

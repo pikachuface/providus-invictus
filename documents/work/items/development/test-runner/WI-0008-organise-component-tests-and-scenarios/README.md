@@ -12,6 +12,7 @@ that can start guests or need extra resources.
 
 - [Why separate the suites?](#why-separate-the-suites)
 - [Current change](#current-change)
+- [Execution lock checks](#execution-lock-checks)
 - [Scenario directory checks](#scenario-directory-checks)
 - [Manifest checks](#manifest-checks)
 - [Migration checks](#migration-checks)
@@ -38,10 +39,24 @@ fails to load.
 
 ## Current change
 
-**[Execution lock checks][locks] passed** with both launchers
-in two disposable Git worktrees sharing one private `HOME`.
-Locks span worktrees so a second checkout can’t run the same
-test concurrently. Source files remain editable.
+**[Detect input changes][inputs] during a run.** Keep source
+files editable and avoid reporting success for a mixture of
+two revisions.
+
+- [ ] Change a declared input during a run. Check that the
+  report identifies the path, the run fails and no new work
+  starts after detection.
+- [ ] Repeat with unchanged inputs. Check that every selected
+  test runs again and unrelated edits leave the result intact.
+
+## Execution lock checks
+
+**[PR #51][ownership] passed 196/196 runner self-tests and
+169/169 component tests.** All **8/8 diskless KVM scenarios**
+passed with extra PID and network isolation. No guests remained.
+
+We checked [execution locks][locks] with both launchers in two
+disposable Git worktrees sharing one private `HOME`.
 
 - [x] A duplicate component request failed before test imports.
   An unrelated component ran concurrently.
@@ -130,13 +145,9 @@ new runner capabilities so a new test couldn’t hide a missing one.
 
 ## Planned changes
 
-Each step below gets a separate PR after execution locks.
+Each step below gets a separate PR after input change detection.
 Keep scenario opt-in and independent runner self-tests throughout.
 
-- [ ] **Input hashes.** Detect edits while a test runs. Change
-  a declared input during a run and identify the affected
-  result. Repeat with unchanged inputs and confirm that every
-  selected test still runs.
 - [ ] **Local result history.** Keep unfinished runs in
   `.cache/` and completed runs in `.local/test-results/`.
   Finish two runs and interrupt a third. Check that both
@@ -173,7 +184,10 @@ nothing about that assertion.
 [move]: https://github.com/pikachuface/magnum-opus/pull/48
 [manifests]: https://github.com/pikachuface/magnum-opus/pull/49
 [directories]: https://github.com/pikachuface/magnum-opus/pull/50
+[ownership]: https://github.com/pikachuface/magnum-opus/pull/51
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[inputs]:
+  ../../../../../knowledge/guides/development/test-runner.md#check-for-changed-inputs
 [locks]:
   ../../../../../knowledge/guides/development/test-runner.md#resolve-a-lock-conflict
 [scope]:
