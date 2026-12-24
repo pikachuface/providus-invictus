@@ -20,7 +20,10 @@ _complete_run_tests() {
         [[ ${COMP_WORDS[i]} != -* ]] || return 0
     done
     if (( ${#COMP_WORDS[@]} == 2 )); then
-        for flag in @FLAGS@; do
+        local -a flags=(
+@FLAGS@
+        )
+        for flag in "${flags[@]}"; do
             [[ $flag == "$word"* ]] && COMPREPLY+=("$flag")
         done
     fi
@@ -108,8 +111,9 @@ def completion_files(flags, regenerate, launchers):
         "            " + quote(f"{flag}:{help_text}")
         for flag, help_text in flags.items()
     ]
+    bash_flags = ["            " + flag for flag in flags]
     bash = (
-        BASH.replace("@FLAGS@", " ".join(flags))
+        BASH.replace("@FLAGS@", "\n".join(bash_flags))
         .replace("@LAUNCHERS@", " ".join(launchers))
         .replace("@DIRECTORIES@", folders)
         .replace("@LOWER@", "${item,,}")

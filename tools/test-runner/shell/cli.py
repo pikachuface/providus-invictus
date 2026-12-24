@@ -24,25 +24,29 @@ DIRECTORIES = (
 DISCOVERY = (
     f"Skip folders named {', '.join(sorted(FIXTURE_FOLDERS))}, "
     f"plus {SELF_TESTS.as_posix()}/ and {SCENARIOS.as_posix()}/ "
-    "even when selected directly. "
+    "even when selected directly. Check manifest.json in each "
+    "selected test folder before importing tests. "
     f"Component and scenario runs write {REPORT.as_posix()}."
 )
 MODES = {
+    "--verify": "Check all manifests without importing tests.",
     "--scenarios": f"Run only {SCENARIOS.as_posix()}/. May run VMs.",
     "--self-test": f"Run {SELF_TESTS.as_posix()}/.",
     "--mock-test": "Preview synthetic results only.",
 }
 MODE_RULE = (
-    "Use each mode alone. Self-tests and previews preserve the "
-    "project report. "
+    "Use each mode alone. Verification covers components, runner "
+    "self-tests and scenarios without checking host resources. "
+    "Verification, self-tests and previews "
+    "preserve the project report. "
     "Simulated failures are part of the preview."
 )
 HELP_FLAGS = ("-h", "--help")
 HELP_TEXT = "Show this help and exit."
 USAGE = " | ".join(["[DIRECTORY ...]", *MODES, *HELP_FLAGS])
 EXIT_STATUS = (
-    "Successful runs and previews exit with status 0. "
-    "Failed runs and selections with no tests exit with status 1. "
+    "Success and previews exit with status 0. "
+    "Failed checks and selections with no tests exit with status 1. "
     "Invalid arguments exit with status 2."
 )
 

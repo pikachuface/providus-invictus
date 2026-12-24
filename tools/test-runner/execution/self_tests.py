@@ -1,8 +1,9 @@
 import os
 import unittest
 
-from discovery.paths import REPOSITORY, SCENARIOS, SELF_TESTS
-from discovery.selection import discover
+from discovery.manifests import plan
+from discovery.paths import REPOSITORY, SELF_TESTS
+from discovery.selection import select_root
 from discovery.suites import load_suite
 from execution.progress import LiveResults, Progress
 from reporting.live_display import LiveDisplay
@@ -24,15 +25,23 @@ def run_self_tests() -> int:
         return 1
 
     try:
-        selection = discover([SELF_TESTS], exclude=(SCENARIOS,))
-    except OSError as error:
+        selection = select_root(SELF_TESTS)
+    except (OSError, RuntimeError) as error:
         print_problem(f"Cannot read {SELF_TESTS}/: {error}")
+        return 1
+
+    planned = plan(selection, scenarios=False)
+    if planned.errors:
+        print_problem("Invalid runner manifests. No tests ran.")
+        for message in (selection.errors | planned.errors).values():
+            print_problem(message)
         return 1
 
     suite = unittest.TestSuite()
     for path, message in selection.errors.items():
         suite.addTest(failed_import(path, OSError(message)))
-    for path in selection.files:
+    for target in planned.targets:
+        path = target.path
         try:
             suite.addTest(load_suite(path))
         except (Exception, SystemExit) as error:

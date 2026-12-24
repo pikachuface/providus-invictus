@@ -3,6 +3,7 @@ import sys
 import unittest
 from contextlib import contextmanager
 
+from discovery.manifests import plan
 from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
 from discovery.selection import select_scenarios, select_tests
 from discovery.suites import load_suite
@@ -48,8 +49,9 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
         print_problem(f"No tests ran.\n{error}")
         return 2
 
+    planned = plan(selection, scenarios=scenarios)
     results, suites, total = load_project(
-        selection, scenarios=scenarios
+        selection, planned, scenarios=scenarios
     )
     heading = "Scenario tests" if scenarios else "Component tests"
     progress = Progress(total, LiveDisplay(heading))
@@ -91,9 +93,10 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
     return 1 if status in UNSUCCESSFUL else 0
 
 
-def load_project(selection, *, scenarios):
+def load_project(selection, planned, *, scenarios):
     results = {}
-    for path, message in selection.errors.items():
+    errors = selection.errors | planned.errors
+    for path, message in errors.items():
         results[path] = ResultItem(
             label=path.name + ("/" if path.is_dir() else ""),
             status="ERROR",
@@ -103,11 +106,15 @@ def load_project(selection, *, scenarios):
     # Count before execution. Import each selected module only once.
     suites = {}
     total = 0
-    for path in selection.files:
+    scenario_targets = planned.targets if scenarios else None
+    paths = dict.fromkeys(target.path for target in planned.targets)
+    for path in paths:
         result = ResultItem(label=path.name)
         results[path] = result
         with capture_errors(path, result, scenarios=scenarios):
-            suite = load_suite(path)
+            suite = load_suite(
+                path, scenario_targets=scenario_targets
+            )
             total += suite.countTestCases()
             suites[path] = suite
 

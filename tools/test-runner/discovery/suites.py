@@ -6,6 +6,7 @@ from importlib.machinery import PathFinder
 from importlib.util import module_from_spec
 from pathlib import Path
 
+from discovery.manifests import check_suite
 from discovery.paths import REPOSITORY, TESTS, module_name
 
 # Purpose:
@@ -52,7 +53,9 @@ class SuiteLoader(unittest.TestLoader):
         return names
 
 
-def load_suite(path: Path) -> unittest.TestSuite:
+def load_suite(
+    path: Path, *, scenario_targets=None
+) -> unittest.TestSuite:
     # unittest can run its global cleanups but cannot detach them.
     # Keep entries opaque. Loading and execution must stay serial.
     stack = getattr(unittest.case, "_module_cleanups", None)
@@ -69,6 +72,9 @@ def load_suite(path: Path) -> unittest.TestSuite:
             raise ImportError(message)
 
         suite = collect_tests(module)
+        # A rejected suite never reaches setUpModule.
+        if scenario_targets is not None:
+            check_suite(path, suite, scenario_targets)
         if stack and suite.countTestCases():
             defer_module_cleanups(module, stack)
         return suite

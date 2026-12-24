@@ -16,6 +16,11 @@ def main() -> int:
     os.chdir(REPOSITORY)
     sys.path.insert(1, str(REPOSITORY))
 
+    if args.verify:
+        from execution.verification import verify
+
+        return verify()
+
     if args.mock_test:
         from execution.preview import show_preview
 

@@ -1,0 +1,10 @@
+{
+  "files": {
+    "test_command.py": {},
+    "test_launch.py": {
+      "inputs": [
+        "bin/trace"
+      ]
+    }
+  }
+}

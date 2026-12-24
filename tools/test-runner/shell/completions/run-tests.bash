@@ -14,7 +14,15 @@ _complete_run_tests() {
         [[ ${COMP_WORDS[i]} != -* ]] || return 0
     done
     if (( ${#COMP_WORDS[@]} == 2 )); then
-        for flag in --scenarios --self-test --mock-test -h --help; do
+        local -a flags=(
+            --verify
+            --scenarios
+            --self-test
+            --mock-test
+            -h
+            --help
+        )
+        for flag in "${flags[@]}"; do
             [[ $flag == "$word"* ]] && COMPREPLY+=("$flag")
         done
     fi

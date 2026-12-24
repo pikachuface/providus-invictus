@@ -15,6 +15,7 @@ _complete_run_tests() {
     done
     if (( $#words == 2 )) && [[ -z $word || $word == -* ]]; then
         local -a flags=(
+            '--verify:Check all manifests without importing tests.'
             '--scenarios:Run only tests/scenarios/. May run VMs.'
             '--self-test:Run tests/components/tools/test-runner/.'
             '--mock-test:Preview synthetic results only.'

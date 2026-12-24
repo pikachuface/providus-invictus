@@ -7,12 +7,12 @@
 run\-tests, run\-tests.sh \- run local project tests
 .SH SYNOPSIS
 .B bin/run\-tests
-[DIRECTORY ...] | \-\-scenarios | \-\-self\-test | \-\-mock\-test |
-\-h | \-\-help
+[DIRECTORY ...] | \-\-verify | \-\-scenarios | \-\-self\-test |
+\-\-mock\-test | \-h | \-\-help
 .br
 .B tests/run\-tests.sh
-[DIRECTORY ...] | \-\-scenarios | \-\-self\-test | \-\-mock\-test |
-\-h | \-\-help
+[DIRECTORY ...] | \-\-verify | \-\-scenarios | \-\-self\-test |
+\-\-mock\-test | \-h | \-\-help
 .br
 .SH DESCRIPTION
 Run test_*.py files with Python 3.9 or later.
@@ -22,11 +22,17 @@ once.
 .PP
 Skip folders named __pycache__, expected, simulation, plus
 tests/components/tools/test\-runner/ and tests/scenarios/ even when
-selected directly. Component and scenario runs write
+selected directly. Check manifest.json in each selected test folder
+before importing tests. Component and scenario runs write
 \&.cache/test\-runner/overview.md.
 .SH OPTIONS
-Use each mode alone. Self\-tests and previews preserve the project
-report. Simulated failures are part of the preview.
+Use each mode alone. Verification covers components, runner
+self\-tests and scenarios without checking host resources.
+Verification, self\-tests and previews preserve the project report.
+Simulated failures are part of the preview.
+.TP
+.B \-\-verify
+Check all manifests without importing tests.
 .TP
 .B \-\-scenarios
 Run only tests/scenarios/. May run VMs.
@@ -40,6 +46,6 @@ Preview synthetic results only.
 .B \-h, \-\-help
 Show this help and exit.
 .SH EXIT STATUS
-Successful runs and previews exit with status 0. Failed runs and
-selections with no tests exit with status 1. Invalid arguments exit
-with status 2.
+Success and previews exit with status 0. Failed checks and selections
+with no tests exit with status 1. Invalid arguments exit with status
+2.

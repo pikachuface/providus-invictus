@@ -9,11 +9,18 @@ from discovery.paths import is_fixture, local_files, module_name
 #   Find each project test once, including suites whose directory
 #   names cannot be used in a Python import statement.
 
+EXCLUSIONS = {
+    COMPONENTS: (SELF_TESTS, SCENARIOS),
+    SELF_TESTS: (SCENARIOS,),
+    SCENARIOS: (SELF_TESTS,),
+}
+
 
 @dataclass
 class Selection:
     files: list[Path] = field(default_factory=list)
     errors: dict[Path, str] = field(default_factory=dict)
+    manifests: list[Path] = field(default_factory=list)
 
 
 def select_tests(directories: list[str]) -> Selection:
@@ -40,18 +47,18 @@ def select_tests(directories: list[str]) -> Selection:
     if errors:
         raise ValueError("\n".join(errors))
 
-    return discover(selected, exclude=(SELF_TESTS, SCENARIOS))
+    return discover(selected, exclude=EXCLUSIONS[COMPONENTS])
 
 
 def select_scenarios() -> Selection:
-    if (
-        not SCENARIOS.is_dir()
-        or SCENARIOS.resolve() != SCENARIOS.absolute()
-    ):
-        message = f"Expected a local directory at {SCENARIOS}/."
-        return Selection(errors={SCENARIOS: message})
+    return select_root(SCENARIOS)
 
-    return discover([SCENARIOS], exclude=(SELF_TESTS,))
+
+def select_root(root: Path) -> Selection:
+    if not root.is_dir() or root.resolve() != root.absolute():
+        message = f"Expected a local directory at {root}/."
+        return Selection(errors={root: message})
+    return discover([root], exclude=EXCLUSIONS[root])
 
 
 def discover(selected, *, exclude) -> Selection:
@@ -63,6 +70,7 @@ def discover(selected, *, exclude) -> Selection:
         find_tests(directory, excluded, selection)
 
     selection.files.sort()
+    selection.manifests.sort()
     return selection
 
 
@@ -84,6 +92,11 @@ def find_tests(
         return
 
     for path in paths:
+        # Report invalid manifest links even in empty folders.
+        if path.name == "manifest.json":
+            selection.manifests.append(path)
+            continue
+
         # A link could lead back into self-tests or out of tests/.
         if path.is_symlink() or path.resolve() != path.absolute():
             continue

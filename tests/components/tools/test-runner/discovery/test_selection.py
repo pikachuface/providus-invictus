@@ -59,6 +59,21 @@ class ProjectSelectionTests(unittest.TestCase):
 
         self.assertEqual([self.docs, self.network], selected.files)
 
+    def test_selects_orphan_and_linked_manifests_once(self):
+        """Discovery - Includes invalid manifests for validation"""
+        root = Path("tests/components")
+        orphan = root / "empty/manifest.json"
+        linked = self.docs.with_name("manifest.json")
+        self.create_file(orphan)
+        linked.symlink_to(orphan.absolute())
+        self.create_file(self.runner / "manifest.json")
+        self.create_file(root / "expected/manifest.json")
+        self.create_file(Path("tests/scenarios/manifest.json"))
+
+        selection = select_tests([str(root), str(linked.parent)])
+
+        self.assertEqual([linked, orphan], selection.manifests)
+
     def test_explicit_self_test_paths_stay_excluded(self):
         """Explicit self-test paths - Stay excluded"""
         requested = [

@@ -1,0 +1,10 @@
+{
+  "files": {
+    "test_launch.py": {
+      "inputs": [
+        "bin/run-tests",
+        "tests/run-tests.sh"
+      ]
+    }
+  }
+}

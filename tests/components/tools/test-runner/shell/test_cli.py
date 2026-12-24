@@ -33,6 +33,7 @@ class ArgumentTests(unittest.TestCase):
         self.assertIs(args.self_test, False)
         self.assertIs(args.mock_test, False)
         self.assertIs(args.scenarios, False)
+        self.assertIs(args.verify, False)
 
     def test_standalone_modes(self):
         """Standalone modes - Select the requested suite"""
@@ -51,6 +52,11 @@ class ArgumentTests(unittest.TestCase):
         self.assertIs(scenarios.self_test, False)
         self.assertIs(scenarios.mock_test, False)
         self.assertEqual([], scenarios.directories)
+
+        verify = self.parse("--verify")
+        self.assertIs(verify.verify, True)
+        self.assertIs(verify.scenarios, False)
+        self.assertEqual([], verify.directories)
 
     def usage_error(self, *arguments):
         errors = StringIO()
@@ -95,6 +101,8 @@ class ArgumentTests(unittest.TestCase):
         self.assertIn("--mock-test", help_text)
         self.assertIn("--self-test", help_text)
         self.assertIn("--scenarios", help_text)
+        self.assertIn("--verify", help_text)
+        self.assertIn("manifest.json", help_text)
         self.assertIn("tests/scenarios/", help_text)
         # argparse can wrap the report path after the hyphen.
         unwrapped = help_text.replace("-\n", "-")
@@ -173,6 +181,8 @@ class GeneratedHelpTests(unittest.TestCase):
     def test_manual_lists_both_launchers(self):
         """Manual - Either command accepts the same arguments"""
         page = cli.render_man_page()
+        self.assertIn(r"\-\-verify", page)
+        self.assertIn("manifest.json", page)
         for launcher in (r"bin/run\-tests", r"tests/run\-tests.sh"):
             self.assertIn(launcher, page)
 

@@ -1,3 +1,4 @@
+import json
 import os
 import py_compile
 import shlex
@@ -32,6 +33,7 @@ class NetworkTests(unittest.TestCase):
 """
 
 IMPORT_TRAP = 'raise RuntimeError("Simulated import failure")'
+IMPORT_MARKER = 'from pathlib import Path\nPath("imported").touch()\n'
 LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
 
 COMPONENTS = Path("tests/components")
@@ -67,6 +69,30 @@ class LauncherTests(unittest.TestCase):
         self.write(SELF_TESTS / "test_self.py", IMPORT_TRAP)
 
     def write(self, name, source):
+        relative = Path(name)
+        if (
+            relative.is_relative_to(COMPONENTS)
+            and relative.match("test_*.py")
+        ):
+            self.declare(relative, {})
+        self.write_file(name, source)
+
+    def write_scenario(self, name, source, case):
+        self.declare(Path(name), {
+            "memory_mib": 512,
+            "cases": {case: {}},
+        })
+        self.write_file(name, source)
+
+    def declare(self, test, settings):
+        manifest = self.project / test.with_name("manifest.json")
+        data = {"files": {}}
+        if manifest.exists():
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["files"][test.name] = settings
+        self.write_file(manifest, json.dumps(data))
+
+    def write_file(self, name, source):
         path = self.project / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source, encoding="utf-8")
@@ -104,6 +130,112 @@ class LauncherTests(unittest.TestCase):
             capture_output=True,
             encoding="utf-8",
         )
+
+    def test_verify_checks_all_trees_without_imports_or_reports(self):
+        """Verification - Reports all gaps and checks the repair"""
+        self.write("tests/__init__.py", IMPORT_MARKER)
+        self.write(
+            "tools/test-runner/execution/project.py", IMPORT_TRAP
+        )
+        missing = COMPONENTS / "test_removed.py"
+        added = COMPONENTS / "test_added.py"
+        scenario = LAB_SCENARIOS / "test_lab.py"
+        self.declare(missing, {})
+        self.write_file(added, IMPORT_MARKER)
+        self.write_file(SELF_TESTS / "test_extra.py", IMPORT_MARKER)
+        self.write_scenario(
+            scenario,
+            IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_missing",
+        )
+        previous = b"Last project report\n"
+        self.report.parent.mkdir(parents=True)
+        self.report.write_bytes(previous)
+
+        run = self.run_tests("--verify")
+        self.assertEqual(1, run.returncode, run.stderr)
+        for problem in (
+            missing.name,
+            added.name,
+            "test_extra.py",
+            "GuardedTests.test_missing",
+            "GuardedTests.test_start",
+        ):
+            self.assertIn(problem, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertEqual(previous, self.report.read_bytes())
+
+        (self.project / added).rename(self.project / missing)
+        self.declare(SELF_TESTS / "test_extra.py", {})
+        self.write_scenario(
+            scenario,
+            IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell("--verify", launcher=launcher)
+                self.assertEqual(0, run.returncode, run.stderr)
+                self.assertIn("Verified", run.stdout)
+                self.assertFalse((self.project / "imported").exists())
+                self.assertEqual(previous, self.report.read_bytes())
+
+    def test_manifest_errors_stop_selected_suites_before_import(self):
+        """Manifest errors - Block imports only in the chosen mode"""
+        self.write(COMPONENTS / "test_ready.py", IMPORT_MARKER)
+        self.write_file(COMPONENTS / "b/test_extra.py", IMPORT_TRAP)
+        self.write(SELF_TESTS / "test_self.py", PASSING_TEST)
+
+        run = self.run_tests()
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_extra.py", run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+
+        own = self.run_tests("--self-test")
+        self.assertEqual(0, own.returncode, own.stderr)
+        self.assertRegex(own.stderr, r"Total: +1\n")
+
+        self.write_file(SELF_TESTS / "test_extra.py", IMPORT_MARKER)
+        own = self.run_tests("--self-test")
+        self.assertEqual(1, own.returncode)
+        self.assertIn("test_extra.py", own.stderr)
+        self.assertFalse((self.project / "imported").exists())
+
+    def test_checks_scenarios_before_and_after_import(self):
+        """Scenarios - Reject undeclared and substituted cases"""
+        test = LAB_SCENARIOS / "test_lab.py"
+        self.write_scenario(
+            test,
+            IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_missing",
+        )
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("GuardedTests.test_missing", run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+
+        duplicate = """
+import unittest
+
+def load_tests(loader, tests, pattern):
+    fixture = Path("fixture")
+    fixture.touch(exist_ok=False)
+    unittest.addModuleCleanup(fixture.unlink)
+    tests.addTest(GuardedTests("test_start"))
+    return tests
+"""
+        self.write_scenario(
+            test,
+            GUARDED_TEST + duplicate,
+            "GuardedTests.test_start",
+        )
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_lab.py  ERROR", run.stdout)
+        self.assertIn("duplicate scenario", run.stdout)
+        self.assertFalse((self.project / "started").exists())
+        self.assertFalse((self.project / "fixture").exists())
 
     def test_shell_help_and_usage(self):
         """Shell help - Names the command without running tests"""
@@ -314,7 +446,11 @@ Path("test-cache").write_text(sys.pycache_prefix)
     def test_only_scenarios_run_after_opt_in(self):
         """Scenario mode - Both launchers run each case once"""
         self.write(COMPONENTS / "home/test_trap.py", IMPORT_TRAP)
-        self.write(LAB_SCENARIOS / "test_lab.py", GUARDED_TEST)
+        self.write_scenario(
+            LAB_SCENARIOS / "test_lab.py",
+            GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
         self.write("tests/scenarios/expected/test_x.py", IMPORT_TRAP)
         started = self.project / "started"
 
@@ -331,7 +467,11 @@ Path("test-cache").write_text(sys.pycache_prefix)
                 self.assertIn("Start synthetic lab", report)
                 self.assertIn("test_lab.py  PASS", run.stdout)
 
-        self.write("tests/scenarios/test_fail.py", FAILING_TEST)
+        self.write_scenario(
+            "tests/scenarios/test_fail.py",
+            FAILING_TEST,
+            "NetworkTests.test_gateway",
+        )
         run = self.run_shell("--scenarios")
         self.assertEqual(1, run.returncode)
         self.assertRegex(run.stderr, r"Total: +2\n")
@@ -341,7 +481,11 @@ Path("test-cache").write_text(sys.pycache_prefix)
     def test_missing_prerequisite_fails_an_opted_in_run(self):
         """Missing prerequisite - Reports an execution error"""
         source = GUARDED_TEST + '            raise OSError("Absent")'
-        self.write("tests/scenarios/test_lab.py", source)
+        self.write_scenario(
+            "tests/scenarios/test_lab.py",
+            source,
+            "GuardedTests.test_start",
+        )
 
         run = self.run_tests("--scenarios")
         self.assertEqual(1, run.returncode)
@@ -352,8 +496,16 @@ Path("test-cache").write_text(sys.pycache_prefix)
     def test_skipped_scenario_is_an_error(self):
         """Skipped scenario - Fails the step and the run"""
         source = GUARDED_TEST + '            self.skipTest("Absent")'
-        self.write("tests/scenarios/test_lab.py", source)
-        self.write("tests/scenarios/test_ready.py", PASSING_TEST)
+        self.write_scenario(
+            "tests/scenarios/test_lab.py",
+            source,
+            "GuardedTests.test_start",
+        )
+        self.write_scenario(
+            "tests/scenarios/test_ready.py",
+            PASSING_TEST,
+            "ProjectTests.test_project",
+        )
 
         run = self.run_tests("--scenarios")
         self.assertEqual(1, run.returncode)
@@ -367,8 +519,16 @@ Path("test-cache").write_text(sys.pycache_prefix)
     def test_skipped_scenario_module_is_an_error(self):
         """Skipped module - A passing sibling cannot hide it"""
         source = 'import unittest\nraise unittest.SkipTest("Absent")'
-        self.write("tests/scenarios/test_lab.py", source)
-        self.write("tests/scenarios/test_ready.py", PASSING_TEST)
+        self.write_scenario(
+            "tests/scenarios/test_lab.py",
+            source + "\n" + PASSING_TEST,
+            "ProjectTests.test_project",
+        )
+        self.write_scenario(
+            "tests/scenarios/test_ready.py",
+            PASSING_TEST,
+            "ProjectTests.test_project",
+        )
 
         run = self.run_tests("--scenarios")
         self.assertEqual(1, run.returncode)
