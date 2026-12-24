@@ -4,7 +4,7 @@ status: in-review
 
 # Run infrastructure tests locally (WI-0002)
 
-Run all project tests or select directories with `run-tests.sh`.
+Run component tests or select directories with `run-tests.sh`.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -22,8 +22,8 @@ steps ran. Keep the runner’s self-tests and simulated previews
 separate from project results. See [Run local tests][guide] for
 commands and examples.
 
-**Deferred** — Run OpenTofu when the first infrastructure suite
-needs it. Use simulated results until then.
+See [WI-0008][suites] for the move to components and scenarios.
+Running native OpenTofu tests from the runner remains deferred.
 
 See the [draft warnings](proposals/) about stale bytecode and
 shell completion after switching worktrees.
@@ -61,7 +61,11 @@ compare the manual and completions with the command definitions.
 - [x] Preserve step diagnostics through skipped cleanup.
 
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
+[suites]:
+  ../WI-0008-organise-component-tests-and-scenarios/README.md
 [runner]: ../../../../../../tools/test-runner/
-[self-tests]: ../../../../../../tests/test-runner/
-[launch]: ../../../../../../tests/test-runner/test_launch.py
-[CLI tests]: ../../../../../../tests/test-runner/shell/test_cli.py
+[self-tests]: ../../../../../../tests/components/tools/test-runner/
+[launch]:
+  ../../../../../../tests/components/tools/test-runner/test_launch.py
+[CLI tests]:
+  ../../../../../../tests/components/tools/test-runner/shell/test_cli.py

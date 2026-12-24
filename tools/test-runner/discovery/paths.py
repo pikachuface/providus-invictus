@@ -2,7 +2,8 @@ from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 TESTS = Path("tests")
-SELF_TESTS = TESTS / "test-runner"
+COMPONENTS = TESTS / "components"
+SELF_TESTS = COMPONENTS / "tools/test-runner"
 SCENARIOS = TESTS / "scenarios"
 REPORT = Path(".cache/test-runner/overview.md")
 

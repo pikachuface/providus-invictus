@@ -22,6 +22,7 @@ _complete_run_tests() {
     word=${word#\'}
     word=${word//\\ / }
     local root=$_run_tests_root prefix= dir item
+    local self_tests=tests/components/tools/test-runner
     local -a candidates matches=()
     if [[ $word == ./* ]]; then
         prefix=./
@@ -39,8 +40,10 @@ _complete_run_tests() {
         item=${dir#"$root"/}
         [[ $item == "$word"* ]] || continue
         case $item in
-            tests/test-runner|tests/test-runner/*) continue ;;
+            "$self_tests"|"$self_tests"/*) continue ;;
             tests/scenarios|tests/scenarios/*) continue ;;
+            tests|tests/components|tests/components/*) ;;
+            *) continue ;;
         esac
         case /${item,,}/ in
             */__pycache__/*|*/expected/*|*/simulation/*) continue ;;

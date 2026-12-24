@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from textwrap import fill
 
-from discovery.paths import FIXTURE_FOLDERS, REPORT
+from discovery.paths import COMPONENTS, FIXTURE_FOLDERS, REPORT
 from discovery.paths import REPOSITORY, SCENARIOS, SELF_TESTS, TESTS
 
 LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
@@ -17,18 +17,19 @@ REGENERATE = "PYTHONPATH=tools/test-runner python3 -B -m shell.cli"
 
 DESCRIPTION = "Run test_*.py files with Python 3.9 or later."
 DIRECTORIES = (
-    "Choose directories under tests/ from the repository root. "
-    "Run each test once. With no arguments, run ordinary tests."
+    f"Choose directories under {COMPONENTS.as_posix()}/ from the "
+    f"repository root. With no arguments or {TESTS.as_posix()}/, "
+    "run all component tests. Run each test once."
 )
 DISCOVERY = (
     f"Skip folders named {', '.join(sorted(FIXTURE_FOLDERS))}, "
     f"plus {SELF_TESTS.as_posix()}/ and {SCENARIOS.as_posix()}/ "
     "even when selected directly. "
-    f"Project and scenario runs write {REPORT.as_posix()}."
+    f"Component and scenario runs write {REPORT.as_posix()}."
 )
 MODES = {
     "--scenarios": f"Run only {SCENARIOS.as_posix()}/. May run VMs.",
-    "--self-test": f"Run only the tests in {SELF_TESTS.as_posix()}/.",
+    "--self-test": f"Run {SELF_TESTS.as_posix()}/.",
     "--mock-test": "Preview synthetic results only.",
 }
 MODE_RULE = (
@@ -117,7 +118,7 @@ def display_directory(directory: str) -> str:
 
 def print_empty_selection(directories: list[str]) -> None:
     print("ZERO TESTS were found under:")
-    for directory in directories or [str(TESTS)]:
+    for directory in directories or [str(COMPONENTS)]:
         print(f"  {display_directory(directory)}")
 
     command, manual = launcher_commands()

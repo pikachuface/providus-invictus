@@ -96,8 +96,8 @@ guest for tools.
 [packets]: router-os.md#acceptance-checks
 [recovery]:
   ../../network/WI-0004-rebuild-the-home-network/recovery.md#prove-the-rebuild
-[offline lab tests]: ../../../../../../tests/lab/
-[vm]: ../../../../../../tests/scenarios/lab/test_isolation.py
+[offline lab tests]: ../../../../../../tests/components/tools/lab/
+[vm]: ../../../../../../tests/scenarios/tools/lab/test_isolation.py
 [lab]: ../../../../../../tools/lab/README.md
 [isolation]: https://github.com/pikachuface/magnum-opus/pull/47
 [proposal]: https://github.com/pikachuface/magnum-opus/pull/45

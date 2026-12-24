@@ -14,6 +14,7 @@ Find the files you can change today and see where future work fits.
 - [Projects](#projects)
 - [Secrets](#secrets)
 - [Development tools](#development-tools)
+- [Test suites](#test-suites)
 
 </details>
 
@@ -30,7 +31,7 @@ show where future files would go.
 | Encrypted settings | [secrets/][secrets] |
 | Command launchers | [bin/][bin] |
 | Shared utilities | [tools/][utilities] |
-| Test suites | [tests/][tests] |
+| [Test suites](#test-suites) | [tests/][tests] |
 | Tool versions | [.config/mise.toml][tools] |
 
 ## Infrastructure
@@ -103,16 +104,30 @@ From the repository root, use the launchers in [`bin/`][bin].
 | `./bin/compile-briefs` | [Compile role instructions][briefs] |
 | `./bin/trace` | [Trace a reviewed change][trace] |
 
-[`tests/run-tests.sh`][launcher] starts the same [runner][runner].
-It looks for project tests under [`tests/`][tests] and runs its
-[self-tests][self] separately.
-
 **Planned locations**
 
 - `justfile` — common commands
 - `.github/` — automation
 
 Keep runtime data and backups outside Git.
+
+## Test suites
+
+`./bin/run-tests` and [`./tests/run-tests.sh`][launcher] start
+the same [runner][runner]. See [Run local tests][guide] for
+directory selection and report locations.
+
+- [Component tests][components] mirror the code they check.
+  The default run covers the brief compiler, Trace and the lab.
+- [Runner self-tests][self] follow the same layout. Run them
+  separately with `--self-test` so you can check the runner
+  even when a component fails to import.
+- [Scenarios][scenarios] check observable behaviour. The lab
+  can start a KVM guest, so only `--scenarios` selects them.
+
+The [decision in WI-0008][decision] keeps that choice independent
+of where the files live. [Native OpenTofu tests][native] stay
+with the router configuration and run separately.
 
 [story]: ../../../../README.md
 [docs]: ../../../README.md
@@ -124,7 +139,13 @@ Keep runtime data and backups outside Git.
 [tests]: ../../../../tests/
 [launcher]: ../../../../tests/run-tests.sh
 [runner]: ../../../../tools/test-runner/
-[self]: ../../../../tests/test-runner/
+[components]: ../../../../tests/components/
+[self]: ../../../../tests/components/tools/test-runner/
+[scenarios]: ../../../../tests/scenarios/
+[decision]:
+  ../../../work/items/development/test-runner/WI-0008-organise-component-tests-and-scenarios/README.md#why-separate-the-suites
+[native]:
+  ../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
 [guide]: ../../guides/development/test-runner.md
 [briefs]: ../../guides/development/agent-instructions.md
 [trace]: ../../../../tools/agents/trace/README.md

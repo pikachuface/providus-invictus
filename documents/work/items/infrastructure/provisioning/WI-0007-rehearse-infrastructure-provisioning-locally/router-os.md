@@ -211,7 +211,7 @@ synthetic data.
 Keep native checks with the router. The proposed
 `tools/provisioning/` would let deployment prepare, plan and
 apply changes independently of the lab. Packet checks would
-belong in `tests/scenarios/network/`.
+belong in `tests/scenarios/infrastructure/network/sites/home/`.
 
 ## Proposed pull requests
 
@@ -267,6 +267,6 @@ lab results. Neither of the following PRs has owner approval.
   ../../../../../knowledge/guides/development/test-runner.md#choose-what-to-run
 [lab]: ../../../../../../tools/lab/README.md
 [cleanup]: ../../../../../../tools/lab/README.md#trace-cleanup
-[lab-tests]: ../../../../../../tests/lab/
-[cases]: ../../../../../../tests/scenarios/lab/test_isolation.py
+[lab-tests]: ../../../../../../tests/components/tools/lab/
+[cases]: ../../../../../../tests/scenarios/tools/lab/test_isolation.py
 [progress]: README.md#what-we-checked

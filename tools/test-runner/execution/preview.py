@@ -16,11 +16,11 @@ SLOW_STEP_SECONDS = 1.5
 
 def examples():
     yield ResultItem(
-        "Test Runner - Valid report - Loads both suites",
+        "tools/test-runner - Valid report - Loads both suites",
         children=[ResultItem("Check both suite names", "PASS")],
     )
     yield ResultItem(
-        "Test Runner - Missing file result - Reports an error",
+        "tools/test-runner - Missing file result - Reports an error",
         children=[
             ResultItem("Load simulated test data", "PASS"),
             ResultItem("Read incomplete test results", "PASS"),
@@ -28,19 +28,19 @@ def examples():
         ],
     )
     yield ResultItem(
-        "Test Runner - Unexpected success - Fails the run",
+        "tools/test-runner - Unexpected success - Fails the run",
         children=[
             ResultItem("Read the test report", "PASS"),
             ResultItem(
                 "Check the exit status",
                 "FAIL",
                 ["Expected    1\nReceived    0\n"
-                 "tests/example/test_status.py:18"],
+                 "tests/components/example/test_status.py:18"],
             ),
         ],
     )
     yield ResultItem(
-        "Test Runner - Saved report - Restores test results",
+        "tools/test-runner - Saved report - Restores test results",
         children=[
             ResultItem("Locate the previous report", "PASS"),
             ResultItem(
@@ -52,7 +52,7 @@ def examples():
         ],
     )
     yield ResultItem(
-        "Network - Reserved addresses - Match both devices",
+        "network - Reserved addresses - Match both devices",
         children=[
             ResultItem(
                 "Check gateway", "FAIL", ["Expected .1, got .2"]
@@ -63,7 +63,7 @@ def examples():
         ],
     )
     yield ResultItem(
-        "Network - Remote site - Responds to a status check",
+        "network - Remote site - Responds to a status check",
         children=[
             ResultItem("Check connection", "SKIP", ["Offline mode"]),
         ],

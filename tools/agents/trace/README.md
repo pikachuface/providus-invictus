@@ -17,7 +17,8 @@ leaves existing permissions alone.
 ```sh
 mkdir -p -m 700 .local/trace
 ./bin/trace render \
-  tests/agents/trace/fixtures/report.json .local/trace/example.html
+  tests/components/tools/agents/trace/fixtures/report.json \
+  .local/trace/example.html
 ```
 
 ## Generate a private report
@@ -251,15 +252,15 @@ do not establish total PR consumption or cost.
 
 ## Run the Trace tests
 
-The full suite of synthetic tests still uses the same directory.
+Run all synthetic Trace tests from the repository root.
 
 ```sh
-./bin/run-tests tests/agents/trace
+./bin/run-tests tests/components/tools/agents/trace
 ```
 
-If you run a subset, replace the old directories under
-`tests/agents/trace/` with the ones below. Pass each new path
-as a separate argument. The replacements for `evidence` and
+For a subset, append each directory below to
+`tests/components/tools/agents/trace/`. Pass each full path as
+a separate argument. The replacements for `evidence` and
 `selection` also run related tests.
 
 | Old directory | New directories |
@@ -276,10 +277,13 @@ and check [`test_report.py`][filter] in the matching test directory.
 The filter simulation needs Node.js.
 
 ```sh
-./bin/run-tests tests/agents/trace/views/documents
+./bin/run-tests tests/components/tools/agents/trace/views/documents
 ```
 
-[example]: ../../../tests/agents/trace/fixtures/report.json
-[activity]: ../../../tests/agents/trace/fixtures/activity.json
+[example]:
+  ../../../tests/components/tools/agents/trace/fixtures/report.json
+[activity]:
+  ../../../tests/components/tools/agents/trace/fixtures/activity.json
 [script]: views/documents/report.js
-[filter]: ../../../tests/agents/trace/views/documents/test_report.py
+[filter]:
+  ../../../tests/components/tools/agents/trace/views/documents/test_report.py
