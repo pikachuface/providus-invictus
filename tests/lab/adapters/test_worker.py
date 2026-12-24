@@ -232,6 +232,29 @@ class ProtocolTests(TestCase):
         self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
         self.wait.assert_called_once_with(guest, MARKER)
         self.pipes.assert_called_once()
+
+        self.launch.assert_called_once()
+        args = self.launch.call_args.args[0]
+
+        def values(option):
+            return [
+                args[i + 1] for i, arg in enumerate(args)
+                if arg == option
+            ]
+
+        self.assertEqual(values("-bios"), ["/proc/self/fd/19"])
+        self.assertEqual(values("-netdev"), [
+            "tap,id=port2,fd=11,vhost=off",
+            "tap,id=port3,fd=12,vhost=off",
+            "tap,id=port4,fd=13,vhost=off",
+        ])
+        nics = [dev for dev in values("-device") if "netdev=" in dev]
+        self.assertEqual(nics, [
+            "e1000,netdev=port2,romfile=,rombar=0",
+            "e1000,netdev=port3,romfile=,rombar=0",
+            "e1000,netdev=port4,romfile=,rombar=0",
+        ])
+
         launch = self.launch.call_args.kwargs
         self.assertEqual(launch["pass_fds"], (19, 11, 12, 13))
         self.assertIs(launch["close_fds"], True)
