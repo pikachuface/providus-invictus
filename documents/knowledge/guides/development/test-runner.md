@@ -37,8 +37,9 @@ report unchanged. The preview loads no suites.
 
 Use **`--scenarios` alone** to run the suite under
 `tests/scenarios/`. A scenario run **replaces the project report**
-and can start a local diskless KVM guest. The runner downloads
-nothing. Missing prerequisites cause an `ERROR` and exit status `1`.
+and can start a [local diskless KVM guest][lab]. The runner
+downloads nothing. With `--scenarios`, missing prerequisites
+and skips count as `ERROR` and give exit status `1`.
 
 To narrow a **project run**, pass one or more directories under
 `tests/`. Relative arguments start at the repository root even
@@ -48,9 +49,9 @@ run each file once.
 The runner looks for `unittest` cases in `test_*.py` files.
 It skips `expected/`, `simulation/`, `__pycache__/` and
 [`tests/test-runner/`][self], even if you select them directly.
-Project runs exclude `tests/scenarios/` before import, so the
-default run cannot start the lab. Selecting only existing
-directories in that tree gives `ZERO TESTS` and exit status `1`.
+Project discovery excludes `tests/scenarios/` and its descendants.
+Selecting only existing directories in that tree gives
+`ZERO TESTS` and exit status `1`.
 
 > *Why do I see ZERO TESTS when I can see test files?*
 
@@ -132,10 +133,14 @@ new root. Suggestions come from the checkout you last sourced.
 
 ## Name a test and its steps
 
-Under `tests/scenarios/`, subclass [`Scenario`][steps] and call
-`self.require_scenarios()` first in `setUp()`. This skips the
-test without `--scenarios`. Keep lab setup out of imports so
-the guard runs before any VM starts.
+The runner controls discovery. Ordinary Python imports can
+still load scenario code. Keep imports free of side effects
+and do no lab work in module or class hooks.
+
+Under `tests/scenarios/`, subclass [`Scenario`][steps]. Make
+`self.require_scenarios()` the first statement in `setUp()`.
+Without opt-in it skips the test. Start lab work only after
+that call returns.
 
 Name the method `test_...` and give it a display title in the
 form **Project - Scenario - Expected result**.
@@ -195,6 +200,7 @@ match the command definitions.
 
 [update]: #update-the-manual-and-completions
 [launcher]: ../../../../bin/run-tests
+[lab]: ../../../../tools/lab/README.md
 [original launcher]: ../../../../tests/run-tests.sh
 [self]: ../../../../tests/test-runner/
 [steps]: ../../../../tools/test-runner/execution/steps.py
