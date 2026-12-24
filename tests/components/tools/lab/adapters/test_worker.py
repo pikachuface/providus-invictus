@@ -16,6 +16,12 @@ CHR_PROMPT = b"MikroTik 7.24.8 (long-term)\r\r\nCHR Login: "
 
 
 class WorkerTests(TestCase):
+    def test_network_requires_one_tap_per_wired_port(self):
+        for taps in ([11, 12], [11, 12, 13, 14]):
+            with self.subTest(count=len(taps)):
+                with self.assertRaisesRegex(ValueError, "TAP count"):
+                    worker.network_arguments(taps)
+
     def test_direct_invocation_fails_before_setup(self):
         result = subprocess.run(
             [

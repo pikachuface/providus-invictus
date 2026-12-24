@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -203,10 +204,12 @@ class ConsoleTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
-        self.enterContext(patch.object(sys, "pycache_prefix", root))
-        self.enterContext(patch.object(controller, "ROOT", root))
-        guard = patch.object(controller.lifetime, "_guard", Lock())
-        self.enterContext(guard)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        replace = stack.enter_context
+        replace(patch.object(sys, "pycache_prefix", root))
+        replace(patch.object(controller, "ROOT", root))
+        replace(patch.object(controller.lifetime, "_guard", Lock()))
         # Only the supervisor and these substitutes exist here.
         lab = root / "tools/lab"
         execution = lab / "execution"

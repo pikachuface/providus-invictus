@@ -322,7 +322,9 @@ def qemu_arguments(bios_path, serial):
 
 
 def network_arguments(taps, addresses=None):
-    descriptors = dict(zip(PORTS, taps, strict=True))
+    if len(taps) != len(PORTS):
+        raise ValueError("Unexpected TAP count.")
+    descriptors = dict(zip(PORTS, taps))
     roles = TAP_PORTS if addresses is None else addresses
     if not TAP_PORTS.keys() <= roles.keys():
         raise ValueError("Missing CHR TAP role.")
