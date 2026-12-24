@@ -15,6 +15,7 @@ _complete_run_tests() {
     done
     if (( $#words == 2 )) && [[ -z $word || $word == -* ]]; then
         local -a flags=(
+            '--scenarios:Run only tests/scenarios/. May run VMs.'
             '--self-test:Run only the tests in tests/test-runner/.'
             '--mock-test:Preview synthetic results only.'
             '-h:Show this help and exit.'
@@ -42,6 +43,7 @@ _complete_run_tests() {
         [[ $item == "$word"* ]] || continue
         case $item in
             tests/test-runner|tests/test-runner/*) continue ;;
+            tests/scenarios|tests/scenarios/*) continue ;;
         esac
         case /${(L)item}/ in
             */__pycache__/*|*/expected/*|*/simulation/*) continue ;;

@@ -1,0 +1,405 @@
+"""Run only as the init process of the disposable sandbox."""
+
+import ctypes
+import json
+import os
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+from contextlib import ExitStack
+
+
+HOSTNAME = "kvm-smoke"
+PORTS = (2, 3, 4)
+NETWORK = "/proc/self/ns/net"
+STANDARD_FDS = {0, 1, 2}
+CHILD_TIMEOUT_SECONDS = 2
+
+# Linux x86-64, linux/if_tun.h and struct ifreq.
+TUNSETIFF      = 0x400454CA
+TUNGETIFF      = 0x800454D2
+TUNGETDEVNETNS = 0x54E3
+IFF_TAP        = 0x0002
+IFF_NO_PI      = 0x1000
+IFF_TUN_EXCL   = 0x8000
+IFREQ = struct.Struct("16sH22x")
+
+CAP_NET_ADMIN = 12
+CAP_SYS_ADMIN = 21
+SETUP_CAPS = (1 << CAP_NET_ADMIN) | (1 << CAP_SYS_ADMIN)
+CAPABILITY_VERSION_3 = 0x20080522
+PR_SET_NO_NEW_PRIVS = 38
+
+
+class Refused(Exception):
+    """The specific synthetic wiring fault was detected."""
+
+
+def validate(marker, fault):
+    if type(marker) is not str or not re.fullmatch(
+        "[0-9a-f]{16}", marker
+    ):
+        raise ValueError("Expected 16 lowercase hex digits.")
+    if type(fault) is not str or fault not in (
+        "", "extra-link", "swap"
+    ):
+        raise ValueError("Unknown synthetic fault.")
+
+
+def status():
+    with open("/proc/self/status") as source:
+        return dict(line.split(":", 1) for line in source)
+
+
+def check_pipes():
+    # The temporary descriptor used by listdir is already closed.
+    directory = "/proc/self/fd"
+    pipes = set()
+    for name in os.listdir(directory):
+        try:
+            target = os.readlink(f"{directory}/{name}")
+        except FileNotFoundError:
+            continue
+        is_pipe = target.startswith("pipe:[")
+        if int(name) not in STANDARD_FDS or not is_pipe:
+            raise ValueError("Unexpected descriptor.")
+        pipes.add(target)
+    if len(pipes) != len(STANDARD_FDS):
+        raise ValueError("Expected three private pipes.")
+
+
+def check_sandbox():
+    if (
+        __file__ != "/worker.py"
+        or not sys.flags.isolated
+        or not sys.flags.no_site
+        or os.getpid() != 1
+        or os.getppid() != 0
+        or not os.geteuid()
+        or os.uname().nodename != HOSTNAME
+        or os.getcwd() != "/"
+    ):
+        raise ValueError("Expected private sandbox.")
+    if int(status()["CapEff"], 16) != SETUP_CAPS:
+        raise ValueError("Expected namespace setup capabilities.")
+    check_pipes()
+
+    # A caller may have blocked or ignored signals. Restore the
+    # defaults for children, leaving Python's SIGPIPE handling to
+    # subprocess.restore_signals.
+    for number in signal.valid_signals():
+        if number == signal.SIGPIPE:
+            continue
+        if signal.getsignal(number) == signal.SIG_IGN:
+            signal.signal(number, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_SETMASK, [])
+
+
+def drop_privileges():
+    libc = ctypes.CDLL(None)
+    if libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0):
+        raise ValueError("Cannot set no_new_privs.")
+
+    # Version 3 has two words per capability set. PID 0 is self.
+    header = struct.pack("Ii", CAPABILITY_VERSION_3, 0)
+    empty = struct.pack("6I", 0, 0, 0, 0, 0, 0)
+    if libc.capset(header, empty):
+        raise ValueError("Cannot clear capabilities.")
+
+    fields = status()
+    if int(fields["NoNewPrivs"]) != 1:
+        raise ValueError("Privilege gain still possible.")
+    for key in ("CapEff", "CapPrm", "CapInh", "CapAmb"):
+        if int(fields[key], 16):
+            raise ValueError("Setup capabilities remain.")
+
+
+def own(stack, fd):
+    stack.callback(os.close, fd)
+    return fd
+
+
+def new_network(stack):
+    os.unshare(os.CLONE_NEWNET)
+    return own(stack, os.open(NETWORK, os.O_RDONLY))
+
+
+def new_tap(stack, name):
+    import fcntl
+
+    fd = own(stack, os.open("/dev/net/tun", os.O_RDWR))
+    flags = IFF_TAP | IFF_NO_PI | IFF_TUN_EXCL
+    fcntl.ioctl(fd, TUNSETIFF, IFREQ.pack(name, flags))
+    return fd
+
+
+def tap_namespace(fd):
+    import fcntl
+
+    result = fcntl.ioctl(fd, TUNGETIFF, bytes(IFREQ.size))
+    name, flags = IFREQ.unpack(result)
+    expected_flags = IFF_TAP | IFF_NO_PI
+    if name.rstrip(b"\0") != b"tap0" or flags != expected_flags:
+        raise ValueError("Expected a temporary TAP.")
+
+    # All endpoints deliberately use the same name and may have
+    # the same link index. Ask the driver which network owns it.
+    network = fcntl.ioctl(fd, TUNGETDEVNETNS)
+    try:
+        return os.fstat(network).st_ino
+    finally:
+        os.close(network)
+
+
+def check_bindings(disconnected, endpoints, bindings):
+    networks = {disconnected, *endpoints}
+    if len(endpoints) != len(PORTS):
+        raise ValueError("Expected three endpoints.")
+    if len(networks) != len(PORTS) + 1:
+        raise ValueError("Expected four distinct networks.")
+    if bindings == [endpoints[1], endpoints[0], endpoints[2]]:
+        raise Refused("swap")
+    if bindings != endpoints:
+        raise ValueError("Unexpected TAP binding.")
+
+
+def ip(*args):
+    result = subprocess.run(
+        ["/usr/bin/ip", "-j", *args],
+        env={},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=CHILD_TIMEOUT_SECONDS,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def check_routes():
+    for family in ("-4", "-6"):
+        if ip(family, "route", "show", "table", "all") != []:
+            raise ValueError("Unexpected route.")
+
+
+def check_links(links, endpoint):
+    names = []
+    for link in links:
+        name = link["ifname"]
+        names.append(name)
+        if link.get("addr_info") or "master" in link:
+            raise ValueError("Unexpected address or master.")
+        if ("LOOPBACK" in link["flags"]) != (name == "lo"):
+            raise ValueError("Unexpected loopback device.")
+
+    if endpoint and sorted(names) == ["extra", "lo", "tap0"]:
+        raise Refused("extra-link")
+    expected = ["lo", "tap0"] if endpoint else ["lo"]
+    if sorted(names) != expected:
+        raise ValueError("Unexpected link inventory.")
+
+
+def inspect_network(fd, endpoint):
+    if os.stat(NETWORK).st_ino != os.fstat(fd).st_ino:
+        raise ValueError("Wrong network selected.")
+    check_routes()
+    check_links(ip("address", "show"), endpoint)
+
+
+def authorised(event, expected):
+    print(event, flush=True)
+    reply = sys.stdin.buffer.readline(len(expected) + 1)
+    if reply == b"":
+        return False
+    if reply != expected:
+        raise ValueError(f"Unexpected reply to {event}.")
+    return True
+
+
+def wire(stack, fault):
+    # The outer bwrap network may belong to another user
+    # namespace. Create one we can return to after each TAP.
+    disconnected = new_network(stack)
+    endpoints = []
+    taps = []
+    for port in PORTS:
+        endpoints.append(new_network(stack))
+        taps.append(new_tap(stack, b"tap0"))
+        if port == PORTS[0]:
+            if not authorised("creating", b"continue\n"):
+                return None
+            if fault == "extra-link":
+                new_tap(stack, b"extra")
+        os.setns(disconnected, os.CLONE_NEWNET)
+
+    if fault == "swap":
+        taps[0], taps[1] = taps[1], taps[0]
+
+    for endpoint in endpoints:
+        os.setns(endpoint, os.CLONE_NEWNET)
+        inspect_network(endpoint, True)
+        os.setns(disconnected, os.CLONE_NEWNET)
+    inspect_network(disconnected, False)
+    check_bindings(
+        os.fstat(disconnected).st_ino,
+        [os.fstat(fd).st_ino for fd in endpoints],
+        [tap_namespace(fd) for fd in taps],
+    )
+    if fault:
+        raise ValueError("Fault escaped validation.")
+    return taps
+
+
+DEBUG_PORT = 0xE9
+BIOS_BYTES = 64 * 1024
+RESET_VECTOR = BIOS_BYTES - 16
+
+
+def firmware(marker):
+    # Execute entirely within the reset segment. No stack, disk
+    # access, interrupts or guest-supplied code.
+    code = bytearray(b"\xfa")  # CLI
+    for value in marker.encode("ascii") + b"\n":
+        code.extend((0xB0, value, 0xE6, DEBUG_PORT))  # MOV, OUT
+    code.extend(b"\xf4\xeb\xfd")  # HLT, jump back to HLT
+
+    image = bytearray(BIOS_BYTES)
+    start = RESET_VECTOR - len(code)
+    image[start:RESET_VECTOR] = code
+    # Relative jump from the end of the three-byte instruction.
+    jump = struct.Struct("<Bh")
+    offset = start - (RESET_VECTOR + jump.size)
+    jump.pack_into(image, RESET_VECTOR, 0xE9, offset)
+    return image
+
+
+def sealed_firmware(stack, marker):
+    import fcntl
+
+    flags = os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING
+    fd = own(stack, os.memfd_create("smoke", flags))
+    if os.write(fd, firmware(marker)) != BIOS_BYTES:
+        raise ValueError("Incomplete firmware.")
+    seals = (
+        fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK
+        | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL
+    )
+    fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
+    return fd
+
+
+def guest_arguments(bios, taps):
+    args = [
+        "/usr/bin/qemu-system-x86_64",
+        "-no-user-config",
+        "-nodefaults",
+        "-no-reboot",
+        "-machine", "pc,accel=kvm",
+        "-bios", f"/proc/self/fd/{bios}",
+        "-display", "none",
+        "-serial", "none",
+        "-monitor", "none",
+        "-parallel", "none",
+        "-chardev", "stdio,id=marker,signal=off",
+        "-device",
+        f"isa-debugcon,chardev=marker,iobase={DEBUG_PORT:#x}",
+    ]
+    for port, fd in zip(PORTS, taps):
+        args.extend([
+            "-netdev", f"tap,id=port{port},fd={fd},vhost=off",
+            "-device", f"e1000,netdev=port{port},romfile=,rombar=0",
+        ])
+    return args
+
+
+def check_marker(actual, marker, status):
+    expected = marker.encode("ascii") + b"\n"
+    if actual != expected or status is not None:
+        raise ValueError("Missing live guest marker.")
+
+
+def wait_for_shutdown(guest, marker):
+    # The independent supervisor bounds both protocol waits.
+    output = guest.stdout
+    actual = output.readline(len(marker) + 2)
+    pending, _, _ = select.select([output], [], [], 0)
+    if pending:
+        raise ValueError("Unexpected guest output or exit.")
+    check_marker(actual, marker, guest.poll())
+    print("ready", flush=True)
+
+    readable, _, _ = select.select([output, sys.stdin], [], [])
+    if output in readable or guest.poll() is not None:
+        raise ValueError("Unexpected guest output or exit.")
+    if sys.stdin.buffer.read(1):
+        raise ValueError("Expected control pipe closure.")
+
+
+def stop(guest):
+    guest.stdout.close()
+    status = guest.poll()
+    if status is not None:
+        raise ValueError(f"Guest exited before shutdown ({status}).")
+
+    guest.terminate()
+    try:
+        status = guest.wait(timeout=CHILD_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        guest.kill()
+        guest.wait(timeout=CHILD_TIMEOUT_SECONDS)
+        raise ValueError("Guest required forced shutdown.")
+
+    if status not in (0, -signal.SIGTERM):
+        raise ValueError(f"Unexpected guest exit status {status}.")
+
+
+def run(marker, fault):
+    validate(marker, fault)
+    check_sandbox()
+    try:
+        with ExitStack() as stack:
+            taps = wire(stack, fault)
+            if taps is not None:
+                drop_privileges()
+                bios = sealed_firmware(stack, marker)
+                args = guest_arguments(bios, taps)
+                if authorised("verified", b"boot\n"):
+                    guest = subprocess.Popen(
+                        args,
+                        env={},
+                        close_fds=True,
+                        pass_fds=(bios, *taps),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        bufsize=0,
+                    )
+                    stack.callback(stop, guest)
+                    wait_for_shutdown(guest, marker)
+    except Refused as refusal:
+        if str(refusal) != fault:
+            raise ValueError("Unrequested wiring fault.")
+        check_pipes()
+        print(f"refused {fault}", flush=True)
+        return 1
+
+    check_pipes()
+    print("closed", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(run(*sys.argv[1:]))
+    except Exception as error:
+        # Never echo command arguments, process output or paths.
+        reason = type(error).__name__
+        if type(error) is ValueError:
+            reason = str(error)
+        elif isinstance(error, OSError):
+            reason += f" (errno {error.errno})"
+        print(f"Lab sandbox failed. {reason}", file=sys.stderr)
+        sys.exit(1)

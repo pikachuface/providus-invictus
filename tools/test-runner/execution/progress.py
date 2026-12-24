@@ -1,3 +1,4 @@
+import unittest
 from time import monotonic
 
 from results.python_results import PythonResults
@@ -53,13 +54,22 @@ class Progress:
 class LiveResults(PythonResults):
     """Update progress as unittest records cases and steps."""
 
-    def __init__(self, progress: Progress):
+    def __init__(self, progress: Progress, *, scenarios=False):
         super().__init__()
         self.progress = progress
+        self.scenarios_enabled = scenarios
 
     def startTest(self, test):
         super().startTest(test)
         self.progress.start_test(self.active_title)
+
+    def addSkip(self, test, reason):
+        if not self.scenarios_enabled:
+            return super().addSkip(test, reason)
+
+        # An explicit scenario run requires every selected check.
+        error = unittest.SkipTest(reason)
+        self.addError(test, (unittest.SkipTest, error, None))
 
     def stopTest(self, test):
         super().stopTest(test)

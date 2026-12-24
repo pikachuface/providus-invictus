@@ -3,9 +3,10 @@
 Can OpenTofu take over a fresh MikroTik Cloud Hosted Router
 (CHR) without cutting off the operator?
 
-**[WI-0007](README.md) proposal only.** The rehearsal starts
-at the virtual console. It cannot prove recovery from factory
-settings on an RB5009. No VM or hardware checks have run.
+**CHR remains untested.** [WI-0007](README.md) covers the
+diskless KVM results. The proposed CHR rehearsal needs owner
+approval. Starting at the virtual console cannot prove recovery
+from factory settings on an RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -16,16 +17,17 @@ settings on an RB5009. No VM or hardware checks have run.
 - [Acceptance checks](#acceptance-checks)
   - [Tagged VLAN 99 entering port 4](#tagged-vlan-99-entering-port-4)
   - [Failure and cleanup](#failure-and-cleanup)
-- [Where the code would live](#where-the-code-would-live)
+- [Where the code lives](#where-the-code-lives)
 - [Proposed pull requests](#proposed-pull-requests)
 
 </details>
 
 ## Connect three virtual cables
 
-One QEMU/KVM guest is enough. On Linux, give each endpoint its
-own [network namespace][namespaces] and one temporary virtual
-Ethernet link (TAP) directly to the corresponding CHR adapter.
+The [diskless lab][lab] gives each endpoint its own Linux
+[network namespace][namespaces] and temporary virtual Ethernet
+link (TAP). The proposed CHR guest would use the same three
+links. The endpoint roles below remain untested.
 
 | Port | Endpoint | Purpose |
 | --- | --- | --- |
@@ -33,9 +35,9 @@ Ethernet link (TAP) directly to the corresponding CHR adapter.
 | 3 | Operator | Provision the router and prove fresh access. |
 | 4 | Server stand-in | Check management and VM traffic. |
 
-Leave port 1 (WAN) and unused ports disconnected. Run QEMU
-in a fourth, disconnected namespace. Pass it [open TAP handles]
-so the clients need neither VMs nor a shared host network.
+QEMU runs in a fourth, disconnected namespace. It receives
+[open TAP handles] so the clients need neither VMs nor a shared
+host network. Leave port 1 (WAN) and unused CHR ports disconnected.
 An [earlier lab][shim] let guests reach the host through the
 same link the host used to reach them.
 
@@ -47,12 +49,11 @@ devices, the private bootstrap console and restricted result
 pipes. Exclude inherited credentials and unrelated sockets.
 
 Limit privileges to setup. Run provisioning unprivileged.
-Verify isolation independently of RouterOS. In a synthetic
-test, add an unexpected link to a dummy network and check
-that setup refuses to boot. Verify the topology still confines
-traffic when CHR permits forwarding. Never probe live systems.
-Namespaces share the workstation kernel, so this proposal
-covers trusted code and synthetic data only.
+The [wiring checks][cases] cover an extra TAP and swapped
+handles before boot. Whether traffic stays confined when CHR
+permits forwarding remains untested. Never probe live systems.
+Namespaces share the workstation kernel. Use only trusted code
+and synthetic data.
 
 ## Prepare the same configuration
 
@@ -117,10 +118,9 @@ if OpenTofu reports no changes.
 **Review the saved plan.** Stop on unexpected changes or any
 replacement of the access path. Recheck the guest certificate
 and adapters against the recorded identity. Stop on a mismatch.
-Apply only the reviewed plan. Verify fresh login and traffic.
+Apply only the reviewed plan. Verify a fresh login on port 3.
 Plan again with the same state and inputs. Expect no changes.
-This shows only that managed resources have converged. Repeat
-the login and packet checks.
+This shows only that managed resources have converged.
 
 Test two failures separately. Require the real provider to
 reject an unrelated CA. In another run, substitute a different
@@ -129,9 +129,11 @@ and the substitute receives zero configuration writes.
 
 ## Acceptance checks
 
-Use [WI-0004][policy] to set expectations independently of the
-code under test. Record the revision. From each endpoint, send
-tagged and untagged requests to the relevant VLAN gateways.
+The later PR would check traffic after apply and repeat the
+checks after a clean second plan. Set expectations from
+[WI-0004][policy] independently of the code under test.
+Record the revision. From each endpoint, send tagged and
+untagged requests to the relevant VLAN gateways.
 Match replies and forwarded frames to their requests and check
 which tags appear on each link.
 
@@ -182,9 +184,10 @@ tagged VLANs 30 and 40 independently.
 
 ### Failure and cleanup
 
-On failure, stop provisioning and report the last completed
-step. A supervisor independent of the launcher tracks resources
-from creation and enforces a time limit even if the launcher dies.
+The [lab supervisor][cleanup] enforces a deadline and handles
+launcher loss. The diskless checks cover interruption during
+setup and after guest startup. For CHR, stop provisioning on
+failure and report the last completed step.
 
 Stop only this run’s processes. Close their handles and remove
 its links, namespaces, disk overlays, plans, credentials and
@@ -192,44 +195,34 @@ state. Never run `tofu destroy` against the router. Stop and
 report uncertain ownership or leftovers. An [earlier run][lock]
 needed manual cleanup when QEMU inherited a lock.
 
-Interrupt resource creation and provider apply separately.
-Also test success and launcher death. Check that unrelated
-resources survive, owned resources disappear and a forced
-cleanup failure is reported explicitly. After cleanup, start
+Repeat the interruption checks with CHR and separately interrupt
+provider apply. Check that unrelated resources survive, owned
+resources disappear and cleanup failures are reported. Start
 fresh. [WI-0004][recovery] covers resuming interrupted recovery.
 
-## Where the code would live
+## Where the code lives
 
-Keep native checks with the router. These proposed boundaries
-let deployment reuse provisioning without importing the lab.
+The [lab] owns isolation, guest lifetime and cleanup. Its
+[offline tests][lab-tests] run separately from [VM scenarios][cases].
+The [test runner][runner] requires [explicit opt-in][guide] to
+discover scenarios. Keep CI to general offline checks with
+synthetic data.
 
-- `tools/provisioning/` would prepare, plan and apply changes.
-- `tools/lab/` would own isolation, guest lifetime and cleanup.
-- `tests/lab/` would contain only offline tests of the lab code.
-- `tests/scenarios/` would hold every VM check, including isolation
-  and interruption. Its `network/` directory owns packet checks.
-
-[WI-0002][runner] covers the test runner. Today `./bin/run-tests`
-[finds][discovery] and [imports][suites] Python `test_*.py` files.
-Exclude the scenario tree from ordinary discovery before import.
-Selecting it or a subdirectory directly cannot opt in. Imports
-must never start a VM. Require explicit opt-in to run scenarios
-with the existing steps and reports. Keep CI to general offline
-checks with synthetic data.
+Keep native checks with the router. The proposed
+`tools/provisioning/` would let deployment prepare, plan and
+apply changes independently of the lab. Packet checks would
+belong in `tests/scenarios/network/`.
 
 ## Proposed pull requests
 
-Each change would give the reviewer one result to check.
+See [the work item][progress] for the hardware and diskless
+lab results. Neither of the following PRs has owner approval.
 
-1. Separate hardware inputs in an independent PR. Compare
-   offline plans for unchanged RB5009 settings and resource
-   addresses. This change needs no VM.
-2. Demonstrate isolation and cleanup, including launcher death
-   and refusal of an unexpected attachment.
-3. Prove the console handoff, imports and target checks.
-   Interrupt apply and verify cleanup.
-4. Repeat packet checks after the second plan shows no changes.
-   Report the port 4 observation separately.
+1. **Next decision.** Prove the CHR console handoff, target
+   checks and imports. Interrupt the provider during apply
+   and verify cleanup.
+2. **Later packet checks.** Repeat the observations after the
+   second plan shows no changes. Report port 4 separately.
 
 [open TAP handles]:
   https://www.qemu.org/docs/master/system/invocation.html
@@ -270,6 +263,10 @@ Each change would give the reviewer one result to check.
   https://github.com/pikachuface/homelab/blob/7c4c0b859c005d2ccfa8c981944426b2611107d0/backlog/active/WI-0054-install-scenarios.md#L126-L146
 [runner]:
   ../../../development/test-runner/WI-0002-run-infrastructure-tests/README.md#scope
-[discovery]:
-  ../../../../../../tools/test-runner/discovery/selection.py
-[suites]: ../../../../../../tools/test-runner/discovery/suites.py
+[guide]:
+  ../../../../../knowledge/guides/development/test-runner.md#choose-what-to-run
+[lab]: ../../../../../../tools/lab/README.md
+[cleanup]: ../../../../../../tools/lab/README.md#trace-cleanup
+[lab-tests]: ../../../../../../tests/lab/
+[cases]: ../../../../../../tests/scenarios/lab/test_isolation.py
+[progress]: README.md#what-we-checked

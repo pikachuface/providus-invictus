@@ -1,8 +1,9 @@
 from dataclasses import dataclass, field
+from importlib.machinery import PathFinder
 from pathlib import Path
 
-from discovery.paths import SELF_TESTS, TESTS
-from discovery.paths import is_fixture, self_test_files
+from discovery.paths import SCENARIOS, SELF_TESTS, TESTS
+from discovery.paths import is_fixture, local_files, module_name
 
 # Purpose:
 #   Find each project test once, including suites whose directory
@@ -35,12 +36,27 @@ def select_tests(directories: list[str]) -> Selection:
     if errors:
         raise ValueError("\n".join(errors))
 
-    runner_folder = SELF_TESTS.resolve()
+    return discover(selected, exclude=(SELF_TESTS, SCENARIOS))
+
+
+def select_scenarios() -> Selection:
+    if (
+        not SCENARIOS.is_dir()
+        or SCENARIOS.resolve() != SCENARIOS.absolute()
+    ):
+        message = f"Expected a local directory at {SCENARIOS}/."
+        return Selection(errors={SCENARIOS: message})
+
+    return discover([SCENARIOS], exclude=(SELF_TESTS,))
+
+
+def discover(selected, *, exclude) -> Selection:
+    excluded = tuple(folder.resolve() for folder in exclude)
     selection = Selection()
     for directory in sorted(selected):
         if any(parent in selected for parent in directory.parents):
             continue
-        find_tests(directory, runner_folder, selection)
+        find_tests(directory, excluded, selection)
 
     selection.files.sort()
     return selection
@@ -48,10 +64,11 @@ def select_tests(directories: list[str]) -> Selection:
 
 def find_tests(
     directory: Path,
-    runner_folder: Path,
+    excluded: tuple[Path, ...],
     selection: Selection,
 ):
-    if directory.absolute().is_relative_to(runner_folder):
+    absolute = directory.absolute()
+    if any(absolute.is_relative_to(root) for root in excluded):
         return
     if is_fixture(directory):
         return
@@ -68,35 +85,71 @@ def find_tests(
             continue
 
         if path.is_dir():
-            find_tests(path, runner_folder, selection)
+            find_tests(path, excluded, selection)
             continue
         if not path.match("test_*.py") or not path.is_file():
             continue
 
         try:
-            if links_to_self_test(path):
+            scenario = path.is_relative_to(SCENARIOS)
+            if links_to_excluded_file(
+                path, excluded, scenario=scenario
+            ):
                 continue
-            check_package_files(path)
-        except OSError as error:
+            # PathFinder treats dots as package separators.
+            module_name(path)
+            check_package_files(path, excluded, scenario=scenario)
+        except (OSError, ValueError) as error:
             selection.errors[path] = str(error)
             continue
         selection.files.append(path)
 
 
-def check_package_files(path: Path) -> None:
+def check_package_files(
+    path: Path, excluded: tuple[Path, ...], *, scenario: bool
+) -> None:
+    # A same-named package can shadow the selected source file.
+    check_origin(path.with_suffix(""), path)
+
     # Python imports each parent package before the test module.
     for folder in path.parents:
         if folder == Path("."):
             break
         package = folder / "__init__.py"
+        check_origin(folder, package)
         if not package.is_file():
             continue
-        if package.is_symlink() or links_to_self_test(package):
+        if package.is_symlink() or links_to_excluded_file(
+            package, excluded, scenario=scenario
+        ):
             raise OSError(f"{package}: use a local package file")
 
 
-def links_to_self_test(path: Path) -> bool:
+def check_origin(module: Path, expected: Path) -> None:
+    directory = str(module.parent.absolute())
+    spec = PathFinder.find_spec(module.name, [directory])
+    if spec is None or spec.origin is None:
+        return
+    if Path(spec.origin) != expected.absolute():
+        raise OSError(f"{module}: unexpected import of {spec.origin}")
+
+
+def links_to_excluded_file(
+    path: Path, excluded: tuple[Path, ...], *, scenario: bool
+) -> bool:
     if path.stat().st_nlink == 1:
         return False
+    if scenario:
+        raise ValueError(f"Remove hard links to {path}.")
 
-    return any(path.samefile(test) for test in self_test_files())
+    # A scenario helper or package can have a test name elsewhere.
+    for folder in excluded:
+        if not folder.is_relative_to(TESTS.absolute()):
+            raise OSError(f"{path}: link target outside tests/")
+        try:
+            folder.stat()
+        except FileNotFoundError:
+            continue
+        if any(path.samefile(file) for file in local_files(folder)):
+            return True
+    return False

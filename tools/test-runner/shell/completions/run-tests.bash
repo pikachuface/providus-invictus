@@ -14,7 +14,7 @@ _complete_run_tests() {
         [[ ${COMP_WORDS[i]} != -* ]] || return 0
     done
     if (( ${#COMP_WORDS[@]} == 2 )); then
-        for flag in --self-test --mock-test -h --help; do
+        for flag in --scenarios --self-test --mock-test -h --help; do
             [[ $flag == "$word"* ]] && COMPREPLY+=("$flag")
         done
     fi
@@ -40,6 +40,7 @@ _complete_run_tests() {
         [[ $item == "$word"* ]] || continue
         case $item in
             tests/test-runner|tests/test-runner/*) continue ;;
+            tests/scenarios|tests/scenarios/*) continue ;;
         esac
         case /${item,,}/ in
             */__pycache__/*|*/expected/*|*/simulation/*) continue ;;

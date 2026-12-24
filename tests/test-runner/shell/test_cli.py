@@ -29,6 +29,7 @@ class ArgumentTests(unittest.TestCase):
         self.assertEqual(paths, args.directories)
         self.assertIs(args.self_test, False)
         self.assertIs(args.mock_test, False)
+        self.assertIs(args.scenarios, False)
 
     def test_standalone_modes(self):
         """Standalone modes - Select the requested suite"""
@@ -42,6 +43,12 @@ class ArgumentTests(unittest.TestCase):
         self.assertIs(preview.mock_test, True)
         self.assertEqual([], preview.directories)
 
+        scenarios = self.parse("--scenarios")
+        self.assertIs(scenarios.scenarios, True)
+        self.assertIs(scenarios.self_test, False)
+        self.assertIs(scenarios.mock_test, False)
+        self.assertEqual([], scenarios.directories)
+
     def usage_error(self, *arguments):
         errors = StringIO()
         with redirect_stderr(errors):
@@ -52,12 +59,8 @@ class ArgumentTests(unittest.TestCase):
 
     def test_modes_must_stand_alone(self):
         """Conflicting modes - Rejects the command"""
-        extra_arguments = [
-            "--self-test",
-            "--mock-test",
-            "--help",
-        ]
-        for mode in ("--self-test", "--mock-test"):
+        extra_arguments = [*cli.MODES, *cli.HELP_FLAGS, "--"]
+        for mode in cli.MODES:
             for other in extra_arguments:
                 with self.subTest(mode=mode, other=other):
                     error = self.usage_error(mode, other)
@@ -65,10 +68,14 @@ class ArgumentTests(unittest.TestCase):
 
     def test_directory_conflict_names_the_mode(self):
         """Directory conflict - Names the incompatible option"""
-        for mode in ("--self-test", "--mock-test"):
+        for mode in cli.MODES:
             message = f"{mode} cannot take directories."
             self.assertIn(message, self.usage_error(mode, "tests"))
             self.assertIn(message, self.usage_error("tests", mode))
+
+    def test_scenarios_requires_the_complete_flag(self):
+        """Scenario opt-in - Rejects an abbreviated option"""
+        self.usage_error("--scenario")
 
     def test_help_names_the_invoked_launcher_and_modes(self):
         """Help - Shows the launcher and available modes"""
@@ -84,6 +91,8 @@ class ArgumentTests(unittest.TestCase):
         self.assertIn(f"'{launcher}'", help_text)
         self.assertIn("--mock-test", help_text)
         self.assertIn("--self-test", help_text)
+        self.assertIn("--scenarios", help_text)
+        self.assertIn("tests/scenarios/", help_text)
         # argparse can wrap the report path after the hyphen.
         unwrapped = help_text.replace("-\n", "-")
         self.assertIn(".cache/test-runner/overview.md", unwrapped)
@@ -202,6 +211,12 @@ class GeneratedHelpTests(unittest.TestCase):
             self.assertIn(flag, bash_words)
             entry = f"{flag}:{description}"
             self.assertIn(entry, files["run-tests.zsh"])
+
+    def test_completions_omit_scenario_paths(self):
+        """Directory completion - Hides the reserved tree only"""
+        for source in cli.render_completions().values():
+            self.assertIn("tests/scenarios|tests/scenarios/*", source)
+            self.assertNotIn("*/scenarios/*", source)
 
 
 class CompletionTests(unittest.TestCase):

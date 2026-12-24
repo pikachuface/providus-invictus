@@ -1,0 +1,125 @@
+# Check local KVM isolation and cleanup
+
+Use a diskless guest to check the virtual cables and how the
+lab shuts down if the launcher relay disappears.
+
+**Use trusted code and synthetic data only.** The sandbox shares
+the workstation kernel. The guest runs a short piece of firmware
+from memory. It sends a unique marker and halts. The guest
+uses no disk image or operating system.
+
+<details open>
+<summary><strong>Contents</strong></summary>
+
+- [Choose a check](#choose-a-check)
+- [Read the evidence](#read-the-evidence)
+- [Trace cleanup](#trace-cleanup)
+- [After a workstation update](#after-a-workstation-update)
+
+</details>
+
+## Choose a check
+
+Run either command from the repository root as an ordinary user.
+Both replace the [test report][report] at
+`.cache/test-runner/overview.md`.
+
+- **Offline only** — `./bin/run-tests tests/lab` runs the
+  [lab tests][offline] without starting a VM. These tests use
+  substitutes for the sandbox and guest.
+- **All scenarios** — `./bin/run-tests --scenarios` includes
+  the [KVM checks][cases]. Use the flag alone. Ordinary runs
+  skip these checks even if you select their directory.
+
+The KVM checks expect this workstation’s x86-64 Linux setup.
+
+- Permission to create user, PID, mount and network namespaces
+  with Bubblewrap as an ordinary user.
+- Read and write access to `/dev/kvm` and `/dev/net/tun`.
+- `bwrap`, `python3` (3.13), `ip` and `qemu-system-x86_64` in
+  `/usr/bin/` with the [listed runtime files][runtime] under
+  `/usr/lib64/`.
+
+Missing prerequisites are errors. If KVM is unavailable, use
+the offline check. No downloads, installs or `sudo`.
+
+## Read the evidence
+
+Look for [the isolation tests][cases] in the report. Check that
+the cases passed and their steps ran. With `--scenarios` the
+runner reports skips as errors. A blocked step leaves its
+behaviour unverified.
+
+- **Wiring.** Each of ports 2, 3 and 4 gets one temporary
+  virtual Ethernet link (TAP) in its own network namespace.
+  QEMU runs in a fourth with only loopback. Before boot the
+  worker checks TAP ownership and rejects extra links, IP
+  addresses and routes in any IPv4 or IPv6 table.
+  An extra link or swapped handles must trigger the matching
+  refusal before boot. An unrelated startup error fails the test.
+- **Boot.** After `verified`, the worker waits for an explicit
+  `boot` request before starting QEMU. It reports `ready` only
+  after receiving the exact marker from a running guest. This
+  checks guest execution without testing packet delivery or
+  probing the live network.
+- **Launcher loss.** The [scenario controller][controller] kills
+  the relay in three separate runs. At `creating`, one TAP
+  exists. At `verified`, boot permission is still pending. At
+  `ready`, the guest has sent its marker. Each case requires
+  confirmed cleanup, a surviving unrelated process and a fresh
+  boot. A separate stall test fills the progress pipe and
+  withholds the stop request to check the supervisor’s deadline.
+
+No provider runs here. Recovery from an interrupted provisioning
+operation remains untested.
+
+## Trace cleanup
+
+For each lab launch, the [scenario runner][lifetime] starts
+a **launcher relay** and an independent **[supervisor]**.
+Only the relay writes requests to the supervisor. The runner
+stays alive to check the result.
+
+1. The supervisor owns the [Bubblewrap child][sandbox]. On a
+   stop request, relay loss or deadline, the supervisor closes
+   the control pipe to the [worker] inside the sandbox.
+2. The worker drops setup privileges before boot. On shutdown
+   it stops and waits for any guest it started, then releases
+   the TAP and namespace handles.
+3. For normal or interrupted runs, the [supervisor checks][cleanup]
+   require `closed`, exit status zero and closed output pipes.
+
+If the runner catches an interruption, it closes the relay’s
+input first, waits for the relay to exit, then waits for the
+supervisor’s result. Both waits have time limits.
+**Unconfirmed cleanup blocks further lab launches in this test
+process.** See the [interruption tests][interruptions].
+
+The simulated failure test first confirms real disposal. It
+then adds `cleanup_error` to a copy of the result and checks
+that the runner rejects the altered evidence.
+
+## After a workstation update
+
+If startup fails, check the [sandbox] and its [allowlist][runtime].
+The sandbox mounts individual files read-only. A missing library
+should stop startup. Keep the rest of `/usr/lib64/` outside.
+
+Review the worker’s Python imports under `-ISB`. Use `readelf -d`
+to follow the dependencies of Python, `ip`, QEMU and Python
+extensions recursively. Keep the names the loader requests.
+Check the [mount rules][mounts] offline, then repeat the opt-in
+scenarios to check the actual runtime.
+
+[report]: ../../documents/knowledge/guides/development/test-runner.md
+[offline]: ../../tests/lab/
+[cases]: ../../tests/scenarios/lab/test_isolation.py
+[controller]: ../../tests/scenarios/lab/lifetime.py
+[lifetime]: execution/lifetime.py
+[interruptions]: ../../tests/lab/execution/test_lifetime.py
+[supervisor]: execution/supervisor.py
+[sandbox]: adapters/sandbox.py
+[worker]: adapters/worker.py
+[runtime]: adapters/runtime.txt
+[mounts]: ../../tests/lab/adapters/test_sandbox.py
+[cleanup]: ../../tests/lab/execution/test_supervisor.py

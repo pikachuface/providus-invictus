@@ -7,51 +7,68 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**The RB5009 plan matched `main` offline.** [PR #45][proposal]
-recorded the design. The owner approved starting only the first
-offline step. [PR #46][hardware] makes the factory port names
-and bridge MAC configurable.
-
-At `394546e`, all 38 resource addresses and 113 configured values
-matched `main` at `aabf034` with the RB5009 defaults. The
-checked-in synthetic mapping and a second independent mapping
-each changed only nine factory names and one bridge MAC.
-
-In a disposable copy, deliberately omitting the root’s
-`hardware` argument left the native tests passing. The separate
-comparison of mocked root plans caught the omission.
+**Diskless KVM isolation and cleanup.** On the initial snapshot
+of [draft PR #47][isolation] (`b4d338d`), all 50 [offline lab tests]
+and all 8 [KVM scenarios][vm] passed with zero skips.
+The [RouterOS rehearsal][design] remains a proposal.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
-- [What would the first run prove?](#what-would-the-first-run-prove)
+- [What we checked](#what-we-checked)
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
 </details>
 
-## What would the first run prove?
+## What we checked
 
-The [proposed rehearsal][design] starts at the console of one
-isolated RouterOS VM on Linux KVM with synthetic inputs.
-Check login through port 3 and traffic between the virtual
-cables. A second OpenTofu plan should show no changes to managed
-resources. Check separately for unexpected settings and
-[cleanup after interruptions][checks].
+**Isolation.** The scenarios ran inside an extra disconnected
+network namespace and a fresh PID namespace. The [lab] rejected
+an extra link and swapped TAP handles before boot. An observer
+sampled seven QEMU processes. Each had its own loopback-only
+network, three TAP handles, KVM access and no effective capabilities.
 
-The console bypasses the [RB5009 factory recovery][recovery]
-process. Physical cabling, Wi-Fi, firewall rules, NAT, DHCP
-and DNS also remain outside this rehearsal.
+**Cleanup.** Three tests killed the launcher relay at different
+points — with one TAP allocated, after verification but before
+boot, and after the guest marker. Each confirmed cleanup
+and a fresh boot. The observer found no other processes left in
+its PID namespace. Interrupting the runner with Ctrl-C during a
+separate stall check also left none. In an offline test,
+simulated missing cleanup evidence blocked further launches
+in the same test process.
+
+These checks used trusted code and synthetic data. CHR, packet
+forwarding, the real provider and private restores remain untested.
+
+**Hardware inputs.** [PR #45][proposal] recorded the design.
+[PR #46][hardware] made the factory port names and bridge MAC
+configurable. At `394546e`, the RB5009 plan matched all 38
+resource addresses and 113 configured values on `main` at
+`aabf034`. Two alternate mappings each changed only nine factory
+names and one bridge MAC. Comparing mocked root plans caught
+a deliberately omitted argument that the native tests missed.
 
 ## Next decision
 
-After reviewing the offline comparison, the owner will decide
-whether to start work on lab isolation and cleanup. Live changes
-and production tests each need explicit approval.
+**Both proposed PRs await owner approval.** The next decision
+covers the [CHR console handoff][handoff], target checks, imports
+and cleanup after interrupting the provider during apply.
 
-The owner deferred the [port 4 policy decision][observation]
-until there is lab evidence. [WI-0004][network] still owns
-the network policy.
+The operator would open a fresh login through port 3 after
+closing the console and again after OpenTofu takes over.
+This would leave [recovery from factory settings on the
+physical router][recovery] untested.
+
+A separate, later PR would check [packet behaviour][packets]
+after a second plan shows no changes to managed resources.
+Keep hardware settings in HCL unless CHR reveals a reason to
+reconsider YAML. Live changes and production tests each need
+explicit approval.
+
+The [port 4 policy decision][observation] awaits a tagged
+Management 99 observation. [WI-0004][network] still owns
+network policy and physical recovery.
 
 ## Beyond RouterOS
 
@@ -75,10 +92,15 @@ whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
 [design]: router-os.md
-[checks]: router-os.md#failure-and-cleanup
+[handoff]: router-os.md#hand-over-to-opentofu
+[packets]: router-os.md#acceptance-checks
+[recovery]:
+  ../../network/WI-0004-rebuild-the-home-network/recovery.md#prove-the-rebuild
+[offline lab tests]: ../../../../../../tests/lab/
+[vm]: ../../../../../../tests/scenarios/lab/test_isolation.py
+[lab]: ../../../../../../tools/lab/README.md
+[isolation]: https://github.com/pikachuface/magnum-opus/pull/47
 [proposal]: https://github.com/pikachuface/magnum-opus/pull/45
 [hardware]: https://github.com/pikachuface/magnum-opus/pull/46
 [observation]: router-os.md#tagged-vlan-99-entering-port-4
 [network]: ../../network/WI-0004-rebuild-the-home-network/README.md
-[recovery]:
-  ../../network/WI-0004-rebuild-the-home-network/recovery.md#prove-the-rebuild
