@@ -291,6 +291,29 @@ supervisor._command = command
         )
         return patch.object(controller, "SUPERVISOR", script)
 
+    def test_repeated_boot_keeps_the_grant_and_blocks_retries(self):
+        launcher = replace_once(
+            controller.LAUNCHER,
+            "os.write(1, line)",
+            r'os.write(1, b"boot\n" if line == b"stop\n" else line)',
+        )
+        with (
+            patch.object(controller, "LAUNCHER", launcher),
+            self.worker("print(sys.argv[1], flush=True)"),
+            self.assertRaises(RuntimeError) as error,
+        ):
+            controller.rehearse(self.scenario, console="identified")
+
+        self.assertEqual(
+            str(error.exception),
+            "Disposal unconfirmed: Result(last='identified', "
+            "reason='', exit_code=0, error='Unexpected launcher "
+            "request', cleanup_error='', disposal='unconfirmed')",
+        )
+        self.scenario.disposed.assert_not_called()
+        with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+            controller.lifetime.require_available()
+
     def test_deadline_reaches_caller_even_with_late_rejection(self):
         proof = """\
 assert sys.stdin.read() == ""

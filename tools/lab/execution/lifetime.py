@@ -146,6 +146,8 @@ def read_result(evidence):
     if result.disposal == "confirmed" and _consistent_exit(result):
         return result
 
+    # Contradictory evidence cannot confirm disposal.
+    result.disposal = "unconfirmed"
     raise RuntimeError(f"Disposal unconfirmed: {result}")
 
 
