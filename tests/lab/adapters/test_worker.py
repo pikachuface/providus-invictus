@@ -164,6 +164,39 @@ class WorkerFixture(TestCase):
         guest.poll.return_value = None
         guest.wait.return_value = 0
 
+    def assert_guest_launch(self, *, port2, port3, port4):
+        self.launch.assert_called_once()
+        args = self.launch.call_args.args[0]
+
+        def values(option):
+            return [
+                args[i + 1] for i, arg in enumerate(args)
+                if arg == option
+            ]
+
+        self.assertEqual(values("-bios"), ["/proc/self/fd/19"])
+        self.assertEqual(values("-netdev"), [
+            f"tap,id=port2,fd={port2},vhost=off",
+            f"tap,id=port3,fd={port3},vhost=off",
+            f"tap,id=port4,fd={port4},vhost=off",
+        ])
+        nics = [dev for dev in values("-device") if "netdev=" in dev]
+        self.assertEqual(nics, [
+            "e1000,netdev=port2,romfile=,rombar=0",
+            "e1000,netdev=port3,romfile=,rombar=0",
+            "e1000,netdev=port4,romfile=,rombar=0",
+        ])
+
+        launch = self.launch.call_args.kwargs
+        expected_fds = (19, port2, port3, port4)
+        self.assertEqual(launch["pass_fds"], expected_fds)
+        self.assertIs(launch["close_fds"], True)
+        self.assertEqual(launch["env"], {})
+        self.assertEqual(launch["stdin"], subprocess.DEVNULL)
+        self.assertEqual(launch["stdout"], subprocess.PIPE)
+        self.assertEqual(launch["stderr"], subprocess.DEVNULL)
+        self.assertEqual(launch["bufsize"], 0)
+
 
 class WiringTests(WorkerFixture):
     def setUp(self):
@@ -259,7 +292,7 @@ class WiringTests(WorkerFixture):
 
         self.assertEqual(code, 0)
         self.assertEqual(self.source.buffer.readline.call_count, 2)
-        self.launch.assert_called_once()
+        self.assert_guest_launch(port2=12, port3=14, port4=16)
         self.assertCountEqual(self.closed, self.handles)
 
 
@@ -311,36 +344,7 @@ class ProtocolTests(WorkerFixture):
         self.wait.assert_called_once_with(guest, MARKER)
         self.pipes.assert_called_once()
 
-        self.launch.assert_called_once()
-        args = self.launch.call_args.args[0]
-
-        def values(option):
-            return [
-                args[i + 1] for i, arg in enumerate(args)
-                if arg == option
-            ]
-
-        self.assertEqual(values("-bios"), ["/proc/self/fd/19"])
-        self.assertEqual(values("-netdev"), [
-            "tap,id=port2,fd=11,vhost=off",
-            "tap,id=port3,fd=12,vhost=off",
-            "tap,id=port4,fd=13,vhost=off",
-        ])
-        nics = [dev for dev in values("-device") if "netdev=" in dev]
-        self.assertEqual(nics, [
-            "e1000,netdev=port2,romfile=,rombar=0",
-            "e1000,netdev=port3,romfile=,rombar=0",
-            "e1000,netdev=port4,romfile=,rombar=0",
-        ])
-
-        launch = self.launch.call_args.kwargs
-        self.assertEqual(launch["pass_fds"], (19, 11, 12, 13))
-        self.assertIs(launch["close_fds"], True)
-        self.assertEqual(launch["env"], {})
-        self.assertEqual(launch["stdin"], subprocess.DEVNULL)
-        self.assertEqual(launch["stdout"], subprocess.PIPE)
-        self.assertEqual(launch["stderr"], subprocess.DEVNULL)
-        self.assertEqual(launch["bufsize"], 0)
+        self.assert_guest_launch(port2=11, port3=12, port4=13)
 
     def test_bad_exit_after_ready_never_reports_closed(self):
         release = Mock()
