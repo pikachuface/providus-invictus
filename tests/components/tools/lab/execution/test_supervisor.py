@@ -15,6 +15,10 @@ from tools.lab.execution.lifetime import read_result
 
 
 PYTHON = [sys.executable, "-I", "-B", "-S", "-c"]
+DISK_GRANT = {
+    "chr_directory": Path("/grant"),
+    "chr_identity": (17, 93),
+}
 WORKER = """
 import os
 import sys
@@ -189,6 +193,27 @@ print('ready', flush=True)
         self.assertEqual(result.disposal, "confirmed")
         self.assertFalse(result.cleanup_error)
 
+    def test_incomplete_grant_cannot_select_either_boot_mode(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        for field, value in DISK_GRANT.items():
+            with (
+                self.subTest(field=field),
+                patch.object(chr_image, "open_disk") as open_disk,
+                patch.object(supervisor, "_command") as command,
+                patch.object(subprocess, "Popen") as launch,
+            ):
+                result = supervisor.supervise(
+                    reader, writer, **{field: value}
+                )
+
+                open_disk.assert_not_called()
+                command.assert_not_called()
+                launch.assert_not_called()
+                self.assertIn("CHR disk grant", result.error)
+                self.assertEqual(result.disposal, "not started")
+
     def test_bad_image_never_starts_the_sandbox(self):
         reader, writer = os.pipe()
         self.addCleanup(os.close, reader)
@@ -206,7 +231,7 @@ print('ready', flush=True)
                 patch.object(subprocess, "Popen") as launch,
             ):
                 result = supervisor.supervise(
-                    reader, writer, chr_directory=Path("/grant")
+                    reader, writer, **DISK_GRANT
                 )
 
                 launch.assert_not_called()
@@ -230,7 +255,7 @@ print('ready', flush=True)
             launch.side_effect = OSError("Uncertain launch")
 
             result = supervisor.supervise(
-                reader, writer, chr_directory=Path("/grant")
+                reader, writer, **DISK_GRANT
             )
 
             command.assert_called_once_with(
@@ -244,7 +269,6 @@ print('ready', flush=True)
 
     def test_only_the_child_keeps_the_granted_disk(self):
         monitor = supervisor._monitor
-        directory = Path("/grant")
         with (
             TemporaryFile() as disk,
             patch.object(chr_image, "open_disk") as open_disk,
@@ -262,10 +286,12 @@ print('ready', flush=True)
             with patch.object(supervisor, "_monitor", observe):
                 result = self.exercise(
                     WORKER + check + READY + CLOSED,
-                    chr_directory=directory,
+                    **DISK_GRANT,
                 )
 
-            open_disk.assert_called_once_with(directory)
+            open_disk.assert_called_once_with(
+                Path("/grant"), (17, 93)
+            )
             self.assertEqual(result.reason, "stop")
             self.assertEqual(result.last, "ready")
             self.assertEqual(result.exit_code, 0)
@@ -283,7 +309,7 @@ print('ready', flush=True)
             ):
                 result = self.exercise(
                     WORKER + WAIT_FOR_CANCEL + late + CLOSED,
-                    chr_directory=Path("/grant"),
+                    **DISK_GRANT,
                 )
 
                 self.assertEqual(result.reason, "deadline")
@@ -345,9 +371,7 @@ print("diagnostic text", file=sys.stderr)
             TemporaryFile() as disk,
             patch.object(chr_image, "open_disk", return_value=disk),
         ):
-            result = self.exercise(
-                source, chr_directory=Path("/grant")
-            )
+            result = self.exercise(source, **DISK_GRANT)
 
         self.assertTrue(result.error)
         self.assertNotIn("unexpected text", str(result))

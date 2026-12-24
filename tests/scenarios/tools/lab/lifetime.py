@@ -11,7 +11,10 @@ from select import PIPE_BUF, select
 from time import monotonic
 
 from tools.lab.execution import lifetime
-from tools.lab.execution.supervisor import RUN_SECONDS
+from tools.lab.execution.supervisor import (
+    RUN_SECONDS,
+    require_chr_grant,
+)
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -37,9 +40,11 @@ from tools.lab.execution import supervisor
 
 supervisor.reset_signals()
 if grant:
-    directory, = grant
+    directory, device, inode = grant
     result = supervisor.supervise(
-        0, 1, fault, chr_directory=Path(directory)
+        0, 1, fault,
+        chr_directory=Path(directory),
+        chr_identity=(int(device), int(inode)),
     )
 else:
     result = supervisor.supervise(0, 1, fault)
@@ -95,13 +100,12 @@ def rehearse(
         def start_relay():
             return Child(LAUNCHER, stdout=subprocess.PIPE).process
 
-        def start_supervisor(requests, *, chr_directory=None):
-            arguments = [str(ROOT), fault]
-            if chr_directory is not None:
-                arguments.append(str(chr_directory))
+        def start_supervisor(requests, *, grant=()):
             return Child(
                 SUPERVISOR,
-                *arguments,
+                str(ROOT),
+                fault,
+                *grant,
                 stdin=requests,
                 stdout=writer,
                 stderr=subprocess.PIPE,
@@ -162,12 +166,14 @@ def run_guarded(
     lifetime.require_available()
     directory = scenario.before_boot()
     try:
+        identity = scenario.guest_directory_identity
         if chr_boot:
-            if not isinstance(directory, Path):
-                raise RuntimeError("Missing CHR disk grant")
-            start_supervisor = partial(
-                start_supervisor, chr_directory=directory
-            )
+            require_chr_grant(directory, identity)
+            device, inode = identity
+            grant = (str(directory), str(device), str(inode))
+            start_supervisor = partial(start_supervisor, grant=grant)
+        elif directory is not None or identity is not None:
+            raise RuntimeError("Disk grant for a diskless launch")
         result = lifetime.run(start_relay, start_supervisor, drive)
     except BaseException:
         # A failed check can still have confirmed disposal. Preserve

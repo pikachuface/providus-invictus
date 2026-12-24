@@ -88,7 +88,7 @@ def _verify(disk):
 
 
 @contextmanager
-def open_disk(directory: Path):
+def open_disk(directory: Path, identity: tuple[int, int]):
     """Leave every copy in the granted directory for the scheduler."""
     if (
         not directory.is_absolute()
@@ -104,7 +104,8 @@ def open_disk(directory: Path):
         run = _directory(pins, Path("runs") / directory.name, root)
         info = os.fstat(run)
         if (
-            info.st_uid != os.geteuid()
+            (info.st_dev, info.st_ino) != identity
+            or info.st_uid != os.geteuid()
             or stat.S_IMODE(info.st_mode) != 0o700
         ):
             raise ValueError(f"Unsafe guest directory at {directory}")

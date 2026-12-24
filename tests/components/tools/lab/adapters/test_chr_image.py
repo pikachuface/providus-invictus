@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.lab.adapters import chr_image
+from tools.lab.adapters.chr_image import open_disk
 
 
 IMAGE = b"fresh disk"
@@ -19,6 +20,11 @@ class ChrImageTests(TestCase):
         self.root = Path(temporary.name) / "storage"
         self.directory = self.root / "runs" / "first"
         self.directory.mkdir(mode=0o700, parents=True)
+        handle = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, handle)
+        info = os.fstat(handle)
+        self.identity = (info.st_dev, info.st_ino)
+
         self.source = self.root / "images/router-os/chr-7.24.8.img"
         self.source.parent.mkdir(parents=True)
         self.source.write_bytes(IMAGE)
@@ -34,13 +40,13 @@ class ChrImageTests(TestCase):
         self.addCleanup(fixture.stop)
 
     def test_fresh_private_disk_per_boot_until_cleanup(self):
-        with chr_image.open_disk(self.directory) as first:
+        with open_disk(self.directory, self.identity) as first:
             self.assertEqual(first.read(), IMAGE)
             first.seek(0)
             first.write(b"dirty disk")
         self.assertTrue(first.closed)
 
-        with chr_image.open_disk(self.directory) as second:
+        with open_disk(self.directory, self.identity) as second:
             data = os.read(second.fileno(), len(IMAGE))
             self.assertEqual(data, IMAGE)
         self.assertTrue(second.closed)
@@ -59,14 +65,37 @@ class ChrImageTests(TestCase):
 
     def assert_refused(self, directory):
         with self.assertRaises((OSError, ValueError)):
-            with chr_image.open_disk(directory):
+            with open_disk(directory, self.identity):
                 self.fail("An unsafe disk reached the supervisor")
+
+    def test_replaced_directory_refused_before_image_access(self):
+        original = self.directory.rename(self.root / "original")
+        self.directory.mkdir(mode=0o700)
+
+        with patch.object(
+            chr_image, "_source", wraps=chr_image._source
+        ) as source:
+            self.assert_refused(self.directory)
+            source.assert_not_called()
+
+        self.assertEqual(list(original.iterdir()), [])
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.assertEqual(self.source.read_bytes(), IMAGE)
+
+    def test_both_device_and_inode_must_match(self):
+        device, inode = self.identity
+        for identity in ((device + 1, inode), (device, inode + 1)):
+            with self.subTest(identity=identity):
+                with self.assertRaises(ValueError):
+                    with open_disk(self.directory, identity):
+                        self.fail("Accepted a different directory")
+                self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_name_collision_preserves_the_previous_disk(self):
         with patch.object(
             chr_image.secrets, "token_hex", return_value="a"
         ):
-            with chr_image.open_disk(self.directory) as disk:
+            with open_disk(self.directory, self.identity) as disk:
                 disk.write(b"dirty disk")
             self.assert_refused(self.directory)
 
@@ -144,7 +173,7 @@ class ChrImageTests(TestCase):
 
         with patch.object(chr_image, "_copy", replace_copy):
             with self.assertRaisesRegex(ValueError, "SHA-256"):
-                with chr_image.open_disk(self.directory):
+                with open_disk(self.directory, self.identity):
                     self.fail("Verified the replacement by name")
 
     def test_disk_changes_during_verification(self):

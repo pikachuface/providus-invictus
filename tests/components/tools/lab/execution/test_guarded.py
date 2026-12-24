@@ -67,7 +67,7 @@ class GrantTests(unittest.TestCase):
         child.assert_not_called()
 
     def test_diskless_permission_cannot_start_chr(self):
-        scenario = Mock()
+        scenario = Mock(guest_directory_identity=None)
         scenario.before_boot.return_value = None
         with (
             patch.object(controller, "Child") as child,
@@ -77,6 +77,30 @@ class GrantTests(unittest.TestCase):
 
         scenario.before_boot.assert_called_once_with()
         child.assert_not_called()
+        scenario.disposed.assert_called_once_with()
+
+    def test_disk_grant_cannot_start_a_diskless_guest(self):
+        scenario = Mock(guest_directory_identity=(17, 93))
+        scenario.before_boot.return_value = Path("/grant")
+        with (
+            patch.object(controller.lifetime, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "diskless"),
+        ):
+            controller.rehearse(scenario, chr_boot=False)
+
+        run.assert_not_called()
+        scenario.disposed.assert_called_once_with()
+
+    def test_missing_identity_refuses_chr_before_launch(self):
+        scenario = Mock(guest_directory_identity=None)
+        scenario.before_boot.return_value = Path("/grant")
+        with (
+            patch.object(controller.lifetime, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "CHR disk grant"),
+        ):
+            controller.rehearse(scenario, chr_boot=True)
+
+        run.assert_not_called()
         scenario.disposed.assert_called_once_with()
 
     def test_missing_prompt_reports_the_confirmed_shutdown(self):
@@ -189,8 +213,9 @@ class GuardedLaunchTests(unittest.TestCase):
 from pathlib import Path
 
 
-def open_disk(directory):
+def open_disk(directory, identity):
     assert directory == Path("/synthetic root/runs/test")
+    assert identity == (17, 93)
     raise ValueError("Invalid CHR image")
 """)
         source = """\
@@ -201,6 +226,8 @@ from .lifetime import rehearse
 
 
 class Synthetic(Scenario):
+    guest_directory_identity = (17, 93)
+
     def before_boot(self):
         super().before_boot()
         return Path("/synthetic root/runs/test")

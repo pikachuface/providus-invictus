@@ -63,30 +63,47 @@ def reset_signals():
     signal.pthread_sigmask(signal.SIG_SETMASK, [])
 
 
+def require_chr_grant(directory, identity):
+    if not isinstance(directory, Path):
+        raise RuntimeError("Missing CHR disk grant")
+    if not isinstance(identity, tuple) or len(identity) != 2:
+        raise RuntimeError("Missing CHR disk grant identity")
+    device, inode = identity
+    if type(device) is not int or device < 0:
+        raise RuntimeError("Invalid CHR disk grant device")
+    if type(inode) is not int or inode <= 0:
+        raise RuntimeError("Invalid CHR disk grant inode")
+
+
 def supervise(
     launcher: int, progress: int, fault="", *,
     chr_directory: Path | None = None,
+    chr_identity: tuple[int, int] | None = None,
 ) -> Result:
     """Run in a dedicated process. Return evidence to its caller."""
     result = Result()
     deadline = monotonic() + RUN_SECONDS
     os.set_blocking(progress, False)
-    pending = Pending(chr_boot=chr_directory is not None)
+    chr_boot = chr_directory is not None or chr_identity is not None
+    pending = Pending(chr_boot=chr_boot)
     worker = None
     launch_attempted = False
 
     try:
         with ExitStack() as disks:
             descriptors = ()
-            if chr_directory is None:
-                command = _command(fault)
-            else:
+            if chr_boot:
+                require_chr_grant(chr_directory, chr_identity)
                 from tools.lab.adapters.chr_image import open_disk
 
-                disk = disks.enter_context(open_disk(chr_directory))
+                disk = disks.enter_context(
+                    open_disk(chr_directory, chr_identity)
+                )
                 descriptor = disk.fileno()
                 command = _command(fault, disk_fd=descriptor)
                 descriptors = (descriptor,)
+            else:
+                command = _command(fault)
 
             launch_attempted = True
             worker = _launch(command, descriptors)
