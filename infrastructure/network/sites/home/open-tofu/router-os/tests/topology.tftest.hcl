@@ -94,7 +94,7 @@ run "bridge" {
       routeros_interface_ethernet.ports["port_7_unused"].factory_name
       == "ether7"
     )
-    error_message = "Physical port 7 must stay disabled."
+    error_message = "Keep port_7_unused disabled and bound to ether7."
   }
 
   assert {
