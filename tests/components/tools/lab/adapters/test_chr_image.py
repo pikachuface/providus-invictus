@@ -1,0 +1,161 @@
+import hashlib
+import os
+import stat
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from tools.lab.adapters import chr_image
+
+
+IMAGE = b"fresh disk"
+
+
+class ChrImageTests(TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "storage"
+        self.directory = self.root / "runs" / "first"
+        self.directory.mkdir(mode=0o700, parents=True)
+        self.source = self.root / "images/router-os/chr-7.24.8.img"
+        self.source.parent.mkdir(parents=True)
+        self.source.write_bytes(IMAGE)
+        self.source.chmod(0o444)
+
+        fixture = patch.multiple(
+            chr_image,
+            IMAGE_BYTES=len(IMAGE),
+            IMAGE_SHA256=hashlib.sha256(IMAGE).hexdigest(),
+            CHUNK_BYTES=3,  # Exercise a shorter final read.
+        )
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
+    def test_fresh_private_disk_per_boot_until_cleanup(self):
+        with chr_image.open_disk(self.directory) as first:
+            self.assertEqual(first.read(), IMAGE)
+            first.seek(0)
+            first.write(b"dirty disk")
+        self.assertTrue(first.closed)
+
+        with chr_image.open_disk(self.directory) as second:
+            data = os.read(second.fileno(), len(IMAGE))
+            self.assertEqual(data, IMAGE)
+        self.assertTrue(second.closed)
+        self.assertEqual(self.source.read_bytes(), IMAGE)
+
+        files = list(self.directory.iterdir())
+        self.assertCountEqual(
+            [path.read_bytes() for path in files],
+            [b"dirty disk", IMAGE],
+        )
+        for path in files:
+            info = path.lstat()
+            self.assertTrue(stat.S_ISREG(info.st_mode))
+            self.assertEqual(info.st_nlink, 1)
+            self.assertEqual(stat.S_IMODE(info.st_mode), 0o600)
+
+    def assert_refused(self, directory):
+        with self.assertRaises((OSError, ValueError)):
+            with chr_image.open_disk(directory):
+                self.fail("An unsafe disk reached the supervisor")
+
+    def test_name_collision_preserves_the_previous_disk(self):
+        with patch.object(
+            chr_image.secrets, "token_hex", return_value="a"
+        ):
+            with chr_image.open_disk(self.directory) as disk:
+                disk.write(b"dirty disk")
+            self.assert_refused(self.directory)
+
+        previous, = self.directory.iterdir()
+        self.assertEqual(previous.read_bytes(), b"dirty disk")
+
+    def test_symlinks_at_every_level(self):
+        for path in (
+            self.source,
+            self.source.parent,
+            self.root / "images",
+            self.directory,
+            self.directory.parent,
+            self.root,
+        ):
+            with self.subTest(path=path):
+                original = path.with_suffix(".original")
+                path.rename(original)
+                path.symlink_to(original)
+                self.assert_refused(self.directory)
+                self.assertEqual(list(self.directory.iterdir()), [])
+                path.unlink()
+                original.rename(path)
+
+    def test_unsafe_grant(self):
+        alias = self.directory / ".." / self.directory.name
+        self.assert_refused(alias)
+        self.directory.chmod(0o755)
+        self.assert_refused(self.directory)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_reject_unsafe_source_before_creating_a_disk(self):
+        for mode in (0o644, 0o464, 0o446):
+            with self.subTest(mode=mode):
+                self.source.chmod(mode)
+                self.assert_refused(self.directory)
+
+        self.source.chmod(0o444)
+        os.link(self.source, self.root / "alias")
+        self.assert_refused(self.directory)
+
+        self.source.unlink()
+        os.mkfifo(self.source, 0o400)
+        self.assert_refused(self.directory)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_wrong_source_size_and_digest(self):
+        self.source.unlink()
+        self.source.write_bytes(IMAGE + b"extra")
+        self.source.chmod(0o444)
+        self.assert_refused(self.directory)
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+        self.source.unlink()
+        self.source.write_bytes(b"wrong disk")
+        self.source.chmod(0o444)
+        self.assert_refused(self.directory)
+
+    def test_check_the_copy_even_when_the_source_is_correct(self):
+        for data in (b"short", IMAGE + b"extra", b"wrong disk"):
+            with self.subTest(data=data):
+                def corrupt(source, disk):
+                    disk.write(data)
+
+                with patch.object(chr_image, "_copy", corrupt):
+                    self.assert_refused(self.directory)
+        self.assertEqual(self.source.read_bytes(), IMAGE)
+
+    def test_valid_replacement_cannot_hide_a_bad_open_disk(self):
+        def replace_copy(source, disk):
+            disk.write(b"wrong disk")
+            path, = self.directory.iterdir()
+            path.rename(self.directory / "original")
+            path.write_bytes(IMAGE)
+
+        with patch.object(chr_image, "_copy", replace_copy):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                with chr_image.open_disk(self.directory):
+                    self.fail("Verified the replacement by name")
+
+    def test_disk_changes_during_verification(self):
+        digest = chr_image._digest
+
+        def append_after_read(disk):
+            result = digest(disk)
+            path, = self.directory.iterdir()
+            with path.open("ab") as writer:
+                writer.write(b"extra")
+            return result
+
+        with patch.object(chr_image, "_digest", append_after_read):
+            self.assert_refused(self.directory)
