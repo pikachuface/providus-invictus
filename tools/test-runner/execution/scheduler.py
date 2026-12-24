@@ -123,7 +123,7 @@ def dispatch_problem(request, idle):
         f"{request.path} needs {request.memory_mib} MiB RAM. "
         f"Available {idle.memory_mib} MiB RAM. "
     )
-    if idle.guest_shares_scratch:
+    if idle.guest_shares_scratch and idle.guest_disk_mib > 0:
         details += (
             "Shared scratch and guest disk space "
             f"required {request.shared_storage_mib} MiB, "
@@ -154,14 +154,36 @@ def grant_launch(running, idle, measure, stable):
         fit = admission(target, idle, others, current=measure())
         if fit == "FIT":
             require_stable(stable)
-            with defer_interrupt():
-                directory = None
-                if target.guest_disk_mib:
+            directory = None
+            if target.guest_disk_mib:
+                # Honour cancellation during setup before granting.
+                with defer_interrupt():
                     directory = worker.disks.prepare()
+            with defer_interrupt():
                 worker.grant(directory)
             return
     if running and all(worker.waiting for worker in running):
         raise RuntimeError("Insufficient capacity for lab launch")
+
+
+@defer_interrupt()
+def release_worker(worker, lease, events, running):
+    # Draining on Ctrl+C must never repeat completed disk cleanup.
+    has_disks = worker.disks and worker.disks.created
+    if has_disks and worker.unconfirmed:
+        raise RuntimeError("Scenario disposal unconfirmed")
+    if has_disks:
+        worker.disks.cleanup()
+    for case, target in worker.targets.items():
+        if case != worker.unconfirmed:
+            lease.confirm_cleanup(target)
+    if worker.unconfirmed:
+        raise RuntimeError("Scenario disposal unconfirmed")
+
+    events.unregister(worker.events)
+    worker.events.close()
+    worker.process.stdin.close()
+    running.remove(worker)
 
 
 def collect(events, running, lease, timeout, *, draining=False):
@@ -172,27 +194,13 @@ def collect(events, running, lease, timeout, *, draining=False):
                 if worker.terminal == "interrupted" and not draining:
                     raise KeyboardInterrupt(worker.interruption)
                 continue
-            has_disks = worker.disks and worker.disks.created
-            if has_disks and worker.unconfirmed:
-                raise RuntimeError("Scenario disposal unconfirmed")
-            if has_disks:
-                worker.disks.cleanup()
-            for case, target in worker.targets.items():
-                if case != worker.unconfirmed:
-                    lease.confirm_cleanup(target)
-            if worker.unconfirmed:
-                raise RuntimeError("Scenario disposal unconfirmed")
+            release_worker(worker, lease, events, running)
         except Exception as error:
             events.unregister(worker.events)
             if not draining:
                 detail = f"{worker.path}: {error}"
                 raise RuntimeError(detail) from error
             worker.result.record("ERROR", str(error))
-            continue
-        events.unregister(worker.events)
-        worker.events.close()
-        worker.process.stdin.close()
-        running.remove(worker)
 
 
 def schedule(waiting, running, measure, lease, events, stable, view):

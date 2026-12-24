@@ -1,4 +1,5 @@
 import os
+import signal
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -137,6 +138,68 @@ self.disposed()
         self.assertIn("required 28 MiB, available 27 MiB", text)
         self.assertEqual(1, text.count("27 MiB"))
         self.assertFalse(self.lease.reserved)
+
+    def test_read_only_guest_bind_reports_zero_guest_space(self):
+        target = self.disk_case("pass")
+        budget = replace(
+            self.budget, storage_mib=80, guest_disk_mib=0
+        )
+
+        results = self.launch(target, measure=lambda: budget)
+        self.assertEqual("ERROR", results[target.path].summary())
+        text = self.display.getvalue()
+        scratch = "Scratch required 8 MiB, available 80 MiB"
+        guest = "Guest disk required 20 MiB, available 0 MiB"
+        self.assertIn(scratch, text)
+        self.assertIn(guest, text)
+        self.assertFalse(self.lease.reserved)
+
+    def use_default_interrupt_handler(self):
+        handler = signal.default_int_handler
+        previous = signal.signal(signal.SIGINT, handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+
+    def test_interrupt_during_disk_setup_refuses_grant(self):
+        target = self.disk_case("""\
+(self.before_boot() / "disk").touch()
+Path("granted").touch()
+self.disposed()
+""")
+        self.use_default_interrupt_handler()
+        storage = scheduler.GuestStorage
+        prepare = storage.prepare
+
+        def interrupt(disks):
+            signal.raise_signal(signal.SIGINT)
+            return prepare(disks)
+
+        with patch.object(storage, "prepare", interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.launch(target)
+        self.assertFalse((self.root / "granted").exists())
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.lease.pending)
+
+    def test_interrupt_after_disk_cleanup_releases_marker_once(self):
+        target = self.disk_case("""\
+(self.before_boot() / "disk").touch()
+self.disposed()
+""")
+        self.use_default_interrupt_handler()
+        storage = scheduler.GuestStorage
+        cleanup = storage.cleanup
+
+        def interrupt(disks):
+            cleanup(disks)
+            signal.raise_signal(signal.SIGINT)
+
+        with patch.object(storage, "cleanup", interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.launch(target)
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.lease.pending)
+        text = self.display.getvalue()
+        self.assertNotIn("cleanup unconfirmed", text)
 
     def test_unsent_grant_cleans_after_confirmed_worker_exit(self):
         target = self.disk_case("""\
