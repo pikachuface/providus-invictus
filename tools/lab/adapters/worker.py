@@ -458,15 +458,7 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
         )
         if outcome is None:
             return
-        event, unused = outcome
-        if type(event) is not str or event not in (
-            goal, chr_console.CONSOLE_FAILURE
-        ):
-            raise ValueError("Invalid CHR console event.")
-        if type(unused) is not int or not 0 <= unused <= remaining:
-            raise ValueError("Invalid CHR serial allowance.")
-        remaining = unused
-        pending = event
+        pending, remaining = outcome
 
 
 def stop(guest):

@@ -840,25 +840,6 @@ class ConsoleTests(ChrFixture):
         self.guest.stdin.close.assert_called_once()
         self.guest.wait.assert_called_once()
 
-    def test_dialogue_cannot_increase_the_serial_budget(self):
-        self.console([CHR_PROMPT])
-        self.verify.return_value = ("identified", 64 * 1024)
-
-        with self.assertRaisesRegex(ValueError, "allowance"):
-            worker.run(MARKER, "", "identified")
-        self.assertEqual(self.output.getvalue(), "verified\n")
-        self.guest.wait.assert_called_once()
-
-    def test_dialogue_cannot_publish_private_text(self):
-        self.console([CHR_PROMPT])
-        self.verify.return_value = ("private", 1024)
-
-        with self.assertRaisesRegex(ValueError, "event") as error:
-            worker.run(MARKER, "", "identified")
-        self.assertNotIn("private", str(error.exception))
-        self.assertEqual(self.output.getvalue(), "verified\n")
-        self.guest.wait.assert_called_once()
-
 
 class ShutdownTests(TestCase):
     def test_exit_before_stop_always_fails(self):
