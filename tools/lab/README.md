@@ -227,10 +227,9 @@ Every guest uses the same protocol. Check `disposal` to see
 whether cleanup succeeded even when the test failed. Reports
 contain no console text, run marker or MAC addresses.
 
-- **Nothing started.** With `disposal='not started'`, no guest
-  ran and no `.pending` marker remains. Read `error` for the
-  cause of the setup failure. For example, a missing image can
-  give `error="FileNotFoundError: ..."`. If the image is missing
+- **Nothing started.** `disposal='not started'` means this case
+  launched no guest. Read `error` for the cause. A missing image
+  can give `error="FileNotFoundError: ..."`. If the image is missing
   or invalid, [check its path and checksum][prepare].
 - **Refused proof.** CHR answered, but the worker rejected the
   login or interface proof. Cleanup succeeded. For example, the

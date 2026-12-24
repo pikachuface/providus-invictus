@@ -10,7 +10,7 @@ Choose a suite and check which tests ran in your checkout.
   - [Check scenario resources](#check-scenario-resources)
   - [Guest disks](#guest-disks)
   - [Which scenarios can overlap?](#which-scenarios-can-overlap)
-  - [Stop a scenario run with Ctrl+C](#ctrlc)
+  - [Ctrl+C](#ctrlc)
 - [Verify manifests](#verify-manifests)
 - [Write a manifest](#write-a-manifest)
   - [Components and runner self-tests][component-example]
