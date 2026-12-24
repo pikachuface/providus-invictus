@@ -1,7 +1,41 @@
+import unittest
+from io import BytesIO
+
 from discovery.manifests import Target
 from discovery.paths import SCENARIOS
+from execution.worker import LaunchPermission
 
 from .scenario_project import AVAILABLE, ScenarioProject
+
+
+class LaunchPermissionTests(unittest.TestCase):
+    def test_refuse_malformed_disk_grants(self):
+        path = SCENARIOS / "test_disk.py"
+        target = Target(path, "Check.test_boot", (), 10, 8, 20)
+        for reply in (
+            b'+',
+            b'D"/runs/test"\n',
+            b'D["/runs/test",1]\n',
+            b'D["/runs/test",1,2,3]\n',
+            b'D["/runs/test",1,2]',
+            b'D[null,1,2]\n',
+            b'D["runs/test",1,2]\n',
+            b'D["/runs/../test",1,2]\n',
+            b'D["/runs/\\u0000",1,2]\n',
+            b'D["/runs/test",false,2]\n',
+            b'D["/runs/test",1,true]\n',
+            b'D["/runs/test",-1,2]\n',
+            b'D["/runs/test",1,0]\n',
+            b'D["/runs/test",1,-2]\n',
+            b'D["/runs/test",1,2.0]\n',
+            b'Dinvalid\n',
+        ):
+            with self.subTest(reply=reply):
+                grants = BytesIO(reply)
+                lease = LaunchPermission(lambda *args: True, grants)
+
+                with self.assertRaisesRegex(RuntimeError, "refused"):
+                    lease.reserve(target)
 
 
 class WorkerTests(ScenarioProject):

@@ -50,14 +50,20 @@ import atexit
 
 class Check(Scenario):
     def test_action(self):
+        self.assertIsNone(self.guest_directory_identity)
         folder = self.before_boot()
         self.assertEqual(Path.cwd() / "ssd/runs/synthetic", folder)
         self.assertEqual(0o700, folder.stat().st_mode & 0o777)
+        info = folder.stat()
+        identity = (info.st_dev, info.st_ino)
+        self.assertEqual(identity, self.guest_directory_identity)
         disk = folder / "first"
         disk.touch()
         self.disposed()
+        self.assertIsNone(self.guest_directory_identity)
 
         self.assertEqual(folder, self.before_boot())
+        self.assertEqual(identity, self.guest_directory_identity)
         self.assertTrue(disk.exists())
         self.disposed()
 
@@ -72,6 +78,7 @@ class Check(Scenario):
         (Path(os.environ["TMPDIR"]) / "scratch").touch()
         self.assertTrue(Path("ssd/runs/synthetic/first").is_file())
         self.assertIsNone(self.before_boot())
+        self.assertIsNone(self.guest_directory_identity)
         self.disposed()
 """)
         return first, second
@@ -243,6 +250,42 @@ self.fail("synthetic failure")
         self.check_retained(
             'self.disposed()\nPath("mountinfo").write_text("")'
         )
+
+    def test_grant_identifies_the_directory_pinned_at_prepare(self):
+        target = self.disk_case("""\
+folder = self.before_boot()
+self.assertEqual(Path.cwd() / "ssd/runs/synthetic", folder)
+original = folder.with_name("moved").stat()
+identity = (original.st_dev, original.st_ino)
+self.assertEqual(identity, self.guest_directory_identity)
+self.disposed()
+""")
+        storage = scheduler.GuestStorage
+        prepare = storage.prepare
+        moved = self.directory.with_name("moved")
+
+        def replace_before_grant(disks):
+            folder = prepare(disks)
+            (folder / "original").touch()
+            folder.rename(moved)
+            folder.mkdir(mode=0o700)
+            (folder / "foreign").touch()
+            return folder
+
+        with patch.object(storage, "prepare", replace_before_grant):
+            results = self.launch(target)
+
+        report = results[target.path]
+        self.assertEqual(
+            "PASS", report.children[0].summary(),
+            self.display.getvalue(),
+        )
+        self.assertEqual("ERROR", report.summary())
+        messages = "\n".join(report.messages)
+        self.assertIn("Worker cleanup unconfirmed", messages)
+        self.assertEqual({target}, self.lease.pending)
+        self.assertTrue((moved / "original").is_file())
+        self.assertTrue((self.directory / "foreign").is_file())
 
     def test_swapped_path_refuses_reuse_and_retains_both(self):
         target = self.disk_case("""\

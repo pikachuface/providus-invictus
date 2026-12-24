@@ -67,6 +67,7 @@ class LiveResults(PythonResults):
         self._lease = lease
         self._inputs_stable = inputs_stable
         self._pending = None
+        self.guest_directory_identity = None
 
     @property
     def cleanup_pending(self):
@@ -83,8 +84,11 @@ class LiveResults(PythonResults):
             raise RuntimeError("No active scenario target")
         if self._inputs_stable and not self._inputs_stable():
             raise RuntimeError("Scenario blocked by changed inputs")
-        directory = self._lease.reserve(self._target)
+        grant = self._lease.reserve(self._target)
         self._pending = self._target
+        if grant is None:
+            return None
+        directory, self.guest_directory_identity = grant
         return directory
 
     def disposed(self):
@@ -92,6 +96,7 @@ class LiveResults(PythonResults):
             raise RuntimeError("No outstanding scenario launch")
         self._lease.confirm_cleanup(self._pending)
         self._pending = None
+        self.guest_directory_identity = None
 
     def startTest(self, test):
         super().startTest(test)
