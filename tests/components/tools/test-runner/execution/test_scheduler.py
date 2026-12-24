@@ -6,6 +6,7 @@ from unittest.mock import patch
 from discovery.manifests import Target
 from execution import scheduler
 from execution.capacity import Capacity, CapacityError
+from execution.guest_storage import visible_mount_id
 from results.result_tree import build_tree
 
 from .scenario_project import AVAILABLE, ScenarioProject
@@ -18,8 +19,9 @@ class DiskLaunchTests(ScenarioProject):
         self.ssd.mkdir()
         self.directory = self.ssd / "runs/synthetic"
         self.mounts = self.root / "mountinfo"
+        mount_id = visible_mount_id(self.ssd)
         self.mounts.write_text(
-            f"2 1 8:1 /bind {self.ssd} rw - ext4 /dev/x rw\n"
+            f"{mount_id} 1 8:1 /bind {self.ssd} rw - ext4 /dev/x rw\n"
         )
         mount = patch("execution.guest_storage.MOUNTS", self.mounts)
         mount.start()

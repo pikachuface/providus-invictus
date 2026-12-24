@@ -18,24 +18,63 @@ class GuestStorageTests(unittest.TestCase):
         mocked = patch.object(guest_storage, "MOUNTS", self.mounts)
         mocked.start()
         self.addCleanup(mocked.stop)
+        self.disks = guest_storage.GuestStorage(self.root, "trial")
+        self.addCleanup(self.disks.close)
 
-    def mount(self, path):
+    def mount(self, path, mount_id=2):
         point = str(path).replace(" ", r"\040")
         with self.mounts.open("a") as stream:
-            print(f"5 2 8:1 /bind {point} rw - ext4 /dev/x rw",
-                  file=stream)
+            print(
+                f"{mount_id} 1 8:1 /bind {point} rw - ext4 /dev/x rw",
+                file=stream,
+            )
+
+    def test_hidden_mount_refuses_creation(self):
+        self.mount(self.root, 2)
+        self.mount(self.base, 3)
+
+        covered = "mnt_id:\t3\n"
+        with patch.object(Path, "read_text", return_value=covered):
+            with self.assertRaisesRegex(OSError, "mount hidden"):
+                self.disks.prepare()
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_missing_mount_id_refuses_creation(self):
+        self.mount(self.root)
+
+        missing = "pos:\t0\n"
+        with patch.object(Path, "read_text", return_value=missing):
+            with self.assertRaisesRegex(OSError, "Missing visible"):
+                self.disks.prepare()
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_hidden_mount_refuses_cleanup(self):
+        self.mount(self.root, 2)
+        visible = "mnt_id:\t2\n"
+        with patch.object(Path, "read_text", return_value=visible):
+            disk = self.disks.prepare() / "disk"
+            disk.touch()
+
+        self.mount(self.base, 3)
+        covered = "mnt_id:\t3\n"
+        with patch.object(Path, "read_text", return_value=covered):
+            with self.assertRaisesRegex(OSError, "mount hidden"):
+                self.disks.cleanup()
+        self.assertTrue(disk.is_file())
 
     def test_requires_exact_mount_including_bind(self):
         self.mount(self.base)
         with self.assertRaises(OSError):
             guest_storage.check_mount(self.root)
 
-        self.mount(self.root)
+        mount_id = guest_storage.visible_mount_id(self.root)
+        self.mount(self.root, mount_id)
         guest_storage.check_mount(self.root)
         self.assertFalse((self.root / "runs").exists())
 
     def test_rejects_redirects_and_nested_mounts(self):
-        self.mount(self.root)
+        mount_id = guest_storage.visible_mount_id(self.root)
+        self.mount(self.root, mount_id)
         alias = self.base / "alias"
         alias.symlink_to(self.root)
         self.mount(alias)

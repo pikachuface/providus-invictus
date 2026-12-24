@@ -14,6 +14,7 @@ from time import monotonic, sleep
 from unittest.mock import patch
 
 from discovery.paths import REPOSITORY
+from execution.guest_storage import visible_mount_id
 
 # Purpose:
 #   Exercise both modes in a disposable checkout. A broken or
@@ -2174,7 +2175,9 @@ cache.symlink_to(archive.resolve())
         images.mkdir()
         original = images / "base"
         original.write_bytes(b"untouched")
-        self.write("mountinfo", f"2 1 8:1 /bind {ssd} rw - x y rw\n")
+        mount_id = visible_mount_id(ssd)
+        entry = f"{mount_id} 1 8:1 /bind {ssd} rw - x y rw\n"
+        self.write("mountinfo", entry)
         probe = self.runner / "execution/linux_capacity.py"
         with probe.open("a", encoding="utf-8") as stream:
             stream.write("""

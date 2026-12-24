@@ -12,6 +12,20 @@ PRIVATE = 0o700
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
+def visible_mount_id(root: Path) -> str:
+    """An ancestor can hide a mount still listed in mountinfo."""
+    descriptor = os.open(root, DIRECTORY)
+    try:
+        info = Path(f"/proc/self/fdinfo/{descriptor}").read_text()
+    finally:
+        os.close(descriptor)
+
+    match = re.search(r"^mnt_id:[ \t]+([0-9]+)$", info, re.MULTILINE)
+    if not match:
+        raise OSError(f"Missing visible mount ID for {root}")
+    return match[1]
+
+
 def check_mount(root: Path):
     """Require one explicit mount, including same-device binds."""
     if not root.is_absolute() or ".." in root.parts or not root.name:
@@ -37,6 +51,8 @@ def check_mount(root: Path):
                 raise OSError(f"Nested guest mount at {point}")
     if len(mounts) != 1:
         raise OSError(f"Expected one guest storage mount at {root}")
+    if visible_mount_id(root) != mounts[0]:
+        raise OSError(f"Guest storage mount hidden at {root}")
 
     runs = root / "runs"
     try:
