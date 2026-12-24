@@ -1,7 +1,8 @@
 # Check local KVM isolation and cleanup
 
-Check the virtual cables and guest cleanup with a diskless VM
-or boot MikroTik Cloud Hosted Router (CHR) to its login prompt.
+Check the virtual cables and guest cleanup with a diskless VM,
+or boot MikroTik Cloud Hosted Router (CHR) to check its login
+prompt or identify its interfaces.
 
 **Use trusted code and synthetic data only.** The sandbox shares
 the workstation kernel. Keep private data and live networks out
@@ -15,6 +16,7 @@ of the lab.
   - [Verify the download](#verify-the-download)
   - [Copy to the dedicated SSD](#copy-to-the-dedicated-ssd)
 - [Read the evidence](#read-the-evidence)
+  - [Check the CHR console](#check-the-chr-console)
 - [Trace cleanup](#trace-cleanup)
 - [After a workstation update](#after-a-workstation-update)
 
@@ -36,31 +38,41 @@ the cached report.
 - **Diskless KVM only** — run the [isolation checks][cases] with
   `./bin/run-tests --scenarios tests/scenarios/tools/lab`.
   You need neither an SSD mount nor a disk image.
-- **CHR only** — [prepare the image](#prepare-the-chr-image)
-  once, then run both first boot cases from the repository root.
+- **CHR first boot only** — [prepare the image][prepare] once.
+  Both cases stop at the login prompt without sending input.
 
   ```sh
   ./bin/run-tests --scenarios \
     tests/scenarios/infrastructure/network/router-os
   ```
 
+- **CHR console only** — use the same prepared image for both
+  [console checks](#check-the-chr-console).
+
+  ```sh
+  ./bin/run-tests --scenarios \
+    tests/scenarios/infrastructure/network/router-os-console
+  ```
+
 - **All scenarios** — `./bin/run-tests --scenarios` includes
-  CHR and needs the dedicated SSD mount and prepared image too.
+  first boot and console login. You need the dedicated SSD
+  mount and prepared image.
 
 Keep component and scenario paths in [separate commands][scope].
 Without the flag, a scenario directory alone gives `ZERO TESTS`
 and exits `1`.
 
 Check the [resource limits][resources] before starting.
-The [scheduler] runs cases in each file one at a time.
+The [scheduler] budgets each file separately. Cases within a file
+run in sequence. Only one worker can use the lab at a time.
 
 - The eight [diskless cases][manifest] each request 512 MiB
   of RAM and 8 MiB of scratch space.
-- Each [CHR case][chr-manifest] requests 768 MiB of RAM for a
-  512 MiB guest, 8 MiB of scratch space and 256 MiB for guest
-  disks.
+- The [first boot][chr-manifest] and [console][console-suite]
+  files each request 768 MiB of RAM for a 512 MiB guest,
+  8 MiB of scratch space and 256 MiB for guest disks.
 
-For both CHR boots on a separate guest filesystem, start with
+For either pair on a separate guest filesystem, start with
 **at least 384 MiB free** after placing the source image. Allow
 extra space for filesystem overhead. The first 128 MiB disk
 remains while the runner checks for the full 256 MiB free
@@ -181,10 +193,46 @@ A blocked step leaves its behaviour unverified.
   `CHR Login:` prompt on serial output, then confirmed cleanup.
   The lab sends no input and saves no console transcript.
 
-The same three TAPs attach in order 2, 3, 4. That order cannot
-establish factory interface names. No login, configuration,
-OpenTofu or packet tests run here. Physical router recovery
-and interrupted provisioning remain untested.
+### Check the CHR console
+
+Both cases use a private serial console on fresh,
+verified copies of the image. The [supervisor] allows 40 seconds
+per console case. Diskless and first boot cases keep 10 seconds.
+
+**Only skip the password change on this isolated, disposable
+guest. Never do this on a real network.** After the same version
+and login prompt checks, the [worker][login] sends
+`admin+ct250w` and an empty password. It declines to display
+the software licence and sends Ctrl-C at the password change
+prompt. The [login options][console] disable colours and
+terminal detection and set the width to 250 columns.
+
+- **`authenticated`** requires CHR to join two halves of a
+  run-specific marker and print it with `:put`. Echoing the
+  command cannot produce the complete marker. The first case
+  kills the launcher relay here.
+- **`identified`** requires a fresh login and an exact match for
+  [all nine roles][roles] by MAC address. Only ports 2, 3 and 4
+  have TAPs. The second case requests a normal stop after the
+  initial DHCP client also matches the observed WAN interface.
+
+Both cases require confirmed disposal. Check the report for
+the difference between a rejected proof and missing cleanup
+evidence.
+
+- `CHR console failed. last=verified, reason=console failed,
+  disposal=confirmed` means CHR answered, but the worker
+  rejected the login or interface proof. Cleanup succeeded.
+  The fixed refusal keeps raw console output out of reports.
+- As on first boot, disposal stays **unconfirmed** if CHR exits
+  unexpectedly, closes its serial output or exceeds the output
+  limit. The same applies if the lab protocol breaks. The runner
+  keeps the `.pending` marker. [Check the pending launch][pending]
+  before retrying.
+
+These checks make no RouterOS configuration changes. They cannot
+prove network access, forwarding, OpenTofu provisioning or
+physical router recovery.
 
 ## Trace cleanup
 
@@ -223,9 +271,13 @@ host directories.
    command.
 3. For normal or interrupted runs, the [supervisor checks][cleanup]
    require `closed`, exit status zero and closed output pipes.
-   If control closes while CHR is waiting for its prompt, the
-   worker can report `closed` without `ready`. This confirms
-   cleanup only.
+   If control closes early, the worker can report `closed`
+   without reaching its goal. This confirms cleanup only.
+
+If you [press Ctrl+C in the test runner][drain], allow time
+for the supervisor to return cleanup evidence. The longer
+wait covers the console supervisor’s 40 seconds plus 10 seconds
+for [startup and cleanup][lifetime].
 
 If the lab runner catches an interruption, it closes the relay’s
 input first, waits for the relay to exit, then waits for the
@@ -265,8 +317,16 @@ scenarios to check the actual runtime.
 [manifest]: ../../tests/scenarios/tools/lab/manifest.json
 [chr-manifest]:
   ../../tests/scenarios/infrastructure/network/router-os/manifest.json
+[console-suite]:
+  ../../tests/scenarios/infrastructure/network/router-os-console/
 [boot]:
   ../../tests/scenarios/infrastructure/network/router-os/test_boot.py
+[prepare]: #prepare-the-chr-image
+[console]: https://manual.mikrotik.com/docs/management-tools/console/
+[login]: adapters/chr_console.py
+[roles]: models/chr_interfaces.py
+[drain]:
+  ../../documents/knowledge/guides/development/test-runner.md#ctrlc
 [vendor]: https://mikrotik.com/download/chr
 [zip]:
   https://download.mikrotik.com/routeros/7.24.8/chr-7.24.8.img.zip

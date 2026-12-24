@@ -10,6 +10,7 @@ Choose a suite and check which tests ran in your checkout.
   - [Check scenario resources](#check-scenario-resources)
   - [Guest disks](#guest-disks)
   - [Which scenarios can overlap?](#which-scenarios-can-overlap)
+  - [Stop a scenario run with Ctrl+C](#ctrlc)
 - [Verify manifests](#verify-manifests)
 - [Write a manifest](#write-a-manifest)
   - [Components and runner self-tests][component-example]
@@ -38,9 +39,9 @@ current shell with the runner.
 | [All manifests](#verify-manifests) | `./bin/run-tests --verify` |
 | Component tests | `./bin/run-tests` |
 | Lab components | `./bin/run-tests tests/components/tools/lab` |
-| All scenarios with [CHR][image] | `./bin/run-tests --scenarios` |
+| All 12 scenarios with [CHR][image] | `./bin/run-tests --scenarios` |
 | Diskless | `./bin/run-tests --scenarios tests/scenarios/tools/lab` |
-| CHR only | [Run first boot](#select-scenario-directories) |
+| CHR only | [First boot, console or both][select] |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
 | Options and exit codes | `./bin/run-tests --help` or `-h` |
@@ -74,25 +75,56 @@ keeps its original setting even if a test fails.
 
 Put **`--scenarios` first**. A scenario run replaces the project
 report and can start [KVM guests][lab]. **Without a directory**
-it selects all scenarios, including RouterOS CHR. You’ll need
-the [dedicated SSD mount](#guest-disks) and a [verified CHR
-image][image] already on it. The runner downloads nothing.
+it selects all three directories, including RouterOS CHR first
+boot and console login. For any run that includes CHR,
+[prepare the image][image] on the [dedicated SSD mount](#guest-disks)
+first. The runner downloads nothing.
 
 To narrow the selection, pass one or more directories under
 [`tests/scenarios/`][scenarios]. Overlapping paths run each
-test once. For **diskless KVM only**, use this command.
+test once.
+
+**Diskless KVM only** runs eight isolation and cleanup cases.
+You need 512 MiB of RAM and 8 MiB of scratch space per case,
+with no guest disk or image.
 
 ```sh
 ./bin/run-tests --scenarios tests/scenarios/tools/lab
 ```
 
-For **RouterOS first boot only**, run this after preparing the
-image.
+**CHR first boot only** runs two cases that stop at the
+[login prompt][boot] without sending input.
 
 ```sh
 ./bin/run-tests --scenarios \
   tests/scenarios/infrastructure/network/router-os
 ```
+
+**CHR console only** runs two [read-only checks][console].
+One proves login. The other identifies all nine interfaces
+and checks which one the initial DHCP client uses.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os-console
+```
+
+For **first boot and console together**, select both directories.
+This runs all four CHR cases without the diskless suite.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os \
+  tests/scenarios/infrastructure/network/router-os-console
+```
+
+The [scheduler](#which-scenarios-can-overlap) budgets each CHR
+file separately. Each requests **768 MiB of RAM, 8 MiB of
+scratch space and 256 MiB for guest disks**. For the second
+boot in each file to fit, [leave at least 384 MiB free][lab-space]
+on a separate guest filesystem after placing the image.
+The supervisor allows **10 seconds per first boot case** and
+**40 seconds per console case**.
 
 Missing prerequisites and skips during scenario execution
 count as `ERROR` and give exit status `1`.
@@ -204,7 +236,10 @@ files left by earlier launches in your peak estimate. The runner
 Within one `--scenarios` run, the [scheduler] can run up to
 **four independent files** at once, each in its own worker
 process. Cases in one file run in sequence and share fixtures.
-All eight [diskless lab cases][lab-manifest] share one file.
+The lab groups its cases into three files. The eight [diskless
+cases][lab-manifest] share one file. The two [first boot
+cases][boot] share another. Both [console cases][console]
+run in the third.
 
 For each file, the scheduler takes the largest RAM, scratch and
 guest disk estimates separately across cases that passed preflight.
@@ -232,9 +267,18 @@ confirms cleanup, results and worker exit.
 
 Other files can continue after a failed assertion. The scheduler
 stops with an error if a worker disappears, capacity is unknown
-or no waiting file fits even when idle. On **Ctrl+C** it refuses
-new launches and gives workers time to clean up. Check
-[pending markers](#check-a-pending-launch) before retrying.
+or no waiting file fits even when idle.
+
+### Ctrl+C
+
+Press **Ctrl+C** to block new launches. The [scheduler] gives
+running workers up to **25 seconds** to finish cleanup before
+it terminates any stuck workers. It waits up to **60 seconds**
+instead if an **active case holds a granted guest disk**.
+A disk request from another case in the same file doesn’t
+extend the wait.
+
+Check [pending markers](#check-a-pending-launch) before retrying.
 
 ## Verify manifests
 
@@ -671,7 +715,11 @@ match the command definitions.
 [component-example]: #components-and-runner-self-tests
 [update]: #update-the-manual-and-completions
 [launcher]: ../../../../bin/run-tests
+[select]: #select-scenario-directories
 [lab]: ../../../../tools/lab/README.md
+[lab-space]: ../../../../tools/lab/README.md#choose-a-check
+[boot]: ../../../../tools/lab/README.md#read-the-evidence
+[console]: ../../../../tools/lab/README.md#check-the-chr-console
 [image]: ../../../../tools/lab/README.md#prepare-the-chr-image
 [lab-manifest]: ../../../../tests/scenarios/tools/lab/manifest.json
 [capacity]: ../../../../tools/test-runner/execution/linux_capacity.py

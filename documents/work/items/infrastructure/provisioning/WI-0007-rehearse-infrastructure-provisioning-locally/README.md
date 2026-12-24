@@ -7,11 +7,10 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**All 10 KVM scenarios passed again at `e34c494` with zero skips.**
-Both MikroTik Cloud Hosted Router (CHR) guests reached the
-login prompt. The lab [stopped and reaped][results] both
-QEMU processes. Console provisioning and traffic checks
-still need approval.
+**Approved next step** — log in to an isolated, disposable
+MikroTik Cloud Hosted Router (CHR) and [identify all nine
+interfaces][identity]. The [first boot results][results] cover
+the login prompt and cleanup only.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -19,6 +18,7 @@ still need approval.
 - [What we checked](#what-we-checked)
 - [Guest disk storage](#guest-disk-storage)
 - [RouterOS first boot](#routeros-first-boot)
+- [Console login and interface identification][console]
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
@@ -78,9 +78,10 @@ all 98 [lab component tests][offline lab tests]. All eight
 [diskless cases][vm] and both CHR boots passed with zero skips.
 
 **After review.** From clean archives of `e34c494`, we verified
-17 manifests. All 213 component tests (including 103 lab tests)
-and 376 separate runner checks passed with zero skips. The KVM
-rerun reproduced the observations below for both CHR boots.
+17 manifests. All 213 component tests (including 103 lab tests),
+376 separate runner checks and 10 KVM scenarios passed with
+zero skips. The lab stopped and reaped both QEMU processes.
+The rerun reproduced the observations below for both CHR boots.
 
 **Isolation.** Both runs used extra user, PID, mount and
 disconnected network namespaces. `MAGNUM_OPUS_LAB_SSD` pointed
@@ -112,14 +113,25 @@ succeeded and cleanup removed both disks.
 Replacing the granted directory before handoff prevented writes
 to either directory. The runner kept the cleanup marker.
 
-No check went beyond the login prompt. Factory interface mapping,
-provisioning, forwarding and physical recovery remain unverified.
+## Console login and interface identification
+
+After [PR #57][first-boot], the owner approved [console
+checks][lab-console] on disposable guests. Keep both first boot
+tests unchanged so you can still check the prompt without
+sending input.
+
+First prove that a read-only command works and cleanup survives
+launcher loss. Then match all nine hardware roles by synthetic
+MAC address on a fresh guest. Check the initial DHCP client
+against the observed WAN interface and request a normal stop.
+Results for these cases are pending.
 
 ## Next decision
 
-**The two follow-up PRs await owner approval.** The next decision
-covers the [CHR console handoff][handoff], target checks, imports
-and cleanup after interrupting the provider during apply.
+**Console configuration and the [OpenTofu handoff][handoff]
+still need approval.** That work includes a temporary certificate
+authority, provider target checks, imports and cleanup after
+interrupting the provider during apply.
 
 The operator would open a fresh login through port 3 after
 closing the console and again after OpenTofu takes over.
@@ -158,6 +170,11 @@ whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
 [results]: #routeros-first-boot
+[first-boot]: https://github.com/pikachuface/magnum-opus/pull/57
+[console]: #console-login-and-interface-identification
+[identity]: router-os.md#identify-the-interfaces
+[lab-console]:
+  ../../../../../../tools/lab/README.md#check-the-chr-console
 [boot]: router-os.md#first-boot-only
 [image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
 [disks]: https://github.com/pikachuface/magnum-opus/pull/56

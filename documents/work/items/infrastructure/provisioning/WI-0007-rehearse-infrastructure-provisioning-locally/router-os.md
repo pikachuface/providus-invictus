@@ -1,18 +1,18 @@
 # RouterOS rehearsal
 
-Check that a fresh MikroTik Cloud Hosted Router (CHR) reaches
-its login prompt and the isolated lab stops and reaps QEMU.
+Use a disposable MikroTik Cloud Hosted Router (CHR) to find
+which factory interface name belongs to each hardware role.
 
-**The agreed scope ends at first boot and disposal.** See
-[WI-0007](README.md) for progress. The console handoff to
-OpenTofu and packet checks below are proposals. Starting at a
-virtual console cannot prove recovery from factory settings on
-an RB5009.
+**Approval ends at read-only identification and disposal.** See
+[WI-0007][progress] for progress. Console configuration, the
+OpenTofu handoff and packet checks below are proposals. A virtual
+console cannot prove recovery from factory settings on an RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [First boot only](#first-boot-only)
+- [Identify the interfaces](#identify-the-interfaces)
 - [Connect three virtual cables](#connect-three-virtual-cables)
 - [Prepare the same configuration](#prepare-the-same-configuration)
 - [Hand over to OpenTofu](#hand-over-to-opentofu)
@@ -54,6 +54,33 @@ Send no input and save no console transcript. First boot
 uses no credentials, makes no configuration changes and runs
 neither OpenTofu nor traffic checks.
 
+## Identify the interfaces
+
+Use the [console cases][console] to check [first login][chr]
+and interface identity independently of the prompt-only tests.
+
+Give each of the [nine hardware roles][hardware] one `e1000`
+adapter with a unique, locally administered MAC address generated
+for this run. Attach the three verified TAPs to ports 2, 3 and 4.
+Give WAN, ports 5–8 and the spare SFP+ stand-in **no network
+backend**. The stand-in represents a role only.
+
+1. On a fresh guest, require a read-only command to succeed
+   before reporting `authenticated`. Kill the launcher relay
+   here and require [confirmed disposal][cleanup].
+2. Log in to another fresh guest. [Match each assigned MAC][map]
+   to exactly one Ethernet interface. Require its original and
+   current MACs to match the assignment and its current name to
+   match its factory name. Expect `ether1` through `ether9`,
+   each exactly once. Reject extra interfaces.
+3. Require the sole [initial DHCP client][chr] to use the name
+   found for `port_1_wan`. Only then report `identified`,
+   request a stop through the relay and confirm disposal.
+
+Use the observed names. Neither TAP order nor an `ether1`
+label alone proves which adapter represents WAN. This check
+doesn’t need a lease, a packet exchange or configuration writes.
+
 ## Connect three virtual cables
 
 The [lab] gives each endpoint its own Linux
@@ -78,8 +105,8 @@ same link the host used to reach them.
 with this run’s allowlist. Reject physical links, host IP paths,
 NAT, default libvirt networking and any other IPv4 or IPv6 exit.
 Check file access separately. Allow only essential files and
-devices and restricted result pipes. A private bootstrap
-console would be needed only for the proposed handoff.
+devices and restricted result pipes. Keep the serial console
+private to the worker in the console cases.
 Exclude inherited credentials and unrelated sockets.
 
 Limit privileges to setup. Run provisioning unprivileged.
@@ -115,10 +142,9 @@ at lines 63–64. The runner skipped the bridge and routing checks.
 
 ## Hand over to OpenTofu
 
-**Before console writes**, verify the expected fresh CHR state.
-Match assigned MACs to observed factory names. Stop on missing
-or ambiguous matches. Adapter count and order remain unproven.
-A disconnected adapter might represent the spare SFP+.
+**Before console writes**, verify the expected fresh CHR state
+and [identify the interfaces](#identify-the-interfaces) on that
+guest. Never reuse a previous run’s mapping.
 
 Derive the minimum Trusted 90 and Management 99 gateway setup
 from the same declarations as OpenTofu. Set the clock and
@@ -142,7 +168,7 @@ and a local mirror of provider 1.99.1 before any import.
 
 - [Import] each managed static object once. Verify its unique
   binding to the expected resource address. Check the [initial
-  DHCP client][chr] on `ether1` against the WAN mapping before
+  DHCP client][chr] against the observed WAN mapping before
   adopting it as the [disabled client][wan].
 - Retain lab accounts, certificates and API access until disposal.
 - Observe dynamic entries separately. Never import them.
@@ -231,8 +257,8 @@ state. Never run `tofu destroy` against the router. Stop and
 report uncertain ownership or leftovers. An [earlier run][lock]
 needed manual cleanup when QEMU inherited a lock.
 
-Repeat the interruption checks with CHR and separately interrupt
-provider apply. Check that unrelated resources survive, owned
+Interrupt provider apply separately from the CHR launcher loss
+checks. Check that unrelated resources survive, owned
 resources disappear and cleanup failures are reported. Start
 fresh. [WI-0004][recovery] covers resuming interrupted recovery.
 
@@ -240,7 +266,8 @@ fresh. [WI-0004][recovery] covers resuming interrupted recovery.
 
 The [lab] owns isolation, guest lifetime and cleanup. Its
 [offline tests][lab-tests] run separately from the [diskless
-scenarios][cases] and [CHR first boot][boot].
+scenarios][cases], [CHR first boot][boot] and
+[console cases][console].
 The [test runner][runner] requires [explicit opt-in][guide] to
 discover scenarios. Keep CI to general offline checks with
 synthetic data.
@@ -252,8 +279,7 @@ belong in `tests/scenarios/infrastructure/network/sites/home/`.
 
 ## Proposed pull requests
 
-See [the work item][progress] for the hardware and diskless
-lab results. Both proposals follow [first boot](#first-boot-only)
+Both proposals follow [interface identification][identity]
 and need owner approval.
 
 1. **Next decision.** Prove the CHR console handoff, target
@@ -309,4 +335,7 @@ and need owner approval.
 [lab-tests]: ../../../../../../tests/components/tools/lab/
 [cases]: ../../../../../../tests/scenarios/tools/lab/test_isolation.py
 [boot]: ../../../../../../tools/lab/README.md#read-the-evidence
-[progress]: README.md#what-we-checked
+[console]: ../../../../../../tools/lab/README.md#check-the-chr-console
+[map]: ../../../../../../tools/lab/models/chr_interfaces.py
+[identity]: #identify-the-interfaces
+[progress]: README.md#console-login-and-interface-identification
