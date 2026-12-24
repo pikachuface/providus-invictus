@@ -44,8 +44,7 @@ def login(result=MARKER.encode()):
     ]
 
 
-def inventory():
-    ports = (1, 4, 2, 3, 7, 5, 8, 6, 9)
+def inventory(ports=(1, 4, 2, 3, 7, 5, 8, 6, 9)):
     rows = []
     for index, port in enumerate(ports, start=1):
         mac = f"02:01:23:45:67:0{port}"
@@ -53,12 +52,16 @@ def inventory():
     return "\r\n".join(reversed(rows)).encode()
 
 
-def identification():
-    return login() + [
+def inventory_commands():
+    return [
         command(INVENTORY, inventory()),
         command(COUNT, b"1"),
         command(CLIENT, b"ether1"),
     ]
+
+
+def identification():
+    return login() + inventory_commands()
 
 
 class Dialogue:
@@ -165,6 +168,27 @@ class ConsoleTests(TestCase):
             marker=second, remaining=allowance
         )
         self.assertEqual(outcome, ("console failed", 0))
+
+    def test_wrong_challenge_stops_before_inventory(self):
+        commands = inventory_commands()
+        dialogue = Dialogue(login(b"fedcba9876543210") + commands)
+
+        event, _ = dialogue.verify("identified")
+
+        self.assertEqual(event, "console failed")
+        self.assertEqual(dialogue.steps, commands)
+
+    def test_dhcp_client_follows_wan_to_ether4(self):
+        rows = inventory(ports=(4, 2, 3, 1, 7, 5, 8, 6, 9))
+        steps = identification()
+        steps[-3] = command(INVENTORY, rows)
+
+        steps[-1] = command(CLIENT, b"ether4")
+        event, _ = Dialogue(steps).verify("identified")
+        self.assertEqual(event, "identified")
+
+        steps[-1] = command(CLIENT, b"ether1")
+        self.assert_refused(steps, "identified")
 
     def test_identification_uses_one_budget_and_no_output(self):
         steps = identification()
