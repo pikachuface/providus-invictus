@@ -1,6 +1,8 @@
 import io
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from select import PIPE_BUF
 from unittest.mock import patch
 
 from execution.progress import Progress
@@ -21,6 +23,37 @@ class Output(io.StringIO):
 
 
 class ProgressTests(unittest.TestCase):
+    def test_full_pipe_drops_only_the_live_notice(self):
+        """A stalled reader cannot delay the next worker decision."""
+        reader, writer = os.pipe()
+        with os.fdopen(writer, "w") as stream:
+            display = LiveDisplay("Scenarios", stream)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                try:
+                    display.scenario_started("test.py", "Case.first")
+                    os.set_blocking(reader, False)
+                    line = os.read(reader, PIPE_BUF)
+                    self.assertEqual(
+                        b"Started test.py  Case.first\n", line
+                    )
+
+                    os.set_blocking(writer, False)
+                    with self.assertRaises(BlockingIOError):
+                        while True:
+                            os.write(writer, b"x" * PIPE_BUF)
+                    os.set_blocking(writer, True)
+
+                    notice = pool.submit(
+                        display.scenario_started,
+                        "test.py",
+                        "Case.next",
+                    )
+                    notice.result(timeout=2)
+                    self.assertTrue(os.get_blocking(writer))
+                finally:
+                    # Release even a blocked writer before joining.
+                    os.close(reader)
+
     def test_deferred_results_keep_the_original_labels(self):
         """Deferred callbacks - Match each result to its step"""
         output = Output()
