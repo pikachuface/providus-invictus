@@ -9,7 +9,8 @@ same configuration and provisioning steps on real hardware.
 
 **All 10 KVM scenarios passed at `500e8c4` with zero skips.**
 Both MikroTik Cloud Hosted Router (CHR) guests reached the
-login prompt. [Cleanup succeeded after both boots][results].
+login prompt. The lab [stopped and reaped][results] both
+QEMU processes.
 Console provisioning and traffic checks still need approval.
 
 <details open>
@@ -78,12 +79,14 @@ then covered eight [diskless cases][vm] and two CHR boots.
 
 **Isolation.** The run used extra user, PID, mount and
 disconnected network namespaces. `MAGNUM_OPUS_LAB_SSD` pointed
-to an initially empty, dedicated bind mount under `/tmp` visible
-only inside the lab. No persistent `/srv` setup was needed.
+to a temporary dedicated bind mount under `/tmp` containing the
+verified source image. Only the lab could see the mount. No
+persistent `/srv` setup was needed.
 
 **First boot.** The first case killed the launcher relay at the
-[login prompt][boot]. A fresh guest reached the same prompt
-and stopped normally. Neither guest received input.
+[login prompt][boot]. The second requested a stop through the
+relay when a fresh guest reached the same prompt. Neither guest
+received input. We didn’t test graceful RouterOS shutdown.
 
 An observer sampled both QEMU processes. Each had its own
 loopback-only network namespace,

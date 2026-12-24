@@ -58,8 +58,14 @@ The [scheduler] runs cases in each file one at a time.
   of RAM and 8 MiB of scratch space.
 - Each [CHR case][chr-manifest] requests 768 MiB of RAM for a
   512 MiB guest, 8 MiB of scratch space and 256 MiB for guest
-  disks. Both 128 MiB copies can remain until the file finishes.
-  The runner checks the full request again before the second boot.
+  disks.
+
+For both CHR boots on a separate guest filesystem, start with
+**at least 384 MiB free** after placing the source image. Allow
+extra space for filesystem overhead. The first 128 MiB disk
+remains while the runner checks for the full 256 MiB free
+before the second boot. If the filesystem also holds scratch
+files or reports, [include their space too][resources].
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -145,11 +151,10 @@ checks the image and verifies each fresh copy before boot.
 ## Read the evidence
 
 Check the overall result first. If [inputs changed during the
-run][inputs], the result is incomplete even if every guest shut
-down cleanly. Find the selected cases in the report and check
-that they passed and their steps ran. A skip during execution
-gives `ERROR`. Choosing to skip cases during preflight gives
-`INCOMPLETE`. Both exit with status `1`.
+run][inputs], the result is incomplete even if cleanup succeeded.
+Check that the selected cases passed and their steps ran.
+A skip during execution gives `ERROR`. Choosing to skip cases
+during preflight gives `INCOMPLETE`. Both exit with status `1`.
 A blocked step leaves its behaviour unverified.
 
 - **Wiring.** Each of ports 2, 3 and 4 gets one temporary
@@ -170,8 +175,8 @@ A blocked step leaves its behaviour unverified.
   confirmed cleanup, a surviving unrelated process and a fresh
   boot. A separate stall test fills the progress pipe and
   withholds the stop request to check the supervisor’s deadline.
-- **[CHR first boot][boot].** Look for both a normal shutdown and loss
-  of the launcher relay at `ready`. Each requires a live QEMU
+- **[CHR first boot][boot].** Look for both a stop request and
+  loss of the launcher relay at `ready`. Each requires a live QEMU
   process, the RouterOS 7.24.8 long-term banner and a fresh
   `CHR Login:` prompt on serial output, then confirmed cleanup.
   The lab sends no input and saves no console transcript.
@@ -191,23 +196,36 @@ starts a **launcher relay** and an independent **[supervisor]**.
 Only the relay writes requests to the supervisor. The lab runner
 stays alive to check the result.
 
-For CHR, the supervisor makes a fresh disk in the granted
-`runs/<run-id>/` for each boot. It passes the open file to
-Bubblewrap with `--bind-fd` at `/disk.raw` and closes its copy
-of the handle after spawning the child. The sandbox sees
-neither the source image nor the host directories.
+**Leave the dedicated mount, image and run paths alone until
+cleanup finishes.** A replacement directory can have the same
+path, owner and `0700` permissions. Waiting until cleanup to
+notice the swap could leave a guest disk in the wrong directory.
+
+For CHR, the supervisor requires the granted path and the
+original directory’s device and inode numbers. The [image
+adapter][adapter] must match both numbers against the directory
+it opens before accessing the image or creating a disk. This
+check cannot protect against malicious changes by a process
+running under your account.
+
+Each CHR boot gets a fresh disk in `runs/<run-id>/`. The
+supervisor passes the open file to Bubblewrap with `--bind-fd`
+at `/disk.raw` and closes its copy of the handle after spawning
+the child. The sandbox sees neither the source image nor the
+host directories.
 
 1. The supervisor owns the [Bubblewrap child][sandbox]. On a
    stop request, relay loss or deadline, the supervisor closes
    the control pipe to the [worker] inside the sandbox.
-2. The worker drops setup privileges before boot. On shutdown
-   it stops and waits for any guest it started, then releases
-   the TAP and namespace handles.
+2. The worker drops setup privileges before boot. During cleanup
+   it stops and reaps any QEMU process it started, then releases
+   the TAP and namespace handles. It sends no RouterOS shutdown
+   command.
 3. For normal or interrupted runs, the [supervisor checks][cleanup]
    require `closed`, exit status zero and closed output pipes.
    If control closes while CHR is waiting for its prompt, the
    worker can report `closed` without `ready`. This confirms
-   shutdown only.
+   cleanup only.
 
 If the lab runner catches an interruption, it closes the relay’s
 input first, waits for the relay to exit, then waits for the

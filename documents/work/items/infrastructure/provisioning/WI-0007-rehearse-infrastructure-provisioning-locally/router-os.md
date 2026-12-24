@@ -1,7 +1,7 @@
 # RouterOS rehearsal
 
-Check whether a fresh MikroTik Cloud Hosted Router (CHR) reaches
-its login prompt and shuts down cleanly in the isolated lab.
+Check that a fresh MikroTik Cloud Hosted Router (CHR) reaches
+its login prompt and the isolated lab stops and reaps QEMU.
 
 **The agreed scope ends at first boot and disposal.** See
 [WI-0007](README.md) for progress. The console handoff to
@@ -44,10 +44,11 @@ at about 3.3 seconds each. Keep the existing 10-second deadline.
 See the [work item](README.md#routeros-first-boot) for the
 separate implementation check.
 
-Stop normally in one case. Kill the launcher relay at `ready`
-in the other. Require [confirmed disposal][cleanup] in both.
-If control closes while CHR is starting, stop and reap the
-guest. A clean shutdown alone cannot establish readiness.
+At `ready`, kill the launcher relay in one case and request a
+stop through the relay in the other. Require [confirmed
+disposal][cleanup] in both. The lab sends no RouterOS shutdown
+command. If control closes during startup, stop and reap QEMU
+without counting disposal as proof of readiness.
 
 Send no input and save no console transcript. First boot
 uses no credentials, makes no configuration changes and runs

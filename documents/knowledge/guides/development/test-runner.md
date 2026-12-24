@@ -182,6 +182,14 @@ private `runs/<run-id>/` under the mount, or `None` for a
 diskless case. Write only regular disk files directly in that
 directory. Don’t create links or subdirectories.
 
+During a disk grant, `self.guest_directory_identity` gives you
+`(device, inode)`. The [scheduler][worker] reads both numbers
+with `os.fstat()` on its open directory descriptor. Pass the
+original pair with the path to the [lab supervisor][cleanup].
+Recomputing the pair from the path could silently accept a
+replacement directory. Diskless launches and `self.disposed()`
+clear the identity.
+
 Leave `images/` beside `runs/` for verified, read-only images.
 The runner doesn’t fetch or verify them. The [CHR lab][image]
 checks its own image before boot.
