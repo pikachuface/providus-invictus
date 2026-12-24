@@ -47,7 +47,7 @@ def run_suites(args) -> int:
     # Keep self-tests available if the project runner cannot import.
     from execution.project import run_project
 
-    return run_project(args.directories)
+    return run_project(args.directories, scenarios=args.scenarios)
 
 
 if __name__ == "__main__":

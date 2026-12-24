@@ -22,7 +22,8 @@ current shell with the runner.
 
 | What do you want to check? | Command |
 | --- | --- |
-| All project tests | `./bin/run-tests` |
+| Project tests excluding scenarios | `./bin/run-tests` |
+| Only the scenario suite | `./bin/run-tests --scenarios` |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
 | Options and exit codes | `./bin/run-tests --help` or `-h` |
@@ -34,6 +35,11 @@ Read the manual with `man ./tools/test-runner/shell/run-tests.1`.
 Use `--self-test` or `--mock-test` alone. Both leave the project
 report unchanged. The preview loads no suites.
 
+Use **`--scenarios` alone** to run the suite under
+`tests/scenarios/`. A scenario run **replaces the project report**
+and can start a local diskless KVM guest. The runner downloads
+nothing. Missing prerequisites cause an `ERROR` and exit status `1`.
+
 To narrow a **project run**, pass one or more directories under
 `tests/`. Relative arguments start at the repository root even
 when you launch from another directory. Overlapping selections
@@ -42,6 +48,9 @@ run each file once.
 The runner looks for `unittest` cases in `test_*.py` files.
 It skips `expected/`, `simulation/`, `__pycache__/` and
 [`tests/test-runner/`][self], even if you select them directly.
+Project runs exclude `tests/scenarios/` before import, so the
+default run cannot start the lab. Selecting only existing
+directories in that tree gives `ZERO TESTS` and exit status `1`.
 
 > *Why do I see ZERO TESTS when I can see test files?*
 
@@ -65,8 +74,8 @@ can show simulated failures and even `ZERO TESTS`.
 | `1` | Failed run, empty selection or error saving the report |
 | `2` | Invalid arguments or directories. No tests ran. |
 
-One invalid directory stops the whole selection. For a valid
-project selection, look in `.cache/test-runner/overview.md`.
+One invalid directory stops the whole selection. Project and
+scenario runs share `.cache/test-runner/overview.md`.
 Even an empty selection replaces the previous project report.
 
 The counter tracks tests. Steps appear under their test and
@@ -122,6 +131,11 @@ After switching worktrees, source the script again from the
 new root. Suggestions come from the checkout you last sourced.
 
 ## Name a test and its steps
+
+Under `tests/scenarios/`, subclass [`Scenario`][steps] and call
+`self.require_scenarios()` first in `setUp()`. This skips the
+test without `--scenarios`. Keep lab setup out of imports so
+the guard runs before any VM starts.
 
 Name the method `test_...` and give it a display title in the
 form **Project - Scenario - Expected result**.
@@ -183,4 +197,5 @@ match the command definitions.
 [launcher]: ../../../../bin/run-tests
 [original launcher]: ../../../../tests/run-tests.sh
 [self]: ../../../../tests/test-runner/
+[steps]: ../../../../tools/test-runner/execution/steps.py
 [cli]: ../../../../tools/test-runner/shell/cli.py

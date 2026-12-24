@@ -3,8 +3,8 @@ import sys
 import unittest
 from contextlib import contextmanager
 
-from discovery.paths import REPORT, REPOSITORY, SELF_TESTS
-from discovery.selection import select_tests
+from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
+from discovery.selection import select_scenarios, select_tests
 from discovery.suites import load_suite
 from execution.progress import LiveResults, Progress
 from reporting.live_display import LiveDisplay
@@ -35,9 +35,13 @@ def capture_errors(path, result):
         os.chdir(REPOSITORY)
 
 
-def run_project(directories: list[str]) -> int:
+def run_project(directories: list[str], *, scenarios=False) -> int:
     try:
-        selection = select_tests(directories)
+        if scenarios:
+            selection = select_scenarios()
+            directories = [str(SCENARIOS)]
+        else:
+            selection = select_tests(directories)
     except (OSError, ValueError) as error:
         print_problem(f"No tests ran.\n{error}")
         return 2
@@ -47,14 +51,20 @@ def run_project(directories: list[str]) -> int:
     for path, result in results.items():
         report_issue(progress, path, result)
 
-    successful = execute(suites, results, progress)
+    successful = execute(
+        suites, results, progress, scenarios=scenarios
+    )
     tree = build_tree(results)
     status = tree.summary()
     empty = not progress.summary.total and status == "NO TESTS"
     if not progress.summary.total and status not in UNSUCCESSFUL:
         tree.status = "NO TESTS"
-        tree.messages.append("No project tests ran.")
-        tree.messages.append(f"Use --self-test for {SELF_TESTS}/.")
+        if scenarios:
+            tree.messages.append(f"No tests ran in {SCENARIOS}/.")
+        else:
+            tree.messages.append("No project tests ran.")
+            advice = f"Use --self-test for {SELF_TESTS}/."
+            tree.messages.append(advice)
 
     if empty:
         print_empty_selection(directories)
@@ -105,10 +115,10 @@ def report_issue(progress, path, result):
         progress.issue(str(path), result.status, message)
 
 
-def execute(suites, results, progress):
+def execute(suites, results, progress, *, scenarios):
     successful = True
     for path, suite in suites.items():
-        outcomes = LiveResults(progress)
+        outcomes = LiveResults(progress, scenarios=scenarios)
         result = results[path]
         result.children = outcomes.items
         with capture_errors(path, result):

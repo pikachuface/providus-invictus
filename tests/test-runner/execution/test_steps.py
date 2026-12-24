@@ -5,6 +5,20 @@ from execution.steps import Scenario
 
 
 class StepTests(unittest.TestCase):
+    def test_plain_unittest_cannot_start_a_guarded_scenario(self):
+        """Plain unittest - Skips the guarded action"""
+        started = []
+
+        class Guarded(Scenario):
+            def test_start(self):
+                self.require_scenarios()
+                started.append(True)
+
+        result = Guarded("test_start").run()
+        self.assertEqual([], started)
+        self.assertEqual(1, len(result.skipped), result.errors)
+        self.assertIn("--scenarios", result.skipped[0][1])
+
     def test_steps_also_work_in_plain_unittest(self):
         """Standard unittest - Runs assertions without a display"""
         class Report(Scenario):

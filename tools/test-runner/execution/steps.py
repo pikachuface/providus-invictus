@@ -12,6 +12,12 @@ class Scenario(unittest.TestCase):
         finally:
             self._reporter = None
 
+    def require_scenarios(self) -> None:
+        """Call before any work that needs explicit opt-in."""
+        reporter = getattr(self, "_reporter", None)
+        if getattr(reporter, "scenarios_enabled", False) is not True:
+            self.skipTest("Run with --scenarios to enable this test")
+
     def step(self, label: str):
         if not isinstance(label, str) or not label.strip():
             raise ValueError("A step label must be non-empty text")

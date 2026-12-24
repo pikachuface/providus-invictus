@@ -53,9 +53,10 @@ class Progress:
 class LiveResults(PythonResults):
     """Update progress as unittest records cases and steps."""
 
-    def __init__(self, progress: Progress):
+    def __init__(self, progress: Progress, *, scenarios=False):
         super().__init__()
         self.progress = progress
+        self.scenarios_enabled = scenarios
 
     def startTest(self, test):
         super().startTest(test)

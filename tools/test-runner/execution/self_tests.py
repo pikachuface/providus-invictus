@@ -1,7 +1,8 @@
 import os
 import unittest
 
-from discovery.paths import REPOSITORY, SELF_TESTS, self_test_files
+from discovery.paths import REPOSITORY, SCENARIOS, SELF_TESTS
+from discovery.selection import discover
 from discovery.suites import load_suite
 from execution.progress import LiveResults, Progress
 from reporting.live_display import LiveDisplay
@@ -23,13 +24,15 @@ def run_self_tests() -> int:
         return 1
 
     try:
-        paths = list(self_test_files())
+        selection = discover([SELF_TESTS], exclude=(SCENARIOS,))
     except OSError as error:
         print_problem(f"Cannot read {SELF_TESTS}/: {error}")
         return 1
 
     suite = unittest.TestSuite()
-    for path in paths:
+    for path, message in selection.errors.items():
+        suite.addTest(failed_import(path, OSError(message)))
+    for path in selection.files:
         try:
             suite.addTest(load_suite(path))
         except (Exception, SystemExit) as error:

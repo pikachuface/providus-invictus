@@ -32,6 +32,17 @@ class NetworkTests(unittest.TestCase):
 IMPORT_TRAP = 'raise RuntimeError("Simulated import failure")'
 LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
 
+GUARDED_TEST = """\
+from pathlib import Path
+from execution.steps import Scenario
+
+class GuardedTests(Scenario):
+    def test_start(self):
+        self.require_scenarios()
+        with self.step("Start synthetic lab"):
+            Path("started").touch(exist_ok=False)
+"""
+
 
 class LauncherTests(unittest.TestCase):
     def setUp(self):
@@ -190,6 +201,154 @@ Path("test-cache").write_text(sys.pycache_prefix)
         self.assertIn("test_vlan.py  PASS", run.stdout)
         self.assertNotIn("test-runner", run.stdout)
         self.assertNotIn("test_trap.py", run.stdout)
+
+    def test_only_the_scenario_root_is_reserved(self):
+        """Ordinary runs - Never import the scenario tree"""
+        self.write("tests/scenarios/__init__.py", IMPORT_TRAP)
+        self.write("tests/scenarios/lab/test_trap.py", IMPORT_TRAP)
+        self.write("tests/docs/scenarios/test_docs.py", PASSING_TEST)
+
+        with patch.dict(os.environ, SCENARIOS="1"):
+            run = self.run_tests()
+        self.assertEqual(0, run.returncode, run.stdout)
+        self.assertIn("test_docs.py  PASS", run.stdout)
+
+        for directory in ("tests/scenarios", "tests/scenarios/lab"):
+            with self.subTest(directory=directory):
+                run = self.run_tests(directory)
+                self.assertEqual(1, run.returncode)
+                self.assertIn("ZERO TESTS", run.stdout)
+                self.assertNotIn("Simulated import", run.stdout)
+
+    def test_scenario_aliases_do_not_enable_imports(self):
+        """Directory and file aliases - Stay out of project runs"""
+        self.write("tests/scenarios/lab/test_trap.py", IMPORT_TRAP)
+        self.write("tests/home/test_ready.py", PASSING_TEST)
+        lab = self.project / "tests/scenarios/lab"
+        home = self.project / "tests/home"
+        alias = home / "alias"
+        try:
+            alias.symlink_to(lab, target_is_directory=True)
+            os.link(lab / "test_trap.py", home / "test_alias.py")
+        except OSError as error:
+            self.skipTest(str(error))
+
+        for arguments in ([], ["tests/home", str(alias)]):
+            with self.subTest(arguments=arguments):
+                run = self.run_tests(*arguments)
+                self.assertEqual(0, run.returncode, run.stdout)
+                self.assertRegex(run.stderr, r"Total: +1\n")
+
+    def test_hard_linked_scenario_package_is_never_imported(self):
+        """Package setup - Rejects an alias before import"""
+        self.write("tests/scenarios/__init__.py", IMPORT_TRAP)
+        self.write("tests/home/sub/test_ready.py", PASSING_TEST)
+        tests = self.project / "tests"
+        try:
+            os.link(
+                tests / "scenarios/__init__.py",
+                tests / "home/__init__.py",
+            )
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests("tests/home/sub")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("use a local package file", run.stdout)
+        self.assertNotIn("Simulated import", run.stdout)
+
+    def test_scenario_opt_in_rejects_a_redirected_root(self):
+        """Linked scenarios - Never grant opt-in to another tree"""
+        self.write("tests/home/test_trap.py", IMPORT_TRAP)
+        alias = self.project / "tests/scenarios"
+        try:
+            alias.symlink_to("home", target_is_directory=True)
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertIn("tests/scenarios/", run.stdout)
+        self.assertNotIn("Simulated import", run.stdout)
+
+    def test_scenario_cannot_shadow_a_selected_module(self):
+        """Package alias - Rejects a package hiding a test file"""
+        self.write("tests/scenarios/__init__.py", IMPORT_TRAP)
+        self.write("tests/test_ready.py", PASSING_TEST)
+        alias = self.project / "tests/test_ready"
+        try:
+            alias.symlink_to("scenarios", target_is_directory=True)
+        except OSError as error:
+            self.skipTest(str(error))
+
+        run = self.run_tests()
+        self.assertEqual(1, run.returncode)
+        self.assertIn("test_ready.py", run.stdout)
+        self.assertNotIn("Simulated import", run.stdout)
+
+    def test_only_scenarios_run_after_opt_in(self):
+        """Scenario mode - Both launchers run each case once"""
+        self.write("tests/home/test_trap.py", IMPORT_TRAP)
+        self.write("tests/scenarios/lab/test_lab.py", GUARDED_TEST)
+        self.write("tests/scenarios/expected/test_x.py", IMPORT_TRAP)
+        started = self.project / "started"
+
+        for launcher in LAUNCHERS:
+            with self.subTest(launcher=launcher):
+                run = self.run_shell("--scenarios", launcher=launcher)
+                self.assertEqual(0, run.returncode, run.stderr)
+                self.assertRegex(run.stderr, r"Total: +1\n")
+                self.assertTrue(started.exists())
+                started.unlink()
+                report = self.report.read_text(encoding="utf-8")
+                self.assertIn("Start synthetic lab", report)
+                self.assertIn("test_lab.py  PASS", run.stdout)
+
+        self.write("tests/scenarios/test_fail.py", FAILING_TEST)
+        run = self.run_shell("--scenarios")
+        self.assertEqual(1, run.returncode)
+        self.assertRegex(run.stderr, r"Total: +2\n")
+        report = self.report.read_text(encoding="utf-8")
+        self.assertEqual(1, report.count("Simulated gateway failure"))
+
+    def test_missing_prerequisite_fails_an_opted_in_run(self):
+        """Missing prerequisite - Reports an execution error"""
+        source = GUARDED_TEST + '            raise OSError("Absent")'
+        self.write("tests/scenarios/test_lab.py", source)
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode)
+        report = self.report.read_text(encoding="utf-8")
+        self.assertIn("OSError: Absent", report)
+        self.assertIn("ERROR", report)
+
+    def test_scenario_mode_never_falls_back_to_project_tests(self):
+        """Missing or empty scenarios - Fails and names the root"""
+        self.write("tests/home/test_trap.py", IMPORT_TRAP)
+
+        missing = self.run_tests("--scenarios")
+        self.assertEqual(1, missing.returncode)
+        output = missing.stdout + missing.stderr
+        self.assertIn("tests/scenarios", output)
+        self.assertNotIn("Simulated import", missing.stdout)
+
+        (self.project / "tests/scenarios").mkdir()
+        empty = self.run_tests("--scenarios")
+        self.assertEqual(1, empty.returncode)
+        self.assertIn("ZERO TESTS", empty.stdout)
+        self.assertIn("tests/scenarios/", empty.stdout)
+        self.assertIn("NO TESTS", self.report.read_text("utf-8"))
+
+    def test_scenario_guard_in_ordinary_and_self_test_runs(self):
+        """Guard - Only the scenario result grants permission"""
+        self.write("tests/home/test_lab.py", GUARDED_TEST)
+        self.write("tests/test-runner/test_self.py", GUARDED_TEST)
+
+        for arguments in ([], ["--self-test"]):
+            with self.subTest(arguments=arguments):
+                run = self.run_tests(*arguments)
+                self.assertIn("SKIP", run.stderr)
+                self.assertFalse((self.project / "started").exists())
 
     def test_installed_tests_cannot_shadow_local_suites(self):
         """Conflicting package - Loads local tests in both modes"""
@@ -584,6 +743,18 @@ def load_tests(loader, tests, pattern):
 
         self.assertNotIn("Simulated import failure", run.stdout)
         self.assertIn("test-runner.sub", run.stdout)
+
+    def test_dotted_scenario_alias_keeps_valid_siblings(self):
+        """Dotted directory - Fails before package lookup"""
+        self.write("tests/scenarios/lab/test_case.py", IMPORT_TRAP)
+        self.write("tests/scenarios.lab/test_case.py", PASSING_TEST)
+        self.write("tests/lab/test_ready.py", PASSING_TEST)
+
+        run = self.run_tests()
+        self.assertEqual(1, run.returncode)
+        self.assertIn("remove dots", run.stdout)
+        self.assertIn("test_ready.py  PASS", run.stdout)
+        self.assertNotIn("Simulated import failure", run.stdout)
 
     def test_current_source_wins_over_stale_bytecode(self):
         """Stale bytecode - Uses the current source"""

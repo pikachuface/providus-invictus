@@ -148,6 +148,23 @@ class ProjectSelectionTests(unittest.TestCase):
         selected = select_tests(["tests/home"])
         self.assertEqual([self.network], selected.files)
 
+    def test_scenario_root_alias_reserves_its_target(self):
+        """Linked scenarios - Exclude the real directory too"""
+        target = Path("tests/shared/lab/test_case.py")
+        self.create_file(target)
+        try:
+            Path("tests/scenarios").symlink_to(
+                "shared", target_is_directory=True
+            )
+        except OSError as error:
+            self.skipTest(str(error))
+
+        selected = select_tests([])
+        self.assertEqual([self.docs, self.network], selected.files)
+
+        selected = select_tests(["tests/shared/lab"])
+        self.assertEqual([], selected.files)
+
     def test_unreadable_runner_cannot_release_a_hard_link(self):
         """Unreadable runner - Rejects uncertain links"""
         runner = Path("tests/test-runner")

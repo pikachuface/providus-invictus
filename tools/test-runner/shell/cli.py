@@ -8,7 +8,7 @@ from pathlib import Path
 from textwrap import fill
 
 from discovery.paths import FIXTURE_FOLDERS, REPORT
-from discovery.paths import REPOSITORY, SELF_TESTS, TESTS
+from discovery.paths import REPOSITORY, SCENARIOS, SELF_TESTS, TESTS
 
 LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
 LAUNCHER_NAMES = tuple(posixpath.basename(path) for path in LAUNCHERS)
@@ -18,19 +18,22 @@ REGENERATE = "PYTHONPATH=tools/test-runner python3 -B -m shell.cli"
 DESCRIPTION = "Run test_*.py files with Python 3.9 or later."
 DIRECTORIES = (
     "Choose directories under tests/ from the repository root. "
-    "Run each test once. With no arguments, run all project tests."
+    "Run each test once. With no arguments, run ordinary tests."
 )
 DISCOVERY = (
     f"Skip folders named {', '.join(sorted(FIXTURE_FOLDERS))}, "
-    f"plus {SELF_TESTS.as_posix()}/. "
-    f"Project runs write {REPORT.as_posix()}."
+    f"plus {SELF_TESTS.as_posix()}/ and {SCENARIOS.as_posix()}/ "
+    "even when selected directly. "
+    f"Project and scenario runs write {REPORT.as_posix()}."
 )
 MODES = {
+    "--scenarios": f"Run only {SCENARIOS.as_posix()}/. May run VMs.",
     "--self-test": f"Run only the tests in {SELF_TESTS.as_posix()}/.",
     "--mock-test": "Preview synthetic results only.",
 }
 MODE_RULE = (
-    "Use either mode alone. Both preserve the project report. "
+    "Use each mode alone. Self-tests and previews preserve the "
+    "project report. "
     "Simulated failures are part of the preview."
 )
 HELP_FLAGS = ("-h", "--help")
@@ -91,10 +94,9 @@ def argument_parser() -> argparse.ArgumentParser:
 def parse_arguments() -> argparse.Namespace:
     parser = argument_parser()
     args = parser.parse_args()
-    if args.self_test and args.mock_test:
-        parser.error("Use --self-test or --mock-test alone.")
-    if args.self_test or args.mock_test:
-        mode = "--self-test" if args.self_test else "--mock-test"
+    for mode in MODES:
+        if mode not in sys.argv[1:]:
+            continue
         if args.directories:
             parser.error(f"{mode} cannot take directories.")
         if sys.argv[1:] != [mode]:

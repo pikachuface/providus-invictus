@@ -3,6 +3,7 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parents[3]
 TESTS = Path("tests")
 SELF_TESTS = TESTS / "test-runner"
+SCENARIOS = TESTS / "scenarios"
 REPORT = Path(".cache/test-runner/overview.md")
 
 FIXTURE_FOLDERS = {
@@ -19,14 +20,14 @@ def is_fixture(path: Path) -> bool:
     return False
 
 
-def self_test_files(directory: Path = SELF_TESTS):
+def local_files(directory: Path):
     # iterdir reports inaccessible folders instead of hiding them.
-    for path in sorted(directory.iterdir()):
-        if path.is_symlink() or is_fixture(path):
+    for path in directory.iterdir():
+        if path.is_symlink():
             continue
         if path.is_dir():
-            yield from self_test_files(path)
-        elif path.match("test_*.py") and path.is_file():
+            yield from local_files(path)
+        elif path.is_file():
             yield path
 
 
