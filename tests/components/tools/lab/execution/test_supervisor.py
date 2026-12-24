@@ -7,7 +7,7 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryFile
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, patch
 
 from tools.lab.adapters import chr_image, sandbox
 from tools.lab.execution import supervisor
@@ -57,6 +57,195 @@ for line in sys.stdin:
 
 
 class SupervisorTests(unittest.TestCase):
+    def console_run(self, source, goal="identified", **options):
+        with (
+            TemporaryFile() as disk,
+            patch.object(chr_image, "open_disk", return_value=disk),
+        ):
+            return self.exercise(
+                WORKER + source,
+                console=goal,
+                **DISK_GRANT,
+                **options,
+            )
+
+    def test_console_requires_exact_goal_and_stop(self):
+        for goal in ("authenticated", "identified"):
+            with self.subTest(goal=goal):
+                result = self.console_run(
+                    READY.replace("ready", goal) + CLOSED,
+                    goal,
+                    launcher=LAUNCHER.replace("ready", goal),
+                )
+
+                self.assertEqual(result.last, goal)
+                self.assertEqual(result.reason, "stop")
+                self.assertEqual(result.disposal, "confirmed")
+                self.assertEqual(result.exit_code, 0)
+                self.assertFalse(result.error)
+
+    def test_console_rejects_wrong_goal_and_unexpected_output(self):
+        for event in ("ready", "authenticated", "private text"):
+            with self.subTest(event=event):
+                result = self.console_run(
+                    READY.replace("ready", event) + CLOSED
+                )
+
+                self.assertEqual(result.last, "verified")
+                self.assertEqual(result.disposal, "unconfirmed")
+                self.assertIn("identified", result.error)
+                self.assertNotIn("private text", str(result))
+
+    def test_console_rejects_repeated_boot_after_identification(self):
+        launcher = LAUNCHER.replace("ready", "identified")
+        result = self.console_run(
+            READY.replace("ready", "identified") + CLOSED,
+            launcher=launcher.replace("'stop'", "'boot'"),
+        )
+
+        self.assertIn("launcher request", result.error)
+        self.assertNotEqual(result.reason, "stop")
+
+    def test_console_rejects_proof_queued_before_boot(self):
+        worker = Mock()
+        launcher = Mock()
+        result = supervisor.Result(last="verified")
+        pending = supervisor.Pending(
+            event=None, chr_boot=True, goal="identified"
+        )
+        # Both descriptors are readable in the same poll.
+        polls = [
+            ([launcher, worker.stdout], [], []),
+            ([], [], []),
+        ]
+        with (
+            patch.object(supervisor, "select", side_effect=polls),
+            patch.object(os, "read", return_value=b"boot\n"),
+            self.assertRaisesRegex(ValueError, "Unexpected output"),
+        ):
+            supervisor._monitor(
+                worker, launcher, Mock(), float("inf"), "",
+                result, pending,
+            )
+
+        worker.stdin.write.assert_not_called()
+
+    def test_lost_relay_cancels_console_before_proof(self):
+        # Exit with boot queued or already forwarded.
+        launcher = LAUNCHER.replace(
+            "print('boot', flush=True)",
+            "print('boot', flush=True)\n        break",
+        )
+        wait = VERIFIED + "sys.stdin.read()\n"
+        result = self.console_run(wait + CLOSED, launcher=launcher)
+
+        self.assertEqual(result.reason, "launcher lost")
+        self.assertEqual(result.last, "verified")
+        self.assertEqual(result.disposal, "confirmed")
+
+    def test_late_console_evidence_can_only_prove_disposal(self):
+        for late in ("", "identified", "console failed"):
+            with (
+                self.subTest(late=late),
+                patch.object(supervisor, "CONSOLE_SECONDS", 0.5),
+            ):
+                source = WAIT_FOR_CANCEL
+                if late:
+                    source += f"print({late!r})\n"
+                result = self.console_run(source + CLOSED)
+
+                self.assertEqual(result.reason, "deadline")
+                self.assertEqual(result.last, "verified")
+                self.assertEqual(result.disposal, "confirmed")
+                self.assertEqual(
+                    bool(result.error), late == "console failed"
+                )
+
+    def test_rejected_console_proof_still_needs_cleanup(self):
+        rejected = READY.replace("ready", "console failed")
+        result = self.console_run(rejected + CLOSED)
+
+        self.assertEqual(result.reason, "console failed")
+        self.assertEqual(result.last, "verified")
+        self.assertTrue(result.error)
+        self.assertEqual(result.disposal, "confirmed")
+
+        for end in (
+            "",
+            CLOSED + "sys.exit(1)",
+            CLOSED + CLOSED,
+            CLOSED + "print('private text', file=sys.stderr)",
+        ):
+            with self.subTest(end=end):
+                result = self.console_run(rejected + end)
+
+                self.assertEqual(result.disposal, "unconfirmed")
+                self.assertNotIn("private text", str(result))
+
+    def test_only_a_pending_console_goal_can_fail_validation(self):
+        failed = "print('console failed', flush=True)\n"
+        for source in (
+            failed + CLOSED,
+            READY.replace("ready", "identified") + failed + CLOSED,
+        ):
+            with self.subTest(source=source):
+                result = self.console_run(
+                    source,
+                    launcher=LAUNCHER.replace("ready", "identified"),
+                )
+                self.assertEqual(result.disposal, "unconfirmed")
+
+    def test_console_requires_grant_and_excludes_faults(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        for options in (
+            dict(console="identified"),
+            dict(console="ready", **DISK_GRANT),
+            dict(console=None, **DISK_GRANT),
+            dict(console="authenticated", fault="swap", **DISK_GRANT),
+        ):
+            with (
+                self.subTest(options=options),
+                patch.object(chr_image, "open_disk") as open_disk,
+                patch.object(supervisor, "_command") as command,
+            ):
+                result = supervisor.supervise(
+                    reader, writer, **options
+                )
+
+                open_disk.assert_not_called()
+                command.assert_not_called()
+                self.assertTrue(result.error)
+                self.assertEqual(result.disposal, "not started")
+
+    def test_console_passes_only_the_goal_and_private_disk(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        with (
+            TemporaryFile() as disk,
+            patch.object(chr_image, "open_disk", return_value=disk),
+            patch.object(sandbox, "command") as command,
+            patch.object(subprocess, "Popen") as launch,
+        ):
+            descriptor = disk.fileno()
+            command.return_value = ["/usr/bin/bwrap"]
+            launch.side_effect = OSError("private command")
+
+            result = supervisor.supervise(
+                reader, writer, console="identified", **DISK_GRANT
+            )
+
+            self.assertNotIn("private command", str(result))
+            self.assertEqual(result.disposal, "unconfirmed")
+            command.assert_called_once_with(
+                ANY, "", disk_fd=descriptor, console="identified"
+            )
+            options = launch.call_args.kwargs
+            self.assertEqual(options["pass_fds"], (descriptor,))
+            self.assertTrue(disk.closed)
+
     def exercise(
         self, source, fault="", launcher=LAUNCHER, **options,
     ):

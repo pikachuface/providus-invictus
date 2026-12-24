@@ -7,6 +7,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from unittest.mock import Mock, patch
 
 from tests.scenarios.tools.lab import lifetime as controller
@@ -53,6 +54,59 @@ class Synthetic(Scenario):
 
 
 class GrantTests(unittest.TestCase):
+    def test_console_cannot_mix_with_other_launches(self):
+        for options in (
+            dict(console="chr"),
+            dict(console=None),
+            dict(console="authenticated", chr_boot=True),
+            dict(console="identified", fault="swap"),
+            dict(console="identified", stall=True),
+            dict(console="authenticated", interrupt="ready"),
+            dict(chr_boot=True, fault="extra-link"),
+        ):
+            scenario = Mock()
+            with (
+                self.subTest(options=options),
+                patch.object(controller, "Child") as child,
+                self.assertRaises(ValueError),
+            ):
+                controller.rehearse(scenario, **options)
+
+            scenario.before_boot.assert_not_called()
+            child.assert_not_called()
+
+    def test_console_cannot_use_diskless_permission(self):
+        scenario = Mock(guest_directory_identity=None)
+        scenario.before_boot.return_value = None
+        with (
+            patch.object(controller, "Child") as child,
+            self.assertRaisesRegex(RuntimeError, "CHR disk grant"),
+        ):
+            controller.rehearse(scenario, console="authenticated")
+
+        child.assert_not_called()
+        scenario.disposed.assert_called_once_with()
+
+    def test_console_requires_timely_goal_and_expected_stop(self):
+        for last, reason in (
+            ("verified", "deadline"),
+            ("identified", "deadline"),
+            ("identified", "launcher lost"),
+            ("authenticated", "stop"),
+        ):
+            result = Result(
+                last=last, reason=reason, exit_code=0,
+                disposal="confirmed",
+            )
+            with (
+                self.subTest(last=last, reason=reason),
+                patch.object(
+                    controller, "run_guarded", return_value=result
+                ),
+                self.assertRaisesRegex(RuntimeError, reason),
+            ):
+                controller.rehearse(Mock(), console="identified")
+
     def test_require_opt_in_before_reserving_or_starting(self):
         scenario = Mock()
         scenario.require_scenarios.side_effect = unittest.SkipTest
@@ -142,6 +196,116 @@ class GrantTests(unittest.TestCase):
             controller.rehearse(
                 Mock(), chr_boot=True, interrupt="ready"
             )
+
+
+class ConsoleTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.enterContext(patch.object(sys, "pycache_prefix", root))
+        self.enterContext(patch.object(controller, "ROOT", root))
+        guard = patch.object(controller.lifetime, "_guard", Lock())
+        self.enterContext(guard)
+        # Only the supervisor and these substitutes exist here.
+        lab = root / "tools/lab"
+        execution = lab / "execution"
+        execution.mkdir(parents=True)
+        shutil.copyfile(
+            REPOSITORY / "tools/lab/execution/supervisor.py",
+            execution / "supervisor.py",
+        )
+        adapters = lab / "adapters"
+        adapters.mkdir()
+        (adapters / "chr_image.py").write_text("""\
+from tempfile import TemporaryFile
+
+
+def open_disk(directory, identity):
+    assert str(directory) == "/grant"
+    assert identity == (17, 93)
+    return TemporaryFile()
+""")
+        self.scenario = Mock(guest_directory_identity=(17, 93))
+        self.scenario.before_boot.return_value = Path("/grant")
+
+    def worker(self, proof, seconds=5):
+        source = f"""\
+import sys
+print("creating", flush=True)
+assert input() == "continue"
+print("verified", flush=True)
+assert input() == "boot"
+{proof}
+assert sys.stdin.read() == ""
+print("closed")
+"""
+        setup = f"""\
+supervisor.CONSOLE_SECONDS = {seconds}
+
+
+def command(fault, *, disk_fd, console):
+    assert not fault
+    return [sys.executable, "-ISB", "-c", {source!r}, console]
+
+
+supervisor._command = command
+"""
+        script = controller.SUPERVISOR.replace(
+            "supervisor.reset_signals()", setup
+        )
+        return patch.object(controller, "SUPERVISOR", script)
+
+    def test_deadline_reaches_caller_even_with_late_rejection(self):
+        proof = """\
+assert sys.stdin.read() == ""
+print("console failed")
+"""
+        with (
+            self.worker(proof, seconds=1),
+            self.assertRaisesRegex(RuntimeError, "deadline"),
+        ):
+            controller.rehearse(self.scenario, console="identified")
+
+        self.scenario.disposed.assert_called_once_with()
+
+    def test_fresh_grant_for_each_console_goal(self):
+        with self.worker("print(sys.argv[1], flush=True)"):
+            result = controller.rehearse(
+                self.scenario,
+                console="authenticated",
+                interrupt="authenticated",
+            )
+            self.assertEqual(result.last, "authenticated")
+            self.assertEqual(result.reason, "launcher lost")
+            self.assertEqual(result.disposal, "confirmed")
+
+            result = controller.rehearse(
+                self.scenario, console="identified"
+            )
+            self.assertEqual(result.last, "identified")
+            self.assertEqual(result.reason, "stop")
+            self.assertEqual(result.disposal, "confirmed")
+
+        self.assertEqual(self.scenario.before_boot.call_count, 2)
+        self.assertEqual(self.scenario.disposed.call_count, 2)
+
+    def test_only_confirmed_console_failure_releases_grant(self):
+        with (
+            self.worker("print('console failed', flush=True)"),
+            self.assertRaisesRegex(RuntimeError, "console failed"),
+        ):
+            controller.rehearse(self.scenario, console="identified")
+        self.scenario.disposed.assert_called_once_with()
+
+        with (
+            self.worker("sys.exit('private text')"),
+            self.assertRaises(RuntimeError) as error,
+        ):
+            controller.rehearse(self.scenario, console="identified")
+        self.assertNotIn("private text", str(error.exception))
+        self.assertIn("unconfirmed", str(error.exception))
+        self.scenario.disposed.assert_called_once_with()
 
 
 class GuardedLaunchTests(unittest.TestCase):

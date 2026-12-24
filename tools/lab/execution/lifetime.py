@@ -8,18 +8,20 @@ from time import monotonic
 from .supervisor import (
     CANCELLATIONS,
     CLOSE_SECONDS,
+    CONSOLE_FAILURE,
+    CONSOLE_SECONDS,
     REAP_SECONDS,
     REFUSALS,
     REFUSAL_EXIT_CODE,
     RUN_SECONDS,
     Result,
+    require_goal,
 )
 
 
 START_SECONDS = 3
-TOTAL_SECONDS = (
-    START_SECONDS + RUN_SECONDS + CLOSE_SECONDS + REAP_SECONDS
-)
+OVERHEAD_SECONDS = START_SECONDS + CLOSE_SECONDS + REAP_SECONDS
+TOTAL_SECONDS = RUN_SECONDS + OVERHEAD_SECONDS
 _guard = Lock()
 
 
@@ -28,12 +30,16 @@ def require_available():
         raise RuntimeError("Previous lab disposal unconfirmed")
 
 
-def run(start_relay, start_supervisor, drive):
+def run(start_relay, start_supervisor, drive, *, console=""):
     """Only the launcher relay sends requests to the supervisor."""
+    require_goal(console)
     if not _guard.acquire(blocking=False):
         raise RuntimeError("Previous lab disposal unconfirmed")
 
-    deadline = monotonic() + TOTAL_SECONDS
+    seconds = TOTAL_SECONDS
+    if console:
+        seconds = CONSOLE_SECONDS + OVERHEAD_SECONDS
+    deadline = monotonic() + seconds
     relay = start_relay()
     supervisor = None
     try:
@@ -42,11 +48,11 @@ def run(start_relay, start_supervisor, drive):
         drive(relay, supervisor, deadline)
     except BaseException as original:
         try:
-            _finish(relay, supervisor, deadline)
+            _finish(relay, supervisor, deadline, console)
         except Exception as cleanup:
             _raise_with_cleanup(original, cleanup)
         raise
-    return _finish(relay, supervisor, deadline)
+    return _finish(relay, supervisor, deadline, console)
 
 
 def _raise_with_cleanup(original, cleanup):
@@ -70,7 +76,7 @@ def close_launcher(process):
         process.wait(timeout=REAP_SECONDS)
 
 
-def _finish(relay, supervisor, deadline):
+def _finish(relay, supervisor, deadline, console):
     try:
         close_launcher(relay)
     except BaseException as original:
@@ -78,21 +84,26 @@ def _finish(relay, supervisor, deadline):
         if supervisor is None:
             raise
         try:
-            _completion(supervisor, deadline)
+            _completion(supervisor, deadline, console)
         except Exception as cleanup:
             _raise_with_cleanup(original, cleanup)
         raise
 
     if supervisor is None:
         raise RuntimeError("Supervisor startup unconfirmed")
-    result = _completion(supervisor, deadline)
+    result = _completion(supervisor, deadline, console)
     _guard.release()
     if result.error:
+        if console:
+            raise RuntimeError(
+                f"CHR console failed. last={result.last}, "
+                f"reason={result.reason}, disposal={result.disposal}"
+            )
         raise RuntimeError(str(result))
     return result
 
 
-def _completion(supervisor, deadline):
+def _completion(supervisor, deadline, console):
     remaining = max(0, deadline - monotonic())
     try:
         _, evidence = supervisor.communicate(timeout=remaining)
@@ -105,8 +116,10 @@ def _completion(supervisor, deadline):
         supervisor.stderr.close()
 
     if supervisor.returncode != 0:
+        if console:
+            raise RuntimeError("CHR console supervisor failed")
         raise RuntimeError(f"Supervisor failed: {evidence!r}")
-    return read_result(evidence)
+    return read_result(evidence, console=console)
 
 
 def _unique_fields(pairs):
@@ -116,7 +129,8 @@ def _unique_fields(pairs):
     return fields
 
 
-def read_result(evidence):
+def read_result(evidence, *, console=""):
+    require_goal(console)
     try:
         fields = json.loads(
             evidence, object_pairs_hook=_unique_fields
@@ -132,6 +146,8 @@ def read_result(evidence):
 
     result = Result(**fields)
     if result.cleanup_error:
+        if console:
+            raise RuntimeError("CHR console disposal unconfirmed")
         raise RuntimeError(str(result))
     if result.disposal == "not started":
         if (
@@ -141,25 +157,35 @@ def read_result(evidence):
             and result.error
         ):
             return result
-    if result.disposal == "confirmed" and _consistent_exit(result):
+    confirmed = result.disposal == "confirmed"
+    if confirmed and _consistent_exit(result, console):
         return result
 
+    if console:
+        raise RuntimeError("CHR console disposal unconfirmed")
     raise RuntimeError(f"Disposal unconfirmed: {result}")
 
 
-def _consistent_exit(result):
+def _consistent_exit(result, console):
     if type(result.exit_code) is not int:
         return False
     cancelled = result.reason in CANCELLATIONS
-    if result.last in REFUSALS:
+    if not console and result.last in REFUSALS:
         return (
             result.exit_code == REFUSAL_EXIT_CODE
             and (cancelled or result.reason == result.last)
         )
     if result.exit_code != 0:
         return False
+    if console and result.error:
+        return (
+            result.last == "verified"
+            and result.error == CONSOLE_FAILURE
+            and (cancelled or result.reason == CONSOLE_FAILURE)
+        )
+    goal = console or "ready"
     if result.reason == "stop":
-        return result.last == "ready"
+        return result.last == goal
     if cancelled:
-        return result.last in ("creating", "verified", "ready")
+        return result.last in ("creating", "verified", goal)
     return False

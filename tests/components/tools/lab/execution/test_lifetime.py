@@ -49,6 +49,86 @@ class LifetimeTests(unittest.TestCase):
         )
         return self.supervisor
 
+    def test_console_budget_reaches_driver_and_final_wait(self):
+        for goal, seconds in (("", 20), ("identified", 50)):
+            result = Result(
+                last=goal or "ready",
+                reason="stop",
+                exit_code=0,
+                disposal="confirmed",
+            )
+            supervisor = Mock(returncode=0)
+            data = json.dumps(asdict(result))
+            supervisor.communicate.return_value = None, data
+            drive = Mock()
+            relay = Mock()
+            with (
+                self.subTest(goal=goal),
+                patch.object(lifetime, "monotonic", return_value=0),
+            ):
+                actual = lifetime.run(
+                    lambda: relay, lambda pipe: supervisor, drive,
+                    console=goal,
+                )
+
+                self.assertEqual(actual, result)
+                drive.assert_called_once_with(
+                    relay, supervisor, seconds
+                )
+                supervisor.communicate.assert_called_once_with(
+                    timeout=seconds
+                )
+
+    def test_only_the_requested_console_goal_can_finish(self):
+        for last, reason in (
+            ("ready", "stop"),
+            ("authenticated", "launcher lost"),
+            ("verified", "console failed"),
+            ("private text", "stop"),
+            ("refused swap", "refused swap"),
+        ):
+            result = Result(
+                last=last,
+                reason=reason,
+                exit_code=1 if last == "refused swap" else 0,
+                disposal="confirmed",
+            )
+            with self.subTest(last=last, reason=reason):
+                evidence = json.dumps(asdict(result))
+                with self.assertRaises(RuntimeError) as caught:
+                    lifetime.read_result(
+                        evidence, console="identified"
+                    )
+                message = str(caught.exception)
+                self.assertNotIn("private text", message)
+
+    def test_console_failure_allows_retry_only_after_cleanup(self):
+        result = Result(
+            last="verified",
+            reason="console failed",
+            error="console failed",
+            exit_code=0,
+            disposal="confirmed",
+        )
+        self.evidence = json.dumps(asdict(result))
+        with self.assertRaisesRegex(RuntimeError, "console failed"):
+            lifetime.run(
+                self.launch, self.monitor, Mock(),
+                console="identified",
+            )
+        lifetime.require_available()
+
+        result.cleanup_error = "private text"
+        self.evidence = json.dumps(asdict(result))
+        with self.assertRaises(RuntimeError) as caught:
+            lifetime.run(
+                self.launch, self.monitor, Mock(),
+                console="identified",
+            )
+        self.assertNotIn("private text", str(caught.exception))
+        with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+            lifetime.require_available()
+
     def interrupt(self, original, **changes):
         result = Result(
             last="creating",
