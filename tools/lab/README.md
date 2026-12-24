@@ -1,17 +1,19 @@
 # Check local KVM isolation and cleanup
 
-Use a diskless guest to check the virtual cables and how the
-lab shuts down if the launcher relay disappears.
+Check the virtual cables and guest cleanup with a diskless VM
+or boot MikroTik Cloud Hosted Router (CHR) to its login prompt.
 
 **Use trusted code and synthetic data only.** The sandbox shares
-the workstation kernel. The guest runs a short piece of firmware
-from memory. It sends a unique marker and halts. The guest
-uses no disk image or operating system.
+the workstation kernel. Keep private data and live networks out
+of the lab.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [Choose a check](#choose-a-check)
+- [Prepare the CHR image](#prepare-the-chr-image)
+  - [Verify the download](#verify-the-download)
+  - [Copy to the dedicated SSD](#copy-to-the-dedicated-ssd)
 - [Read the evidence](#read-the-evidence)
 - [Trace cleanup](#trace-cleanup)
 - [After a workstation update](#after-a-workstation-update)
@@ -21,27 +23,43 @@ uses no disk image or operating system.
 ## Choose a check
 
 Run these checks from the repository root as an ordinary user.
+The default `./bin/run-tests` runs offline component tests only.
 These runs share the [cached report][report] at
 `.cache/test-runner/overview.md`. To review an earlier guest
 run after an offline check, open its [saved report][history].
 A [lock conflict][locks] stops the new run before it replaces
 the cached report.
 
-- **Offline only** — `./bin/run-tests tests/components/tools/lab`
+- **Offline lab only** — `./bin/run-tests tests/components/tools/lab`
   runs the [lab component tests][offline] without starting a VM.
   These tests use substitutes for the sandbox and guest.
-- **Lab scenarios only** — run the [KVM checks][cases] with
+- **Diskless KVM only** — run the [isolation checks][cases] with
   `./bin/run-tests --scenarios tests/scenarios/tools/lab`.
-  Without the flag, that directory alone gives `ZERO TESTS`
-  and exits `1`.
-- **All scenarios** — `./bin/run-tests --scenarios` includes
-  every scenario in the checkout. Keep component and scenario
-  paths in [separate commands][scope].
+  You need neither an SSD mount nor a disk image.
+- **CHR only** — [prepare the image](#prepare-the-chr-image)
+  once, then run both first boot cases from the repository root.
 
-The [lab manifest][manifest] estimates **512 MiB of RAM and
-8 MiB of scratch space** per diskless case. All eight cases
-share one file, so the [scheduler] runs them one at a time.
-Check the [resource limits and choices][resources] before starting.
+  ```sh
+  ./bin/run-tests --scenarios \
+    tests/scenarios/infrastructure/network/router-os
+  ```
+
+- **All scenarios** — `./bin/run-tests --scenarios` includes
+  CHR and needs the dedicated SSD mount and prepared image too.
+
+Keep component and scenario paths in [separate commands][scope].
+Without the flag, a scenario directory alone gives `ZERO TESTS`
+and exits `1`.
+
+Check the [resource limits][resources] before starting.
+The [scheduler] runs cases in each file one at a time.
+
+- The eight [diskless cases][manifest] each request 512 MiB
+  of RAM and 8 MiB of scratch space.
+- Each [CHR case][chr-manifest] requests 768 MiB of RAM for a
+  512 MiB guest, 8 MiB of scratch space and 256 MiB for guest
+  disks. Both 128 MiB copies can remain until the file finishes.
+  The runner checks the full request again before the second boot.
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -51,19 +69,87 @@ The KVM checks expect this workstation’s x86-64 Linux setup.
 - `bwrap`, `python3` (3.13), `ip` and `qemu-system-x86_64` in
   `/usr/bin/` with the [listed runtime files][runtime] under
   `/usr/lib64/`.
+- **CHR only** also needs `bwrap` with `--bind-fd` and
+  `/usr/share/qemu/bios-256k.bin`.
 
-Missing prerequisites give `ERROR` and exit status `1`. If KVM
-is unavailable, use the offline check. No downloads, installs
-or `sudo`.
+The tests never download or install anything. If a prerequisite
+is missing, use the offline check.
+
+## Prepare the CHR image
+
+Do this once as your ordinary user. Stop on any unexpected
+error or checksum mismatch. Never use the playground or its files.
+
+### Verify the download
+
+Save MikroTik’s [7.24.8 long-term x86 RAW ZIP][zip] in
+`~/Downloads/`. Check the 45,304,017-byte archive against
+the **ZIP SHA-256 published by [MikroTik][vendor]**.
+
+```sh
+cd ~/Downloads
+sha256sum chr-7.24.8.img.zip
+```
+
+```text
+8e3592e2eeed76ae3133aa1105bf087c55527f65b464b00f739652c443f04752
+```
+
+Extract the single member into a **new, empty directory**.
+If the directory already exists, stop. The **raw SHA-256**
+below was measured locally on the 134,217,728-byte image from
+the verified ZIP.
+
+```sh
+mkdir -m 700 chr-7.24.8 && unzip -n chr-7.24.8.img.zip -d chr-7.24.8
+sha256sum chr-7.24.8/chr-7.24.8.img
+```
+
+```text
+8ecc9b23309e1f8c2324b49912bdb0f45911322a778da4b589abda4291b37633
+```
+
+### Copy to the dedicated SSD
+
+Enter the existing dedicated lab mount. If you set
+`MAGNUM_OPUS_LAB_SSD`, use that absolute path below instead
+and save it for [recovery][pending].
+
+```sh
+cd /srv/magnum-opus/storage/ssd
+findmnt --mountpoint "$PWD" --submounts --output TARGET,SOURCE
+namei -l "$PWD/images/router-os/chr-7.24.8.img"
+```
+
+**Stop unless** `findmnt` shows exactly the intended mount and
+source, with no nested mounts. Check every component in `namei`.
+Expect `No such file or directory` for the first missing part
+below the mount. Stop at any symlink or existing image.
+
+Stay in the checked mount. Make the verified regular file
+read-only and copy it without replacing anything.
+
+```sh
+chmod 400 ~/Downloads/chr-7.24.8/chr-7.24.8.img
+mkdir -p images/router-os
+cp --update=none-fail ~/Downloads/chr-7.24.8/chr-7.24.8.img \
+  images/router-os/
+ls -l images/router-os/chr-7.24.8.img
+```
+
+Expect a regular file with mode `-r--------` and link count
+`1`. Return to the repository root to [run CHR](#choose-a-check).
+The [runner][mount] checks the mount again. The [lab][adapter]
+checks the image and verifies each fresh copy before boot.
 
 ## Read the evidence
 
 Check the overall result first. If [inputs changed during the
 run][inputs], the result is incomplete even if every guest shut
-down cleanly. Find [the isolation tests][cases] in the report
-and check that the cases passed and their steps ran. A skip
-during execution gives `ERROR`. Choosing to skip cases during
-preflight gives `INCOMPLETE`. Both exit with status `1`.
+down cleanly. Find the selected cases in the report and check
+that they passed and their steps ran. A skip during execution
+gives `ERROR`. Choosing to skip cases during preflight gives
+`INCOMPLETE`. Both exit with status `1`.
 A blocked step leaves its behaviour unverified.
 
 - **Wiring.** Each of ports 2, 3 and 4 gets one temporary
@@ -73,21 +159,27 @@ A blocked step leaves its behaviour unverified.
   addresses and routes in any IPv4 or IPv6 table.
   An extra link or swapped handles must trigger the matching
   refusal before boot. An unrelated startup error fails the test.
-- **Boot.** After `verified`, the worker waits for an explicit
-  `boot` request before starting QEMU. It reports `ready` only
-  after receiving the exact marker from a running guest. This
-  checks guest execution without testing packet delivery or
-  probing the live network.
-- **Launcher loss.** The [scenario controller][controller] kills
-  the relay in three separate runs. At `creating`, one TAP
-  exists. At `verified`, boot permission is still pending. At
+- **Diskless boot.** After `verified`, the worker waits for an
+  explicit `boot` request before starting QEMU. Firmware runs
+  from memory, sends a unique marker and halts. The worker
+  requires the exact marker and a live guest for `ready`.
+- **Diskless launcher loss.** The [controller] kills the relay
+  in three separate runs. At `creating`, one TAP exists.
+  At `verified`, boot permission is still pending. At
   `ready`, the guest has sent its marker. Each case requires
   confirmed cleanup, a surviving unrelated process and a fresh
   boot. A separate stall test fills the progress pipe and
   withholds the stop request to check the supervisor’s deadline.
+- **[CHR first boot][boot].** Look for both a normal shutdown and loss
+  of the launcher relay at `ready`. Each requires a live QEMU
+  process, the RouterOS 7.24.8 long-term banner and a fresh
+  `CHR Login:` prompt on serial output, then confirmed cleanup.
+  The lab sends no input and saves no console transcript.
 
-No provider runs here. Recovery from an interrupted provisioning
-operation remains untested.
+The same three TAPs attach in order 2, 3, 4. That order cannot
+establish factory interface names. No login, configuration,
+OpenTofu or packet tests run here. Physical router recovery
+and interrupted provisioning remain untested.
 
 ## Trace cleanup
 
@@ -99,6 +191,12 @@ starts a **launcher relay** and an independent **[supervisor]**.
 Only the relay writes requests to the supervisor. The lab runner
 stays alive to check the result.
 
+For CHR, the supervisor makes a fresh disk in the granted
+`runs/<run-id>/` for each boot. It passes the open file to
+Bubblewrap with `--bind-fd` at `/disk.raw` and closes its copy
+of the handle after spawning the child. The sandbox sees
+neither the source image nor the host directories.
+
 1. The supervisor owns the [Bubblewrap child][sandbox]. On a
    stop request, relay loss or deadline, the supervisor closes
    the control pipe to the [worker] inside the sandbox.
@@ -107,6 +205,9 @@ stays alive to check the result.
    the TAP and namespace handles.
 3. For normal or interrupted runs, the [supervisor checks][cleanup]
    require `closed`, exit status zero and closed output pipes.
+   If control closes while CHR is waiting for its prompt, the
+   worker can report `closed` without `ready`. This confirms
+   shutdown only.
 
 If the lab runner catches an interruption, it closes the relay’s
 input first, waits for the relay to exit, then waits for the
@@ -116,10 +217,11 @@ See the [interruption tests][interruptions].
 The controller calls `disposed()` after confirming cleanup or
 that nothing launched, even if the test failed. The scheduler
 still waits for the test worker’s results and confirmed exit
-before clearing markers. If a marker remains, [check the pending
-launch][pending] before retrying. Account for the test worker,
-relay, supervisor, sandbox worker, QEMU guest, TAP handles and
-network namespaces. A stopped runner alone cannot confirm disposal.
+before removing guest disks and clearing markers. If a marker
+remains, [check the pending launch][pending] before retrying.
+Account for the test worker, relay, supervisor, sandbox worker,
+QEMU guest, TAP handles, network namespaces and any remaining
+disks. A stopped runner alone cannot confirm disposal.
 
 The simulated failure test first confirms real disposal. It
 then adds `cleanup_error` to a copy of the result and checks
@@ -128,8 +230,8 @@ that the runner rejects the altered evidence.
 ## After a workstation update
 
 If startup fails, check the [sandbox] and its [allowlist][runtime].
-The sandbox mounts individual files read-only. A missing library
-should stop startup. Keep the rest of `/usr/lib64/` outside.
+The sandbox mounts individual runtime files read-only. A missing
+library should stop startup. Keep the rest of `/usr/lib64/` outside.
 
 Review the worker’s Python imports under `-ISB`. Use `readelf -d`
 to follow the dependencies of Python, `ip`, QEMU and Python
@@ -143,6 +245,15 @@ scenarios to check the actual runtime.
 [scheduler]:
   ../../documents/knowledge/guides/development/test-runner.md#which-scenarios-can-overlap
 [manifest]: ../../tests/scenarios/tools/lab/manifest.json
+[chr-manifest]:
+  ../../tests/scenarios/infrastructure/network/router-os/manifest.json
+[boot]:
+  ../../tests/scenarios/infrastructure/network/router-os/test_boot.py
+[vendor]: https://mikrotik.com/download/chr
+[zip]:
+  https://download.mikrotik.com/routeros/7.24.8/chr-7.24.8.img.zip
+[mount]: ../test-runner/execution/guest_storage.py
+[adapter]: adapters/chr_image.py
 [history]:
   ../../documents/knowledge/guides/development/test-runner.md#find-a-saved-run
 [inputs]:

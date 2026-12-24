@@ -1,16 +1,18 @@
-# Proposed RouterOS rehearsal
+# RouterOS rehearsal
 
-Can OpenTofu take over a fresh MikroTik Cloud Hosted Router
-(CHR) without cutting off the operator?
+Check whether a fresh MikroTik Cloud Hosted Router (CHR) reaches
+its login prompt and shuts down cleanly in the isolated lab.
 
-**CHR remains untested.** [WI-0007](README.md) covers the
-diskless KVM results. The proposed CHR rehearsal needs owner
-approval. Starting at the virtual console cannot prove recovery
-from factory settings on an RB5009.
+**The agreed scope ends at first boot and disposal.** See
+[WI-0007](README.md) for progress. The console handoff to
+OpenTofu and packet checks below are proposals. Starting at a
+virtual console cannot prove recovery from factory settings on
+an RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
+- [First boot only](#first-boot-only)
 - [Connect three virtual cables](#connect-three-virtual-cables)
 - [Prepare the same configuration](#prepare-the-same-configuration)
 - [Hand over to OpenTofu](#hand-over-to-opentofu)
@@ -22,12 +24,42 @@ from factory settings on an RB5009.
 
 </details>
 
+## First boot only
+
+Boot a [verified CHR image][image] in the existing isolated lab.
+Give each boot a new writable copy, even when both cases share
+one run directory. The second boot must start from the original
+image even if the first guest wrote to its disk.
+
+The worker reads serial output only. Require a live QEMU process
+and the exact version and fresh login prompt below, including
+both carriage returns and the trailing space.
+
+```python
+b"MikroTik 7.24.8 (long-term)\r\r\nCHR Login: "
+```
+
+A temporary isolated trial produced those bytes on three starts
+at about 3.3 seconds each. Keep the existing 10-second deadline.
+See the [work item](README.md#routeros-first-boot) for the
+separate implementation check.
+
+Stop normally in one case. Kill the launcher relay at `ready`
+in the other. Require [confirmed disposal][cleanup] in both.
+If control closes while CHR is starting, stop and reap the
+guest. A clean shutdown alone cannot establish readiness.
+
+Send no input and save no console transcript. First boot
+uses no credentials, makes no configuration changes and runs
+neither OpenTofu nor traffic checks.
+
 ## Connect three virtual cables
 
-The [diskless lab][lab] gives each endpoint its own Linux
+The [lab] gives each endpoint its own Linux
 [network namespace][namespaces] and temporary virtual Ethernet
-link (TAP). The proposed CHR guest would use the same three
-links. The endpoint roles below remain untested.
+link (TAP). First boot uses just the three existing TAPs in
+port order 2, 3, 4. This says nothing about RouterOS factory
+interface names. The endpoint roles below are proposed.
 
 | Port | Endpoint | Purpose |
 | --- | --- | --- |
@@ -45,8 +77,9 @@ same link the host used to reach them.
 with this run’s allowlist. Reject physical links, host IP paths,
 NAT, default libvirt networking and any other IPv4 or IPv6 exit.
 Check file access separately. Allow only essential files and
-devices, the private bootstrap console and restricted result
-pipes. Exclude inherited credentials and unrelated sockets.
+devices and restricted result pipes. A private bootstrap
+console would be needed only for the proposed handoff.
+Exclude inherited credentials and unrelated sockets.
 
 Limit privileges to setup. Run provisioning unprivileged.
 The [wiring checks][cases] cover an extra TAP and swapped
@@ -56,6 +89,8 @@ Namespaces share the workstation kernel. Use only trusted code
 and synthetic data.
 
 ## Prepare the same configuration
+
+The rest of the rehearsal needs owner approval.
 
 Use the [home OpenTofu root][root] and keep its resource keys.
 The [RB5009 hardware defaults][hardware] supply the factory port
@@ -190,7 +225,7 @@ setup and after guest startup. For CHR, stop provisioning on
 failure and report the last completed step.
 
 Stop only this run’s processes. Close their handles and remove
-its links, namespaces, disk overlays, plans, credentials and
+its links, namespaces, guest disks, plans, credentials and
 state. Never run `tofu destroy` against the router. Stop and
 report uncertain ownership or leftovers. An [earlier run][lock]
 needed manual cleanup when QEMU inherited a lock.
@@ -203,7 +238,8 @@ fresh. [WI-0004][recovery] covers resuming interrupted recovery.
 ## Where the code lives
 
 The [lab] owns isolation, guest lifetime and cleanup. Its
-[offline tests][lab-tests] run separately from [VM scenarios][cases].
+[offline tests][lab-tests] run separately from the [diskless
+scenarios][cases] and [CHR first boot][boot].
 The [test runner][runner] requires [explicit opt-in][guide] to
 discover scenarios. Keep CI to general offline checks with
 synthetic data.
@@ -216,7 +252,8 @@ belong in `tests/scenarios/infrastructure/network/sites/home/`.
 ## Proposed pull requests
 
 See [the work item][progress] for the hardware and diskless
-lab results. Neither of the following PRs has owner approval.
+lab results. Both proposals follow [first boot](#first-boot-only)
+and need owner approval.
 
 1. **Next decision.** Prove the CHR console handoff, target
    checks and imports. Interrupt the provider during apply
@@ -266,7 +303,9 @@ lab results. Neither of the following PRs has owner approval.
 [guide]:
   ../../../../../knowledge/guides/development/test-runner.md#choose-what-to-run
 [lab]: ../../../../../../tools/lab/README.md
+[image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
 [cleanup]: ../../../../../../tools/lab/README.md#trace-cleanup
 [lab-tests]: ../../../../../../tests/components/tools/lab/
 [cases]: ../../../../../../tests/scenarios/tools/lab/test_isolation.py
+[boot]: ../../../../../../tools/lab/README.md#read-the-evidence
 [progress]: README.md#what-we-checked

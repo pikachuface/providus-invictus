@@ -7,23 +7,27 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**Diskless KVM isolation and cleanup.** On the initial snapshot
-of [draft PR #47][isolation] (`b4d338d`), all 50 [offline lab tests]
-and all 8 [KVM scenarios][vm] passed with zero skips.
-We’re preparing [guest disk storage](#guest-disk-storage).
-The [RouterOS rehearsal][design] remains a proposal.
+**In progress.** We agreed to check [first boot and cleanup][boot]
+for MikroTik Cloud Hosted Router (CHR) in the isolated KVM lab.
+Verification of these scenarios is pending. Console provisioning
+and traffic checks still need separate approval.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [What we checked](#what-we-checked)
 - [Guest disk storage](#guest-disk-storage)
+- [RouterOS first boot](#routeros-first-boot)
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
 </details>
 
 ## What we checked
+
+**Diskless KVM.** On the initial snapshot of [draft PR #47][isolation]
+(`b4d338d`), all 50 [offline lab tests] and all 8 [KVM scenarios][vm]
+passed with zero skips.
 
 **Isolation.** The scenarios ran inside an extra disconnected
 network namespace and a fresh PID namespace. The [lab] rejected
@@ -40,8 +44,8 @@ separate stall check also left none. In an offline test,
 simulated missing cleanup evidence blocked further launches
 in the same test process.
 
-These checks used trusted code and synthetic data. CHR, packet
-forwarding, the real provider and private restores remain untested.
+These checks used trusted code and synthetic data. They didn’t
+cover CHR, packet forwarding, the real provider or private restores.
 
 **Hardware inputs.** [PR #45][proposal] recorded the design.
 [PR #46][hardware] made the factory port names and bridge MAC
@@ -53,21 +57,33 @@ a deliberately omitted argument that the native tests missed.
 
 ## Guest disk storage
 
-The owner agreed to keep KVM disks under `/srv`. The proposed
-[SSD layout][storage] separates reusable images from disposable
-guest disks so cleanup can leave the images intact.
+The owner agreed to keep KVM disks under `/srv`. [PR #56][disks]
+merged at `b4493cc`. The [SSD layout][storage] separates reusable
+images from disposable guest disks so cleanup can leave the
+images intact.
 
 An explicit mount takes extra setup. If it’s missing, the
 runner must stop before writing guest disks to the underlying
 filesystem. A bind mount can share space with the checkout.
 Counting that space twice could let a run fill the disk.
 
-This change covers the runner and synthetic checks only.
-Host setup, image acquisition and booting CHR remain separate.
+PR #56 covered the runner and synthetic checks only.
+
+## RouterOS first boot
+
+Use the existing storage grant for one focused PR. Keep the
+[diskless checks][vm] independent so you can still check KVM
+without an SSD or image. [Prepare the image][image] manually on
+an existing dedicated mount. Host setup stays outside this PR.
+
+Check a normal stop and loss of the launcher relay at `ready`.
+Require [fresh RouterOS output and confirmed disposal][boot]
+in both cases. Run the [offline checks][lab] first, then verify
+both cases in the isolated lab and record the tested revision.
 
 ## Next decision
 
-**Both RouterOS PRs await owner approval.** The next decision
+**The two follow-up PRs await owner approval.** The next decision
 covers the [CHR console handoff][handoff], target checks, imports
 and cleanup after interrupting the provider during apply.
 
@@ -107,7 +123,9 @@ Docker images locally for tasks like this and hasn’t decided
 whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
-[design]: router-os.md
+[boot]: router-os.md#first-boot-only
+[image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
+[disks]: https://github.com/pikachuface/magnum-opus/pull/56
 [storage]:
 ../../../../../knowledge/guides/development/test-runner.md#guest-disks
 [handoff]: router-os.md#hand-over-to-opentofu
