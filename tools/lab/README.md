@@ -17,6 +17,7 @@ of the lab.
   - [Copy to the dedicated SSD](#copy-to-the-dedicated-ssd)
 - [Read the evidence](#read-the-evidence)
   - [Check the CHR console](#check-the-chr-console)
+  - [Read a failure report](#read-a-failure-report)
 - [Trace cleanup](#trace-cleanup)
 - [After a workstation update](#after-a-workstation-update)
 
@@ -216,23 +217,32 @@ terminal detection and set the width to 250 columns.
   have TAPs. The second case requests a normal stop after the
   initial DHCP client also matches the observed WAN interface.
 
-Both cases require confirmed disposal. Check the report for
-the difference between a rejected proof and missing cleanup
-evidence.
+Both cases require confirmed disposal. These checks make no
+RouterOS configuration changes. They cannot prove network access,
+forwarding, OpenTofu provisioning or physical router recovery.
 
-- `CHR console failed. last=verified, reason=console failed,
-  disposal=confirmed` means CHR answered, but the worker
-  rejected the login or interface proof. Cleanup succeeded.
-  The fixed refusal keeps raw console output out of reports.
-- As on first boot, disposal stays **unconfirmed** if CHR exits
-  unexpectedly, closes its serial output or exceeds the output
-  limit. The same applies if the lab protocol breaks. The runner
-  keeps the `.pending` marker. [Check the pending launch][pending]
-  before retrying.
+### Read a failure report
 
-These checks make no RouterOS configuration changes. They cannot
-prove network access, forwarding, OpenTofu provisioning or
-physical router recovery.
+Every guest uses the same protocol. Check `disposal` to see
+whether cleanup succeeded even when the test failed. Reports
+contain no console text, run marker or MAC addresses.
+
+- **Nothing started.** With `disposal='not started'`, no guest
+  ran and no `.pending` marker remains. Read `error` for the
+  cause of the setup failure. For example, a missing image can
+  give `error="FileNotFoundError: ..."`. If the image is missing
+  or invalid, [check its path and checksum][prepare].
+- **Refused proof.** CHR answered, but the worker rejected the
+  login or interface proof. Cleanup succeeded. For example, the
+  interface check can report `Expected identified and stop.
+  last=verified, reason=console failed, disposal=confirmed`.
+- **Lost console.** On first boot and in both console cases,
+  look for `Result(...)` with `disposal='unconfirmed'`. This
+  happens if CHR exits, closes its serial output or exceeds the
+  output limit before the [worker sees the stop](#trace-cleanup).
+  A broken lab protocol also leaves disposal unconfirmed.
+  The runner keeps the `.pending` marker. [Check the pending
+  launch][pending] before retrying.
 
 ## Trace cleanup
 
@@ -265,12 +275,16 @@ host directories.
 1. The supervisor owns the [Bubblewrap child][sandbox]. On a
    stop request, relay loss or deadline, the supervisor closes
    the control pipe to the [worker] inside the sandbox.
-2. The worker drops setup privileges before boot. During cleanup
-   it stops and reaps any QEMU process it started, then releases
-   the TAP and namespace handles. It sends no RouterOS shutdown
-   command.
+2. The worker drops setup privileges before boot. Once it sees
+   the control pipe close, **stopping takes priority**. It sends
+   no more input and stops reading the console. If QEMU started,
+   it must still be running, stop when asked and exit cleanly.
+   The worker reaps it, then releases the TAP and namespace
+   handles. It sends no RouterOS shutdown command.
 3. For normal or interrupted runs, the [supervisor checks][cleanup]
    require `closed`, exit status zero and closed output pipes.
+   If these checks succeed, disposal is confirmed even if serial
+   output closed at the same instant as the control pipe.
    If control closes early, the worker can report `closed`
    without reaching its goal. This confirms cleanup only.
 
