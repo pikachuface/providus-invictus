@@ -12,6 +12,7 @@ from discovery.manifests import plan
 from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
 from discovery.selection import select_scenarios, select_tests
 from discovery.suites import load_suite
+from execution import capacity
 from execution.locks import LockError, hold
 from execution.progress import LiveResults, Progress
 from reporting import history
@@ -186,9 +187,15 @@ def run_locked(
         print_problem(f"Cannot stage test inputs. {error}")
         return 1
 
+    decision = capacity.Preflight(None, planned.targets)
+    if scenarios and planned.targets and not inputs.problems:
+        decision = capacity.preflight(
+            planned.targets, measure=measure_capacity
+        )
+
     cases = defaultdict(dict)
     if scenarios:
-        for target in planned.targets:
+        for target in decision.ready:
             cases[target.path][target.case] = target
 
     with ExitStack() as pending:
@@ -208,10 +215,23 @@ def run_locked(
 
     tree = build_tree(results)
     inputs.check_final(tree, progress)
+    user_skips = tuple(
+        f"{item.target.path} {item.target.case}\n{item.message}"
+        for item in decision.skipped
+    )
+    if decision.incomplete:
+        tree.status = "INCOMPLETE"
+        if decision.stopped:
+            tree.messages.append("Stopped before running scenarios.")
+            tree.messages.extend(decision.diagnostics)
     return report_run(
         directories, tree, progress, inputs, successful,
-        scenarios=scenarios, blocked=blocked,
+        scenarios=scenarios, blocked=blocked, user_skips=user_skips,
     )
+
+
+def measure_capacity():
+    return capacity.probe(REPORT.parent, history.HISTORY)
 
 
 def report_run(
@@ -219,6 +239,7 @@ def report_run(
     blocked, user_skips=(),
 ):
     user_skips = tuple(user_skips)
+    progress.summary.skipped_by_user = len(user_skips)
     status = tree.summary()
     none_executed = not progress.summary.total and not user_skips
     empty = none_executed and status == "NO TESTS"
@@ -261,7 +282,7 @@ def run_outcome(tree, successful, inputs, user_skips):
     if inputs.problems or user_skips:
         return "INCOMPLETE"
     status = tree.summary()
-    if status in ("ERROR", "NO TESTS"):
+    if status in ("ERROR", "NO TESTS", "INCOMPLETE"):
         return status
     if not successful or status in UNSUCCESSFUL:
         return "FAIL"
@@ -310,7 +331,10 @@ def load_project(
     suites = {}
     total = 0
     scenario_targets = planned.targets if scenarios else None
-    paths = dict.fromkeys(target.path for target in planned.targets)
+    if scenarios:
+        paths = cases.keys()
+    else:
+        paths = dict.fromkeys(t.path for t in planned.targets)
     for path in paths:
         result = ResultItem(label=path.name)
         results[path] = result
@@ -321,9 +345,11 @@ def load_project(
             register = partial(
                 pending.callback, release_module, path, result
             )
+            admitted = cases[path].keys() if scenarios else None
             suite = load_suite(
                 path,
                 scenario_targets=scenario_targets,
+                admitted_cases=admitted,
                 on_abandon=register,
             )
             total += suite.countTestCases()

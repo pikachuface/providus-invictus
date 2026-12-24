@@ -202,6 +202,8 @@ class LiveDisplay:
             "Errors": results.errors,
             "Skipped": results.skipped,
         }
+        if results.skipped_by_user:
+            summary["Skipped by user"] = results.skipped_by_user
         if results.expected_failures:
             summary["Expected failures"] = results.expected_failures
         if results.outside_errors:

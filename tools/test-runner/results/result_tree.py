@@ -8,6 +8,7 @@ from discovery.paths import TESTS
 #   parent directory in both reports.
 
 UNSUCCESSFUL = (
+    "INCOMPLETE",
     "ERROR",
     "FAIL",
     "UNEXPECTED SUCCESS",

@@ -2,6 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from discovery import suites
@@ -154,3 +155,66 @@ def setUpModule():
 
         self.assertEqual(0, empty.countTestCases())
         self.assertFalse(self.fixture("empty").exists())
+
+    def test_partial_selection_never_bypasses_suite_guards(self):
+        """Keep custom suites intact or reject before running cases"""
+        source = FIXTURE_TEST + """
+    def test_large(self):
+        pass
+
+class Gate(unittest.TestSuite):
+    def run(self, result, debug=False):
+        raise RuntimeError("prerequisite missing")
+
+def guarded(tests):
+    tests.run = Gate().run
+    return tests
+
+def load_tests(loader, tests, pattern):
+    return """
+        small = "FixtureTests.test_fixture"
+        large = "FixtureTests.test_large"
+        wrappers = {
+            "outer": "Gate(tests)",
+            "nested": "unittest.TestSuite([Gate(tests)])",
+            "instance": "guarded(tests)",
+            "inside": "unittest.TestSuite([guarded(tests)])",
+        }
+        for name, wrapper in wrappers.items():
+            with self.subTest(wrapper=wrapper):
+                path = Path(f"{self.root.name}_{name}.py")
+                targets = [
+                    SimpleNamespace(path=path, case=small),
+                    SimpleNamespace(path=path, case=large),
+                ]
+                pending = []
+                options = {
+                    "scenario_targets": targets,
+                    "on_abandon": pending.append,
+                }
+
+                with self.assertRaisesRegex(
+                    ValueError, "custom suite"
+                ):
+                    self.load(
+                        name, source + wrapper,
+                        admitted_cases={small}, **options,
+                    )
+                self.assertEqual([], pending)
+                self.assertFalse(self.fixture(name).exists())
+
+                sys.modules.pop(path.stem)
+                suite = self.load(
+                    name, source + wrapper,
+                    admitted_cases={small, large}, **options,
+                )
+                abandon, = pending
+                self.addCleanup(abandon)
+                result = unittest.TestResult()
+                with self.assertRaisesRegex(
+                    RuntimeError, "prerequisite missing"
+                ):
+                    suite.run(result)
+                self.assertEqual(0, result.testsRun)
+                abandon()
+                self.assertFalse(self.fixture(name).exists())

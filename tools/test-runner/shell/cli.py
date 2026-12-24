@@ -28,9 +28,10 @@ DISCOVERY = (
     f"Component runs exclude {SELF_TESTS.as_posix()}/ and "
     f"{SCENARIOS.as_posix()}/ even when selected directly. "
     "Mixing component and scenario directories is invalid. "
-    "Check manifest.json in each "
-    "selected test folder before importing tests. "
-    f"Component and scenario runs write {REPORT.as_posix()}."
+    "Check manifest.json in each selected folder before importing "
+    "tests. Component and scenario runs cache the latest report at "
+    f"{REPORT.as_posix()} and archive results in "
+    ".local/test-results/<id>/."
 )
 MODES = {
     "--verify": "Check all manifests without importing tests.",
@@ -41,6 +42,9 @@ MODES = {
 MODE_RULE = (
     "Use --scenarios alone to run all scenarios. "
     "Select local directories without symlinks or '..'. "
+    "The runner checks available RAM and storage before running "
+    "scenarios. Non-interactive runs stop on shortages. "
+    "Choosing to skip affected scenarios marks the run INCOMPLETE. "
     "Use --verify, --self-test and --mock-test alone. "
     "Verification covers components, runner "
     "self-tests and scenarios without checking host resources. "
@@ -60,7 +64,8 @@ USAGE = " | ".join([
 ])
 EXIT_STATUS = (
     "Success and previews exit with status 0. "
-    "Failed checks and selections with no tests exit with status 1. "
+    "Failed checks, empty selections and INCOMPLETE runs exit "
+    "with status 1. "
     "Invalid arguments exit with status 2."
 )
 

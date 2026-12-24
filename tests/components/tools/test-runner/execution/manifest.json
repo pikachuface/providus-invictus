@@ -1,5 +1,11 @@
 {
   "files": {
+    "test_capacity.py": {
+      "inputs": [
+        "tools/test-runner/execution/capacity.py",
+        "tools/test-runner/execution/linux_capacity.py"
+      ]
+    },
     "test_locks.py": {
       "inputs": [
         "tools/test-runner/execution/locks.py"

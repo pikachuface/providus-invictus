@@ -24,16 +24,19 @@ instead. Overlapping directories run each test once.
 Skip folders named __pycache__, expected, simulation. Component runs
 exclude tests/components/tools/test\-runner/ and tests/scenarios/ even
 when selected directly. Mixing component and scenario directories is
-invalid. Check manifest.json in each selected test folder before
-importing tests. Component and scenario runs write
-\&.cache/test\-runner/overview.md.
+invalid. Check manifest.json in each selected folder before importing
+tests. Component and scenario runs cache the latest report at
+\&.cache/test\-runner/overview.md and archive results in
+\&.local/test\-results/<id>/.
 .SH OPTIONS
 Use \-\-scenarios alone to run all scenarios. Select local directories
-without symlinks or '..'. Use \-\-verify, \-\-self\-test and
-\-\-mock\-test alone. Verification covers components, runner
-self\-tests and scenarios without checking host resources.
-Verification, self\-tests and previews preserve the project report.
-Simulated failures are part of the preview.
+without symlinks or '..'. The runner checks available RAM and storage
+before running scenarios. Non\-interactive runs stop on shortages.
+Choosing to skip affected scenarios marks the run INCOMPLETE. Use
+\-\-verify, \-\-self\-test and \-\-mock\-test alone. Verification
+covers components, runner self\-tests and scenarios without checking
+host resources. Verification, self\-tests and previews preserve the
+project report. Simulated failures are part of the preview.
 .TP
 .B \-\-verify
 Check all manifests without importing tests.
@@ -50,6 +53,6 @@ Preview synthetic results only.
 .B \-h, \-\-help
 Show this help and exit.
 .SH EXIT STATUS
-Success and previews exit with status 0. Failed checks and selections
-with no tests exit with status 1. Invalid arguments exit with status
-2.
+Success and previews exit with status 0. Failed checks, empty
+selections and INCOMPLETE runs exit with status 1. Invalid arguments
+exit with status 2.

@@ -71,8 +71,35 @@ class LauncherTests(unittest.TestCase):
             dst=self.runner,
         )
 
+        # No synthetic CLI depends on the workstation's capacity.
+        self.simulate_capacity()
         self.report = self.project / ".cache/test-runner/overview.md"
         self.write(SELF_TESTS / "test_self.py", IMPORT_TRAP)
+
+    def simulate_capacity(self, *readings, answer=None):
+        probe = Path("execution/linux_capacity.py")
+        original = REPOSITORY / "tools/test-runner" / probe
+        source = original.read_text(encoding="utf-8")
+        readings = readings or ((1024, 1024, 16),)
+        source += f"\nreadings = {readings!r}\n"
+        source += """
+samples = iter(readings)
+
+def probe(scratch, results):
+    assert Path(scratch) == Path(".cache/test-runner")
+    assert Path(results) == Path(".local/test-results")
+    return Capacity(*next(samples, readings[-1]))
+"""
+        if answer is not None:
+            source += f"""
+import sys
+from io import StringIO
+
+sys.stdin = StringIO({answer!r})
+sys.stdin.isatty = lambda: True
+sys.stderr.isatty = lambda: True
+"""
+        self.write_file(self.runner / probe, source)
 
     def write(self, name, source):
         relative = Path(name)
@@ -924,6 +951,9 @@ Path("test-cache").write_text(sys.pycache_prefix)
         self.assertIn("Absent", report)
         self.assertIn("test_ready.py  PASS", run.stdout)
         self.assertIn("Start synthetic lab  ERROR", run.stdout)
+        data = self.capacity_history()
+        self.assertEqual("ERROR", data["outcome"])
+        self.assertEqual([], data["user_skips"])
 
     def test_skipped_scenario_module_is_an_error(self):
         """Skipped module - A passing sibling cannot hide it"""
@@ -2083,3 +2113,245 @@ cache.symlink_to(archive.resolve())
         self.assertEqual(0o600, self.report.stat().st_mode & 0o777)
         mode = self.report.parent.stat().st_mode
         self.assertEqual(0o755, mode & 0o777)
+
+    def test_capacity_stops_before_import_without_confirmation(self):
+        """Non-interactive shortage - Preserve the full selection"""
+        self.simulate_capacity((511, 20, 1))
+        path = LAB_SCENARIOS / "test_large.py"
+        self.write_scenario(
+            path, IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn("INCOMPLETE", run.stdout)
+        self.assertIn("non-interactive", run.stderr)
+        expected = "required 512 MiB, available 511 MiB"
+        self.assertIn(expected, run.stderr)
+        data = self.capacity_history()
+        self.assertEqual("INCOMPLETE", data["outcome"])
+        self.assertEqual([], data["user_skips"])
+        self.assertEqual(str(path), data["planned"][0]["path"])
+
+    def capacity_history(self):
+        history = self.project / ".local/test-results"
+        directory, = history.iterdir()
+        report = directory / "overview.md"
+        saved = report.read_bytes()
+        self.assertEqual(self.report.read_bytes(), saved)
+        return json.loads((directory / "results.json").read_bytes())
+
+    def test_capacity_keeps_loader_order_and_cleanup(self):
+        """Partial selection - Keep loader order and module cleanup"""
+        self.simulate_capacity((128, 40, 1), answer="skip\n")
+        path = LAB_SCENARIOS / "test_partial.py"
+        self.write_file(path, """\
+from pathlib import Path
+import unittest
+
+def note(event):
+    with Path("events").open("a") as stream:
+        print(event, file=stream)
+
+unittest.addModuleCleanup(note, "cleanup")
+
+def setUpModule():
+    note("setup")
+
+def tearDownModule():
+    note("teardown")
+
+class Lab(unittest.TestCase):
+    def test_a(self):
+        note(self.marker)
+
+    def test_b(self):
+        note("must not run")
+
+    def test_c(self):
+        note("first")
+
+def load_tests(loader, tests, pattern):
+    last = Lab("test_a")
+    last.marker = "last"
+    order = [Lab("test_c"), Lab("test_b"), last]
+    return unittest.TestSuite([unittest.TestSuite(order)])
+""")
+        self.declare(path, {
+            "memory_mib": 128,
+            "cases": {
+                "Lab.test_a": {},
+                "Lab.test_b": {"memory_mib": 129, "storage_mib": 41},
+                "Lab.test_c": {},
+            },
+        })
+        other = LAB_SCENARIOS / "test_unfit.py"
+        self.write_scenario(
+            other, IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertEqual(
+            ["setup", "first", "last", "teardown", "cleanup"],
+            (self.project / "events").read_text().splitlines(),
+        )
+        self.assertIn("2/2", run.stderr)
+        self.assertRegex(run.stderr, r"Skipped by user: +2")
+        self.assertRegex(run.stderr, r"Total: +2")
+        data = self.capacity_history()
+        self.assertEqual("INCOMPLETE", data["outcome"])
+        self.assertEqual(4, len(data["planned"]))
+        self.assertEqual([], data["input_changes"])
+        first, second = data["user_skips"]
+        self.assertIn(f"{path} Lab.test_b", first)
+        self.assertIn(f"{other} GuardedTests.test_start", second)
+        for text in (
+            run.stdout,
+            self.report.read_text(),
+            "\n".join(data["user_skips"]),
+        ):
+            text = " ".join(text.split())
+            self.assertEqual(2, text.count("SKIPPED BY USER"))
+            self.assertIn("Lab.test_b", text)
+            self.assertIn("GuardedTests.test_start", text)
+            self.assertIn("required 129 MiB, available 128 MiB", text)
+            self.assertIn("required 41 MiB, available 40 MiB", text)
+            self.assertIn("required 512 MiB, available 128 MiB", text)
+
+    def test_capacity_rejects_loader_omission_even_when_skipped(self):
+        """Broken loader - Validate all cases and release imports"""
+        self.simulate_capacity((128, 40, 1), answer="skip\n")
+        path = LAB_SCENARIOS / "test_loader.py"
+        self.write_file(path, """\
+from pathlib import Path
+import unittest
+
+unittest.addModuleCleanup(Path("cleaned").touch)
+
+class Lab(unittest.TestCase):
+    def test_a(self):
+        Path("ran").touch()
+
+    def test_b(self):
+        pass
+
+def load_tests(loader, tests, pattern):
+    return unittest.TestSuite([Lab("test_a")])
+""")
+        self.declare(path, {
+            "memory_mib": 128,
+            "cases": {
+                "Lab.test_a": {},
+                "Lab.test_b": {"memory_mib": 129},
+            },
+        })
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("declared scenario missing", run.stderr)
+        self.assertTrue((self.project / "cleaned").exists())
+        self.assertFalse((self.project / "ran").exists())
+        self.assertIn("ERROR", self.report.read_text())
+        data = self.capacity_history()
+        self.assertEqual("INCOMPLETE", data["outcome"])
+
+    def test_capacity_all_skipped_keeps_history(self):
+        """All skipped - Never turn the run into an empty selection"""
+        self.simulate_capacity((100, 8, 1), answer="skip\n")
+        path = LAB_SCENARIOS / "test_large.py"
+        self.write_scenario(
+            path, IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        for text in (run.stdout, self.report.read_text()):
+            self.assertIn("INCOMPLETE", text)
+            self.assertIn("SKIPPED BY USER", text)
+            self.assertNotIn("NO TESTS", text)
+        data = self.capacity_history()
+        self.assertEqual("INCOMPLETE", data["outcome"])
+        skip, = data["user_skips"]
+        self.assertIn("required 512 MiB, available 100 MiB", skip)
+        self.assertRegex(run.stderr, r"Skipped by user: +1")
+        self.assertRegex(run.stderr, r"Total: +0")
+
+    def test_capacity_recheck_runs_only_after_recovery(self):
+        """Recheck - No stale skips after increasing free space"""
+        self.simulate_capacity(
+            (512, 3, 1), (512, 4, 1), answer="recheck\n"
+        )
+        path = LAB_SCENARIOS / "test_disk.py"
+        self.write_file(path, GUARDED_TEST)
+        self.declare(path, {
+            "memory_mib": 512,
+            "storage_mib": 4,
+            "cases": {"GuardedTests.test_start": {}},
+        })
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertIn("required 4 MiB, available 3 MiB", run.stderr)
+        self.assertTrue((self.project / "started").exists())
+        data = self.capacity_history()
+        self.assertEqual("PASS", data["outcome"])
+        self.assertEqual([], data["user_skips"])
+
+    def test_capacity_result_disk_shortage_blocks_skipping(self):
+        """Report space - A case skip cannot unblock publication"""
+        self.simulate_capacity((100, 5, 0), answer="skip\nstop\n")
+        path = LAB_SCENARIOS / "test_large.py"
+        self.write_scenario(
+            path, IMPORT_MARKER + GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn("RESULTS DISK SPACE", run.stderr)
+        self.assertIn("required 1 MiB, available 0 MiB", run.stderr)
+        data = self.capacity_history()
+        self.assertEqual("INCOMPLETE", data["outcome"])
+        self.assertEqual([], data["user_skips"])
+
+    def test_capacity_still_checks_inputs_of_skipped_cases(self):
+        """Full plan - A skipped case retains its input hashes"""
+        self.simulate_capacity((128, 40, 1), answer="skip\n")
+        path = LAB_SCENARIOS / "test_small.py"
+        self.write_file(path, GUARDED_TEST + """
+        Path("tools/data.txt").write_text("changed")
+""")
+        self.declare(path, {
+            "memory_mib": 128,
+            "cases": {"GuardedTests.test_start": {}},
+        })
+        other = LAB_SCENARIOS / "test_large.py"
+        self.write_file(other, IMPORT_MARKER + GUARDED_TEST)
+        self.write_file("tools/data.txt", "original")
+        self.declare(other, {
+            "inputs": ["tools/data.txt"],
+            "memory_mib": 512,
+            "cases": {"GuardedTests.test_start": {}},
+        })
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertTrue((self.project / "started").exists())
+        self.assertFalse((self.project / "imported").exists())
+        data = self.capacity_history()
+        self.assertEqual("INCOMPLETE", data["outcome"])
+        expected = [
+            "CHANGED tools/data.txt",
+            f"  Affected: {other}::GuardedTests.test_start",
+        ]
+        self.assertEqual(expected, data["input_changes"])
+        skipped, = data["user_skips"]
+        self.assertIn(str(other), skipped)

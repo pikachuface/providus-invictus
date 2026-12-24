@@ -76,7 +76,8 @@ def isolated_module_cleanups():
 
 
 def load_suite(
-    path: Path, *, scenario_targets=None, on_abandon=None
+    path: Path, *, scenario_targets=None, admitted_cases=None,
+    on_abandon=None,
 ) -> unittest.TestSuite:
     with isolated_module_cleanups() as stack:
         # Separate modules can share a filename across sites.
@@ -88,12 +89,38 @@ def load_suite(
         suite = collect_tests(module)
         # A rejected suite never reaches setUpModule.
         if scenario_targets is not None:
-            check_suite(path, suite, scenario_targets)
+            cases = check_suite(path, suite, scenario_targets)
+            # Validate load_tests against the full file before
+            # selecting the original instances in their loaded order.
+            if admitted_cases is not None:
+                suite = select_cases(
+                    path, suite, cases, admitted_cases
+                )
         if stack and suite.countTestCases():
             abandon = defer_module_cleanups(module, stack)
             if on_abandon is not None:
                 on_abandon(abandon)
         return suite
+
+
+def select_cases(path, suite, cases, admitted):
+    if admitted == cases.keys():
+        return suite
+    if not admitted or not admitted <= cases.keys():
+        raise ValueError(f"{path}: invalid case selection")
+    require_standard_suite(path, suite)
+    return unittest.TestSuite(
+        test for name, test in cases.items() if name in admitted
+    )
+
+
+def require_standard_suite(path, suite):
+    # Rebuilding any custom wrapper could bypass its run() checks.
+    if type(suite) is not unittest.TestSuite or "run" in vars(suite):
+        raise ValueError(f"{path}: cannot filter a custom suite")
+    for child in suite:
+        if isinstance(child, unittest.TestSuite):
+            require_standard_suite(path, child)
 
 
 def defer_module_cleanups(module, stack):

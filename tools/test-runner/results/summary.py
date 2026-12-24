@@ -10,6 +10,8 @@ class RunSummary:
     expected_failures: int = 0
     outside_errors: int = 0
     outside_skips: int = 0
+    # Declined cases never started and do not count towards total.
+    skipped_by_user: int = 0
 
     @property
     def total(self) -> int:

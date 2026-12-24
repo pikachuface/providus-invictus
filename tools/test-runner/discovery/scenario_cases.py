@@ -54,7 +54,8 @@ def loaded_cases(suite, module):
         case = type(test)
         if case.__module__ != module:
             raise ValueError(f"foreign case from {case.__module__}")
-        yield f"{case.__qualname__}.{test._testMethodName}"
+        name = f"{case.__qualname__}.{test._testMethodName}"
+        yield name, test
 
 
 def check_suite(path, suite, targets):
@@ -63,7 +64,9 @@ def check_suite(path, suite, targets):
     if not expected or None in expected:
         raise ValueError(f"{path}: no scenario declarations")
 
-    actual = loaded_cases(suite, module_name(path))
-    issues = list(differences(expected, actual))
+    actual = list(loaded_cases(suite, module_name(path)))
+    names = [name for name, test in actual]
+    issues = list(differences(expected, names))
     if issues:
         raise ValueError(f"{path}: " + "\n".join(issues))
+    return dict(actual)
