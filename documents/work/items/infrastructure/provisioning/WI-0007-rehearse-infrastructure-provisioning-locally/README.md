@@ -22,22 +22,22 @@ rehearsal][design] is a proposal. No lab has been built or run.
 
 ## What would the first run prove?
 
-On a Linux workstation, provision one isolated RouterOS VM on
-KVM with synthetic inputs. Check login through port 3, traffic
-between the virtual cables and whether repeating provisioning
-changes anything. [Acceptance checks][checks] include cleanup
-if the launcher dies.
+Start at the console of one isolated RouterOS VM on Linux KVM
+with synthetic inputs. Check login through port 3 and traffic
+between the virtual cables. A second OpenTofu plan should show
+no changes to managed resources. Check separately for unexpected
+settings and [cleanup after interruptions][checks].
 
-A pass would cover virtual switching and gateway access.
-Physical cabling, Wi-Fi, firewall rules, NAT, DHCP, DNS and
-[full recovery][recovery] remain outside this rehearsal.
+The console bypasses the [RB5009 factory recovery][recovery]
+process. Physical cabling, Wi-Fi, firewall rules, NAT, DHCP
+and DNS also remain outside this rehearsal.
 
 ## Next decision
 
-The owner can approve the [first offline change][changes] to
-separate hardware settings from network policy, or request a
-design revision. Live changes and production tests each need
-explicit approval.
+The [first proposed PR][changes] would make the factory port
+names and bridge MAC configurable, keeping the RB5009 defaults.
+The owner can approve this offline change independently of the
+lab. Live changes and production tests each need explicit approval.
 
 The owner deferred the [port 4 policy decision][observation]
 until there is lab evidence. [WI-0004][network] still owns
@@ -60,7 +60,7 @@ These are possible follow-up experiments.
    Keep private data out of CI.
 
 [design]: router-os.md
-[checks]: router-os.md#acceptance-checks
+[checks]: router-os.md#failure-and-cleanup
 [changes]: router-os.md#proposed-pull-requests
 [observation]: router-os.md#tagged-vlan-99-entering-port-4
 [network]: ../../network/WI-0004-rebuild-the-home-network/README.md
