@@ -3,7 +3,13 @@
     "test_capacity.py": {
       "inputs": [
         "tools/test-runner/execution/capacity.py",
+        "tools/test-runner/execution/guest_storage.py",
         "tools/test-runner/execution/linux_capacity.py"
+      ]
+    },
+    "test_guest_storage.py": {
+      "inputs": [
+        "tools/test-runner/execution/guest_storage.py"
       ]
     },
     "test_locks.py": {
@@ -14,6 +20,7 @@
     "test_scheduler.py": {
       "inputs": [
         "tests/components/tools/test-runner/execution/scenario_project.py",
+        "tools/test-runner/execution/guest_storage.py",
         "tools/test-runner/execution/scheduler.py"
       ]
     },

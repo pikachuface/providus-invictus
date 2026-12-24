@@ -23,6 +23,7 @@ from results.result_tree import UNSUCCESSFUL, ResultItem, build_tree
 from shell.cli import print_empty_selection, print_problem
 
 INPUTS_CHANGED = "Test inputs changed"
+DEFAULT_SSD = "/srv/magnum-opus/storage/ssd"
 
 # Purpose:
 #   Run project suites independently and publish their results
@@ -187,10 +188,18 @@ def run_locked(
         return 1
 
     decision = capacity.Preflight(None, planned.targets)
+    guest_root = None
     if scenarios and inputs.run is not None:
+        if any(target.guest_disk_mib for target in planned.targets):
+            guest_root = Path(
+                os.environ.get("MAGNUM_OPUS_LAB_SSD", DEFAULT_SSD)
+            )
         decision = capacity.preflight(
-            planned.targets, measure=measure_capacity
+            planned.targets,
+            measure=partial(measure_capacity, guest_root),
         )
+        if not any(case.guest_disk_mib for case in decision.ready):
+            guest_root = None
 
     with ExitStack() as pending:
         results, suites, total = load_project(
@@ -209,8 +218,10 @@ def run_locked(
                     planned.targets,
                     ready=decision.ready,
                     scratch=worker_scratch(inputs.run),
+                    guest_root=guest_root,
+                    run_id=run_id,
                     lease=lease,
-                    measure=measure_capacity,
+                    measure=partial(measure_capacity, guest_root),
                     stable=inputs.stable,
                     progress=progress,
                 )
@@ -262,8 +273,12 @@ def worker_scratch(run):
     return REPOSITORY / directory
 
 
-def measure_capacity():
-    return capacity.probe(REPORT.parent, history.HISTORY)
+def measure_capacity(guest_root=None):
+    if guest_root is None:
+        return capacity.probe(REPORT.parent, history.HISTORY)
+    return capacity.probe(
+        REPORT.parent, history.HISTORY, guest_root=guest_root
+    )
 
 
 def report_run(

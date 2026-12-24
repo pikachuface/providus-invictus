@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from execution import guest_storage
+
 # Leave room for other host activity between readings. This margin
 # cannot prevent another process from consuming the remaining RAM.
 HOST_HEADROOM_MIB = 256
@@ -31,6 +33,8 @@ class Capacity:
     results_mib: int
     staging_mib: int = STAGING_MIB
     inode_shortages: tuple[str, ...] = ()
+    guest_disk_mib: int = 0
+    guest_shares_scratch: bool = False
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,11 @@ class _Disk:
     free_mib: int
     free_inodes: Optional[int]
     required_inodes: int
+    read_only: bool
+
+    def writable_mib(self, free_mib):
+        # A read-only bind can share blocks with a writable path.
+        return 0 if self.read_only else free_mib
 
 
 MIB = 1024 * 1024
@@ -181,7 +190,7 @@ def _memory_mib():
     return max(0, available // MIB)
 
 
-def _filesystem(directory, required_inodes):
+def _filesystem(directory, required_inodes, *, must_exist=False):
     # History may not exist yet. Probe the directory that would
     # hold it without creating anything during preflight.
     path = Path(directory)
@@ -190,7 +199,7 @@ def _filesystem(directory, required_inodes):
             details = path.stat()
             break
         except FileNotFoundError:
-            if path == path.parent:
+            if must_exist or path == path.parent:
                 raise
             required_inodes += 1
             path = path.parent
@@ -202,21 +211,20 @@ def _filesystem(directory, required_inodes):
         raise CapacityError(f"Unknown block size for {path}.")
     free_inodes = disk.f_favail if disk.f_files else None
     free = max(0, disk.f_bavail) * disk.f_frsize
-    if disk.f_flag & os.ST_RDONLY or free_inodes == 0:
+    if free_inodes == 0:
         free = 0
     return _Disk(
-        details.st_dev, free // MIB, free_inodes, required_inodes
+        details.st_dev, free // MIB, free_inodes, required_inodes,
+        read_only=bool(disk.f_flag & os.ST_RDONLY),
     )
 
 
-def _inode_shortages(staging, history):
+def _inode_shortages(staging, history, free_inodes):
     if staging.device == history.device:
         # Reserve both sets without counting on cleanup between
         # publications. Either reading may have seen fewer inodes.
         required = staging.required_inodes + history.required_inodes
-        counts = (staging.free_inodes, history.free_inodes)
-        known = [count for count in counts if count is not None]
-        free = min(known, default=None)
+        free = free_inodes.get(staging.device)
         if free is not None and free < required:
             yield (
                 f"Shared report disk required {required} inodes, "
@@ -225,7 +233,7 @@ def _inode_shortages(staging, history):
         return
 
     for name, disk in (("Overview", staging), ("History", history)):
-        free = disk.free_inodes
+        free = free_inodes.get(disk.device)
         required = disk.required_inodes
         if free is not None and free < required:
             yield (
@@ -234,33 +242,56 @@ def _inode_shortages(staging, history):
             )
 
 
-def probe(scratch, results):
+def probe(scratch, results, *, guest_root=None) -> Capacity:
     """Measure scratch work, report staging and final publication.
 
     Pass the actual scratch and history directories. Staging uses
     the scratch filesystem. The storage budget excludes both
     report copies when those directories share a device.
+    A guest mount on the scratch device shares that budget.
     """
     try:
         memory = _memory_mib()
         staging = _filesystem(scratch, OVERVIEW_INODES)
         history = _filesystem(results, HISTORY_INODES)
+        guest = None
+        if guest_root is not None:
+            guest_storage.check_mount(guest_root)
+            guest = _filesystem(guest_root, 0, must_exist=True)
     except (OSError, ValueError) as error:
         raise CapacityError(str(error)) from error
 
-    staging_free = staging.free_mib
-    results_free = history.free_mib
-    if staging.device == history.device:
-        staging_free = min(staging_free, results_free)
-        results_free = max(0, staging_free - STAGING_MIB)
-        storage = results_free - RESULTS_MIB
-    else:
-        storage = staging_free - STAGING_MIB
+    # Bind mounts can expose the same free blocks at several paths.
+    # Use the tightest reading, then reserve each report once.
+    available = {}
+    free_inodes = {}
+    for disk in (staging, history, guest):
+        if disk is None:
+            continue
+        previous = available.get(disk.device, disk.free_mib)
+        available[disk.device] = min(previous, disk.free_mib)
+        if disk.free_inodes is not None:
+            previous = free_inodes.get(disk.device, disk.free_inodes)
+            free_inodes[disk.device] = min(previous, disk.free_inodes)
+
+    staging_free = available[staging.device]
+    available[staging.device] = max(0, staging_free - STAGING_MIB)
+    results_free = available[history.device]
+    available[history.device] = max(0, results_free - RESULTS_MIB)
+    guest_free = 0
+    if guest is not None:
+        guest_free = guest.writable_mib(available[guest.device])
 
     return Capacity(
         memory_mib=memory,
-        storage_mib=max(0, storage),
-        results_mib=results_free,
-        staging_mib=staging_free,
-        inode_shortages=tuple(_inode_shortages(staging, history)),
+        storage_mib=staging.writable_mib(available[staging.device]),
+        results_mib=history.writable_mib(results_free),
+        staging_mib=staging.writable_mib(staging_free),
+        inode_shortages=tuple(
+            _inode_shortages(staging, history, free_inodes)
+        ),
+        guest_disk_mib=guest_free,
+        guest_shares_scratch=(
+            guest is not None and guest.device == staging.device
+        ),
     )

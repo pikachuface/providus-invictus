@@ -34,6 +34,18 @@ class Run:
     notices: tuple[str, ...]
 
 
+def planned_case(target):
+    case = {
+        "path": str(target.path),
+        "case": target.case,
+        "memory_mib": target.memory_mib,
+        "storage_mib": target.storage_mib,
+    }
+    if target.guest_disk_mib:
+        case["guest_disk_mib"] = target.guest_disk_mib
+    return case
+
+
 def begin(targets, run_id: str, *, before=None) -> Run:
     """Snapshot the entire plan, including cases the user may skip."""
     check_run_id(run_id)
@@ -42,15 +54,7 @@ def begin(targets, run_id: str, *, before=None) -> Run:
     check_destination(destination)
 
     targets = tuple(targets)
-    planned = tuple(
-        {
-            "path": str(target.path),
-            "case": target.case,
-            "memory_mib": target.memory_mib,
-            "storage_mib": target.storage_mib,
-        }
-        for target in targets
-    )
+    planned = tuple(planned_case(target) for target in targets)
     previous_id, previous = previous_inputs(planned)
     if before is None:
         before = fingerprint(targets)

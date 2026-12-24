@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from select import PIPE_BUF
 from time import monotonic
 
 from discovery.manifests import unique_keys
@@ -103,6 +104,7 @@ class Worker:
         self.blocked_reason = "Case did not start"
         self.launch = None
         self.owns_lab = False
+        self.disks = None
         self.terminal = None
         self.interruption = None
         self.suite_error = False
@@ -123,7 +125,11 @@ class Worker:
 
     def _launch(self, repository, writer):
         declared = {
-            case: (target.memory_mib, target.storage_mib)
+            case: (
+                target.memory_mib,
+                target.storage_mib,
+                target.guest_disk_mib,
+            )
             for case, target in self.declared.items()
         }
         command = [
@@ -305,7 +311,12 @@ class Worker:
         )
 
     def permit(self, code):
-        self.process.stdin.write(code)
+        # A stalled reader must never block the scheduler or get
+        # only part of a path. Keep each decision one atomic write.
+        pipe = self.process.stdin
+        os.set_blocking(pipe.fileno(), False)
+        if len(code) > PIPE_BUF or pipe.write(code) != len(code):
+            raise OSError("Cannot send complete worker permission")
         self.deadline = monotonic() + SILENCE_SECONDS
 
     def approve_module(self):
@@ -321,10 +332,16 @@ class Worker:
         self.active = name
         self.permit(b"C")
 
-    def grant(self):
+    def grant(self, directory=None):
+        code = b"+"
+        if directory is not None:
+            path = json.dumps(str(directory)).encode("ascii")
+            code = b"D" + path + b"\n"
+            if len(code) > PIPE_BUF:
+                raise OSError(f"Guest path too long: {directory}")
+        self.permit(code)
         self.owns_lab = True
         self.launch = "granted"
-        self.permit(b"+")
 
     def report(self, progress):
         for name in self.targets:

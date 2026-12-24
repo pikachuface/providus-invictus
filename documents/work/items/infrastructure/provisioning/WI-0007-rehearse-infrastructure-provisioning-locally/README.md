@@ -10,12 +10,14 @@ same configuration and provisioning steps on real hardware.
 **Diskless KVM isolation and cleanup.** On the initial snapshot
 of [draft PR #47][isolation] (`b4d338d`), all 50 [offline lab tests]
 and all 8 [KVM scenarios][vm] passed with zero skips.
+We’re preparing [guest disk storage](#guest-disk-storage).
 The [RouterOS rehearsal][design] remains a proposal.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [What we checked](#what-we-checked)
+- [Guest disk storage](#guest-disk-storage)
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
@@ -49,9 +51,23 @@ resource addresses and 113 configured values on `main` at
 names and one bridge MAC. Comparing mocked root plans caught
 a deliberately omitted argument that the native tests missed.
 
+## Guest disk storage
+
+The owner agreed to keep KVM disks under `/srv`. The proposed
+[SSD layout][storage] separates reusable images from disposable
+guest disks so cleanup can leave the images intact.
+
+An explicit mount takes extra setup. If it’s missing, the
+runner must stop before writing guest disks to the underlying
+filesystem. A bind mount can share space with the checkout.
+Counting that space twice could let a run fill the disk.
+
+This change covers the runner and synthetic checks only.
+Host setup, image acquisition and booting CHR remain separate.
+
 ## Next decision
 
-**Both proposed PRs await owner approval.** The next decision
+**Both RouterOS PRs await owner approval.** The next decision
 covers the [CHR console handoff][handoff], target checks, imports
 and cleanup after interrupting the provider during apply.
 
@@ -92,6 +108,8 @@ whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
 [design]: router-os.md
+[storage]:
+../../../../../knowledge/guides/development/test-runner.md#guest-disks
 [handoff]: router-os.md#hand-over-to-opentofu
 [packets]: router-os.md#acceptance-checks
 [recovery]:

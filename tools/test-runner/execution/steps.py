@@ -1,5 +1,7 @@
 import unittest
 from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from typing import Optional
 
 
 class Scenario(unittest.TestCase):
@@ -18,9 +20,10 @@ class Scenario(unittest.TestCase):
         if getattr(reporter, "scenarios_enabled", False) is not True:
             self.skipTest("Run with --scenarios to enable this test")
 
-    def before_boot(self) -> None:
+    def before_boot(self) -> Optional[Path]:
+        """Return the private disk directory for disk launches."""
         self.require_scenarios()
-        self._reporter.before_boot()
+        return self._reporter.before_boot()
 
     def disposed(self) -> None:
         self._reporter.disposed()
