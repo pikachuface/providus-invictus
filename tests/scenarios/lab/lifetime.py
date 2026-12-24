@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 from contextlib import ExitStack
 from pathlib import Path
 from select import PIPE_BUF, select
@@ -62,8 +63,20 @@ class Child:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ):
+        # -B still reads bytecode. Keep the runner's fresh cache
+        # even though each child starts in / with an empty
+        # environment.
+        if not sys.pycache_prefix:
+            raise RuntimeError("Missing test runner cache prefix")
+        cache = Path(sys.pycache_prefix).absolute()
         self.process = subprocess.Popen(
-            ["/usr/bin/python3", "-ISB", "-c", source, *args],
+            [
+                "/usr/bin/python3",
+                "-ISB",
+                "-X", f"pycache_prefix={cache}",
+                "-c", source,
+                *args,
+            ],
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
