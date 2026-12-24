@@ -73,20 +73,20 @@ keeps its original setting even if a test fails.
 
 ### Select scenario directories
 
-Put **`--scenarios` first**. A scenario run replaces the project
-report and can start [KVM guests][lab]. **Without a directory**
+Put **`--scenarios` first**. A scenario run can start [KVM
+guests][lab] and replace the project report. **Without a directory**
 it selects all three directories, including RouterOS CHR first
 boot and console login. For any run that includes CHR,
 [prepare the image][image] on the [dedicated SSD mount](#guest-disks)
-first. The runner downloads nothing.
+first. The runner downloads nothing. Check the [lab’s memory,
+disk and time limits][limits] too.
 
 To narrow the selection, pass one or more directories under
 [`tests/scenarios/`][scenarios]. Overlapping paths run each
 test once.
 
-**Diskless KVM only** runs eight isolation and cleanup cases.
-You need 512 MiB of RAM and 8 MiB of scratch space per case,
-with no guest disk or image.
+**Diskless KVM only** runs eight isolation and cleanup cases
+without a guest disk or image.
 
 ```sh
 ./bin/run-tests --scenarios tests/scenarios/tools/lab
@@ -101,8 +101,8 @@ with no guest disk or image.
 ```
 
 **CHR console only** runs two [read-only checks][console].
-One proves login. The other identifies all nine interfaces
-and checks which one the initial DHCP client uses.
+One proves login. The other matches nine roles to Ethernet
+interfaces and checks which one the initial DHCP client uses.
 
 ```sh
 ./bin/run-tests --scenarios \
@@ -117,14 +117,6 @@ This runs all four CHR cases without the diskless suite.
   tests/scenarios/infrastructure/network/router-os \
   tests/scenarios/infrastructure/network/router-os-console
 ```
-
-The [scheduler](#which-scenarios-can-overlap) budgets each CHR
-file separately. Each requests **768 MiB of RAM, 8 MiB of
-scratch space and 256 MiB for guest disks**. For the second
-boot in each file to fit, [leave at least 384 MiB free][lab-space]
-on a separate guest filesystem after placing the image.
-The supervisor allows **10 seconds per first boot case** and
-**40 seconds per console case**.
 
 Missing prerequisites and skips during scenario execution
 count as `ERROR` and give exit status `1`.
@@ -271,13 +263,15 @@ or no waiting file fits even when idle.
 
 ### Ctrl+C
 
-Press **Ctrl+C** to block new launches. The [scheduler] gives
-running workers up to **25 seconds** to finish cleanup before
-it terminates any stuck workers. It waits up to **60 seconds**
-instead if an **active case holds a granted guest disk**.
-A disk request from another case in the same file doesn’t
-extend the wait.
+**Ctrl+C** blocks new launches without cancelling an active
+guest. Its check can still finish. The [scheduler] gives running
+workers up to **25 seconds** to clean up before terminating any
+stuck workers. It waits up to **60 seconds** instead if an
+**active case holds a granted guest disk**. A disk request from
+another case in the same file doesn’t extend the wait.
 
+**Read the terminal output.** Interrupting the scheduler saves
+no report. Any cached report belongs to an earlier run.
 Check [pending markers](#check-a-pending-launch) before retrying.
 
 ## Verify manifests
@@ -564,8 +558,15 @@ A single `.pending` marker blocks all further scenario runs,
 including those from other worktrees sharing that home. The
 runner never clears a marker based on its age or a missing PID.
 
-1. Keep the marker. Match its run ID and case to the original
-   run. Check whether that run is still active.
+If CHR dies during the first of two console cases, expect one
+disk and **two markers** even though the second case never ran.
+The error names one marker at a time.
+
+**If anything is uncertain, leave everything in place.**
+Never switch `HOME` to bypass the check.
+
+1. Match the named marker’s run ID and case to the original
+   run. Confirm that run has stopped.
 2. Account for the worker and its children. Confirm that nothing
    launched or verify [lab cleanup][cleanup] for that run.
    For [guest disks](#guest-disks), check `runs/<run-id>/` on
@@ -573,11 +574,14 @@ runner never clears a marker based on its age or a missing PID.
    you the run ID but no mount path. If you used an override,
    use the path you saved before launch. Never infer the mount
    from a new shell.
-3. Once the run has stopped and you have that evidence, remove
-   **only the unchanged marker named in the error**.
-   If ownership or cleanup is uncertain, leave the marker and
-   any remaining files in place for investigation.
-   Never switch `HOME` to bypass the check.
+3. If the run directory remains, verify that you own it and it
+   contains only this run’s disposable disks. On the host, run
+   `lsof -t` on each disk. It must print nothing. Don’t use
+   `fuser` here. It misses a guest inside the lab’s sandbox.
+   Then remove only those disks and that run’s empty directory.
+4. Remove **only the unchanged marker named in the error**.
+   Retry the command. If it names another marker, repeat these
+   checks for that marker.
 
 This protects against **runner process failure**. The operating
 system releases the process locks when the runner dies. An
@@ -717,7 +721,7 @@ match the command definitions.
 [launcher]: ../../../../bin/run-tests
 [select]: #select-scenario-directories
 [lab]: ../../../../tools/lab/README.md
-[lab-space]: ../../../../tools/lab/README.md#choose-a-check
+[limits]: ../../../../tools/lab/README.md#choose-a-check
 [boot]: ../../../../tools/lab/README.md#read-the-evidence
 [console]: ../../../../tools/lab/README.md#check-the-chr-console
 [image]: ../../../../tools/lab/README.md#prepare-the-chr-image
