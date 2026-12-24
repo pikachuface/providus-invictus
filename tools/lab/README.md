@@ -2,7 +2,7 @@
 
 Check the virtual cables and guest cleanup with a diskless VM,
 or boot MikroTik Cloud Hosted Router (CHR) to check its login
-prompt or identify its interfaces.
+prompt or verify its Ethernet interfaces.
 
 **Use trusted code and synthetic data only.** The sandbox shares
 the workstation kernel. Keep private data and live networks out
@@ -79,6 +79,11 @@ extra space for filesystem overhead. The first 128 MiB disk
 remains while the runner checks for the full 256 MiB free
 before the second boot. If the filesystem also holds scratch
 files or reports, [include their space too][resources].
+
+The [supervisor] allows **10 seconds per diskless or first boot
+launch** and **40 seconds per console launch**. In the three
+diskless cases that kill the relay, the second launch gets
+its own time limit.
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -196,9 +201,8 @@ A blocked step leaves its behaviour unverified.
 
 ### Check the CHR console
 
-Both cases use a private serial console on fresh,
-verified copies of the image. The [supervisor] allows 40 seconds
-per console case. Diskless and first boot cases keep 10 seconds.
+Both cases use a private serial console on fresh, verified copies
+of the image.
 
 **Only skip the password change on this isolated, disposable
 guest. Never do this on a real network.** After the same version
@@ -212,10 +216,11 @@ terminal detection and set the width to 250 columns.
   run-specific marker and print it with `:put`. Echoing the
   command cannot produce the complete marker. The first case
   kills the launcher relay here.
-- **`identified`** requires a fresh login and an exact match for
-  [all nine roles][roles] by MAC address. Only ports 2, 3 and 4
-  have TAPs. The second case requests a normal stop after the
-  initial DHCP client also matches the observed WAN interface.
+- **`identified`** requires a fresh login. A pass proves that
+  [all nine roles][roles] match factory Ethernet interfaces by
+  MAC address, but the report doesn’t list the names. Only ports
+  2, 3 and 4 have TAPs. The second case requests a normal stop
+  after the initial DHCP client matches the observed WAN interface.
 
 Both cases require confirmed disposal. These checks make no
 RouterOS configuration changes. They cannot prove network access,
@@ -223,25 +228,39 @@ forwarding, OpenTofu provisioning or physical router recovery.
 
 ### Read a failure report
 
-Every guest uses the same protocol. Check `disposal` to see
-whether cleanup succeeded even when the test failed. Reports
+Check `disposal` first. It tells you whether the guest is gone.
+A failed check can still have confirmed disposal. Reports
 contain no console text, run marker or MAC addresses.
 
-- **Nothing started.** `disposal='not started'` means this case
-  launched no guest. Read `error` for the cause. A missing image
-  can give `error="FileNotFoundError: ..."`. If the image is missing
+- **`disposal='not started'`** means this case launched no guest.
+  Read `error` for the cause. A missing image can give
+  `error="FileNotFoundError: ..."`. If the image is missing
   or invalid, [check its path and checksum][prepare].
-- **Refused proof.** CHR answered, but the worker rejected the
-  login or interface proof. Cleanup succeeded. For example, the
-  interface check can report `Expected identified and stop.
-  last=verified, reason=console failed, disposal=confirmed`.
-- **Lost console.** On first boot and in both console cases,
-  look for `Result(...)` with `disposal='unconfirmed'`. This
-  happens if CHR exits, closes its serial output or exceeds the
-  output limit before the [worker sees the stop](#trace-cleanup).
-  A broken lab protocol also leaves disposal unconfirmed.
-  The runner keeps the `.pending` marker. [Check the pending
-  launch][pending] before retrying.
+- **`disposal=confirmed`** means the lab stopped and reaped any
+  guest it started. For a failed console check, compare `last` and
+  `reason` with the pair after `Expected`.
+
+  `Expected authenticated and launcher lost. last=verified,
+  reason=launcher lost, disposal=confirmed`
+
+  `last=verified` means the wiring passed, but the requested
+  login or interface match remains unproved.
+
+  - Here `reason=launcher lost` matches, but the relay died too
+    early. The test expects to lose it **after login**.
+  - `reason=deadline` means the [launch time limit][limits] ran out.
+  - `reason=console failed` means CHR answered, but the worker
+    rejected the login or interface match. The report can’t tell
+    you which reply was wrong. See the [expected replies][replies].
+- **`disposal='unconfirmed'`** in `Result(...)` can mean CHR
+  exited, closed its serial output or exceeded the output limit
+  before the [worker saw the stop](#trace-cleanup). It can also
+  mean the lab protocol broke or the worker failed to shut down
+  cleanly after `console failed`. The runner keeps the marker.
+
+The runner removes guest disks only after the guest is gone.
+If you see **`Scenario cleanup unconfirmed`**, [check the pending
+launch][pending] even with `disposal=confirmed`.
 
 ## Trace cleanup
 
@@ -289,7 +308,7 @@ host directories.
 
 If you [press Ctrl+C in the test runner][drain], allow time
 for the supervisor to return cleanup evidence. The longer
-wait covers the console supervisor’s 40 seconds plus 10 seconds
+wait covers the [console launch limit][limits] plus 10 seconds
 for [startup and cleanup][lifetime].
 
 If the lab runner catches an interruption, it closes the relay’s
@@ -300,8 +319,7 @@ See the [interruption tests][interruptions].
 The controller calls `disposed()` after confirming cleanup or
 that nothing launched, even if the test failed. The scheduler
 still waits for the test worker’s results and confirmed exit
-before removing guest disks and clearing markers. If a marker
-remains, [check the pending launch][pending] before retrying.
+before removing guest disks and clearing markers.
 Account for the test worker, relay, supervisor, sandbox worker,
 QEMU guest, TAP handles, network namespaces and any remaining
 disks. A stopped runner alone cannot confirm disposal.
@@ -335,6 +353,9 @@ scenarios to check the actual runtime.
 [boot]:
   ../../tests/scenarios/infrastructure/network/router-os/test_boot.py
 [prepare]: #prepare-the-chr-image
+[limits]: #choose-a-check
+[replies]:
+  ../../tests/components/tools/lab/adapters/test_chr_console.py
 [console]: https://manual.mikrotik.com/docs/management-tools/console/
 [login]: adapters/chr_console.py
 [roles]: models/chr_interfaces.py
