@@ -72,7 +72,7 @@ backend**. The stand-in represents a role only.
    to exactly one Ethernet interface. Require its original and
    current MACs to match the assignment and its current name to
    match its factory name. Expect `ether1` through `ether9`,
-   each exactly once. Reject extra interfaces.
+   each exactly once. Reject extra Ethernet interfaces.
 3. Require the sole [initial DHCP client][chr] to use the name
    found for `port_1_wan`. Only then report `identified`,
    request a stop through the relay and confirm disposal.
@@ -145,6 +145,9 @@ at lines 63–64. The runner skipped the bridge and routing checks.
 **Before console writes**, verify the expected fresh CHR state
 and [identify the interfaces](#identify-the-interfaces) on that
 guest. Never reuse a previous run’s mapping.
+
+The [inventory command][inventory] reads only `/interface/ethernet`.
+It won’t show you bridges, VLANs or other non-Ethernet interfaces.
 
 Derive the minimum Trusted 90 and Management 99 gateway setup
 from the same declarations as OpenTofu. Set the clock and
@@ -337,5 +340,6 @@ and need owner approval.
 [boot]: ../../../../../../tools/lab/README.md#read-the-evidence
 [console]: ../../../../../../tools/lab/README.md#check-the-chr-console
 [map]: ../../../../../../tools/lab/models/chr_interfaces.py
+[inventory]: ../../../../../../tools/lab/adapters/chr_console.py
 [identity]: #identify-the-interfaces
 [progress]: README.md#console-login-and-interface-identification
