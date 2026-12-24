@@ -18,6 +18,8 @@ from execution.worker_process import EXIT_SECONDS, Worker
 MAX_WORKERS = 4
 # Allow an in-flight lab invocation to finish its disposal deadline.
 DRAIN_SECONDS = 25
+# Closing grants cannot cancel a 40s console run plus 10s overhead.
+DISK_DRAIN_SECONDS = 60
 
 
 def groups(targets, ready, directory, guest_root, run_id):
@@ -241,9 +243,19 @@ def schedule(waiting, running, measure, lease, events, stable, view):
             collect(events, running, lease, deadline - monotonic())
 
 
+def drain_seconds(running):
+    for worker in running:
+        if worker.launch != "granted":
+            continue
+        target = worker.targets[worker.active]
+        if target.guest_disk_mib:
+            return DISK_DRAIN_SECONDS
+    return DRAIN_SECONDS
+
+
 @defer_interrupt()
 def stop(running, waiting, reason, lease, events):
-    deadline = monotonic() + DRAIN_SECONDS
+    deadline = monotonic() + drain_seconds(running)
     unresolved = any(worker.unconfirmed for worker in running)
     for worker in waiting + running:
         if unresolved and not worker.unconfirmed:
