@@ -1,0 +1,22 @@
+{
+  "files": {
+    "test_boot.py": {
+      "inputs": [
+        "tests/scenarios/tools/lab/lifetime.py",
+        "tools/lab/execution/lifetime.py",
+        "tools/lab/execution/supervisor.py",
+        "tools/lab/adapters/chr_image.py",
+        "tools/lab/adapters/sandbox.py",
+        "tools/lab/adapters/runtime.txt",
+        "tools/lab/adapters/worker.py"
+      ],
+      "memory_mib": 768,
+      "storage_mib": 8,
+      "guest_disk_mib": 256,
+      "cases": {
+        "BootTests.test_launcher_loss": {},
+        "BootTests.test_normal_shutdown": {}
+      }
+    }
+  }
+}

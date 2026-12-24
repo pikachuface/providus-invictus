@@ -5,8 +5,11 @@ import subprocess
 import sys
 import unittest
 from dataclasses import asdict
-from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryFile
+from unittest.mock import ANY, patch
 
+from tools.lab.adapters import chr_image, sandbox
 from tools.lab.execution import supervisor
 from tools.lab.execution.lifetime import read_result
 
@@ -32,6 +35,10 @@ assert sys.stdin.read() == ''
 CLOSED = """
 print('closed', flush=True)
 """
+WAIT_FOR_CANCEL = VERIFIED + """
+assert sys.stdin.readline() == 'boot\\n'
+assert sys.stdin.read() == ''
+"""
 LAUNCHER = """
 import sys
 
@@ -46,7 +53,9 @@ for line in sys.stdin:
 
 
 class SupervisorTests(unittest.TestCase):
-    def exercise(self, source, fault="", launcher=LAUNCHER):
+    def exercise(
+        self, source, fault="", launcher=LAUNCHER, **options,
+    ):
         relay = subprocess.Popen(
             [*PYTHON, launcher],
             stdin=subprocess.PIPE,
@@ -62,6 +71,7 @@ class SupervisorTests(unittest.TestCase):
                 relay.stdout.fileno(),
                 relay.stdin.fileno(),
                 fault,
+                **options,
             )
 
     def reap(self, relay):
@@ -178,6 +188,180 @@ print('ready', flush=True)
         self.assertEqual(result.last, "verified")
         self.assertEqual(result.disposal, "confirmed")
         self.assertFalse(result.cleanup_error)
+
+    def test_bad_image_never_starts_the_sandbox(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+
+        for error in (
+            FileNotFoundError("Missing CHR image"),
+            ValueError("Invalid CHR image"),
+        ):
+            with (
+                self.subTest(error=error),
+                patch.object(
+                    chr_image, "open_disk", side_effect=error
+                ),
+                patch.object(subprocess, "Popen") as launch,
+            ):
+                result = supervisor.supervise(
+                    reader, writer, chr_directory=Path("/grant")
+                )
+
+                launch.assert_not_called()
+                self.assertIn(str(error), result.error)
+                self.assertEqual(result.disposal, "not started")
+                evidence = json.dumps(asdict(result))
+                self.assertEqual(read_result(evidence), result)
+
+    def test_sandbox_gets_only_the_disk_descriptor(self):
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        with (
+            TemporaryFile() as disk,
+            patch.object(chr_image, "open_disk", return_value=disk),
+            patch.object(sandbox, "command") as command,
+            patch.object(subprocess, "Popen") as launch,
+        ):
+            descriptor = disk.fileno()
+            command.return_value = ["/usr/bin/bwrap"]
+            launch.side_effect = OSError("Uncertain launch")
+
+            result = supervisor.supervise(
+                reader, writer, chr_directory=Path("/grant")
+            )
+
+            command.assert_called_once_with(
+                ANY, "", disk_fd=descriptor
+            )
+            options = launch.call_args.kwargs
+            self.assertEqual(options["pass_fds"], (descriptor,))
+            self.assertTrue(options["close_fds"])
+            self.assertTrue(disk.closed)
+            self.assertEqual(result.disposal, "unconfirmed")
+
+    def test_only_the_child_keeps_the_granted_disk(self):
+        monitor = supervisor._monitor
+        directory = Path("/grant")
+        with (
+            TemporaryFile() as disk,
+            patch.object(chr_image, "open_disk") as open_disk,
+        ):
+            open_disk.return_value = disk
+            descriptor = disk.fileno()
+            disk.write(b"copy")
+            disk.seek(0)
+            check = f"assert os.read({descriptor}, 4) == b'copy'\n"
+
+            def observe(*args):
+                self.assertTrue(disk.closed)
+                return monitor(*args)
+
+            with patch.object(supervisor, "_monitor", observe):
+                result = self.exercise(
+                    WORKER + check + READY + CLOSED,
+                    chr_directory=directory,
+                )
+
+            open_disk.assert_called_once_with(directory)
+            self.assertEqual(result.reason, "stop")
+            self.assertEqual(result.last, "ready")
+            self.assertEqual(result.exit_code, 0)
+            self.assertEqual(result.disposal, "confirmed")
+
+    def test_chr_cancel_does_not_require_or_invent_ready(self):
+        for late in ("", "print('ready')\n"):
+            with (
+                self.subTest(late=late),
+                TemporaryFile() as disk,
+                patch.object(
+                    chr_image, "open_disk", return_value=disk
+                ),
+                patch.object(supervisor, "RUN_SECONDS", 0.5),
+            ):
+                result = self.exercise(
+                    WORKER + WAIT_FOR_CANCEL + late + CLOSED,
+                    chr_directory=Path("/grant"),
+                )
+
+                self.assertEqual(result.reason, "deadline")
+                self.assertEqual(result.last, "verified")
+                self.assertEqual(result.exit_code, 0)
+                self.assertEqual(result.disposal, "confirmed")
+                self.assertFalse(result.error)
+                evidence = json.dumps(asdict(result))
+                self.assertEqual(read_result(evidence), result)
+
+    def test_chr_loss_before_prompt_confirms_disposal_only(self):
+        result = supervisor.Result(
+            last="verified", reason="launcher lost", exit_code=0,
+        )
+        state = supervisor.Pending(event="ready", chr_boot=True)
+
+        supervisor._verify_cleanup(result, b"closed\n", state)
+        self.assertEqual(result.last, "verified")
+        self.assertEqual(result.disposal, "confirmed")
+        evidence = json.dumps(asdict(result))
+        self.assertEqual(read_result(evidence), result)
+
+    def test_chr_loss_rejects_incomplete_or_extra_evidence(self):
+        for event, output, status in (
+            ("creating", b"closed\n", 0),
+            ("verified", b"closed\n", 0),
+            ("ready", b"closed\n", 1),
+            ("ready", b"ready\n", 0),
+            ("ready", b"ready\nready\nclosed\n", 0),
+            ("ready", b"closed\nextra", 0),
+        ):
+            with self.subTest(
+                event=event, output=output, status=status
+            ):
+                result = supervisor.Result(
+                    reason="launcher lost", exit_code=status,
+                )
+                state = supervisor.Pending(event=event, chr_boot=True)
+
+                with self.assertRaises(ValueError):
+                    supervisor._verify_cleanup(result, output, state)
+                self.assertEqual(result.disposal, "unconfirmed")
+
+    def test_chr_closed_needs_cancellation_to_replace_ready(self):
+        result = supervisor.Result(last="verified", exit_code=0)
+        state = supervisor.Pending(event="ready", chr_boot=True)
+
+        with self.assertRaises(ValueError):
+            supervisor._verify_cleanup(result, b"closed\n", state)
+        self.assertEqual(result.disposal, "unconfirmed")
+
+    def test_chr_diagnostics_and_unknown_events_stay_private(self):
+        source = """
+import sys
+print("unexpected text", flush=True)
+print("diagnostic text", file=sys.stderr)
+"""
+        with (
+            TemporaryFile() as disk,
+            patch.object(chr_image, "open_disk", return_value=disk),
+        ):
+            result = self.exercise(
+                source, chr_directory=Path("/grant")
+            )
+
+        self.assertTrue(result.error)
+        self.assertNotIn("unexpected text", str(result))
+        self.assertNotIn("diagnostic text", str(result))
+        self.assertEqual(result.disposal, "unconfirmed")
+
+    def test_diskless_cancel_still_requires_pending_ready(self):
+        with patch.object(supervisor, "RUN_SECONDS", 0.5):
+            result = self.exercise(WORKER + WAIT_FOR_CANCEL + CLOSED)
+
+        self.assertEqual(result.reason, "deadline")
+        self.assertEqual(result.last, "verified")
+        self.assertEqual(result.disposal, "unconfirmed")
+        self.assertIn("ready", result.cleanup_error)
 
     def test_cancellation_finishes_only_the_pending_refusal(self):
         lost = "assert input() == 'creating'\nprint('continue')"

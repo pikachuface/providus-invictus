@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 from contextlib import ExitStack, suppress
+from functools import partial
 from pathlib import Path
 from select import PIPE_BUF, select
 from time import monotonic
@@ -28,12 +29,20 @@ SUPERVISOR = """
 import json
 import sys
 from dataclasses import asdict
+from pathlib import Path
 
-sys.path.insert(0, sys.argv[1])
+_, root, fault, *grant = sys.argv
+sys.path.insert(0, root)
 from tools.lab.execution import supervisor
 
 supervisor.reset_signals()
-result = supervisor.supervise(0, 1, sys.argv[2])
+if grant:
+    directory, = grant
+    result = supervisor.supervise(
+        0, 1, fault, chr_directory=Path(directory)
+    )
+else:
+    result = supervisor.supervise(0, 1, fault)
 print(json.dumps(asdict(result)), file=sys.stderr)
 """
 
@@ -74,7 +83,7 @@ class Child:
 
 
 def rehearse(
-    scenario, *, fault="", interrupt="", stall=False,
+    scenario, *, fault="", interrupt="", stall=False, chr_boot=False,
 ):
     scenario.require_scenarios()
     killed_relay = None
@@ -86,11 +95,13 @@ def rehearse(
         def start_relay():
             return Child(LAUNCHER, stdout=subprocess.PIPE).process
 
-        def start_supervisor(requests):
+        def start_supervisor(requests, *, chr_directory=None):
+            arguments = [str(ROOT), fault]
+            if chr_directory is not None:
+                arguments.append(str(chr_directory))
             return Child(
                 SUPERVISOR,
-                str(ROOT),
-                fault,
+                *arguments,
                 stdin=requests,
                 stdout=writer,
                 stderr=subprocess.PIPE,
@@ -125,8 +136,16 @@ def rehearse(
 
         started = monotonic()
         result = run_guarded(
-            scenario, start_relay, start_supervisor, drive
+            scenario, start_relay, start_supervisor, drive,
+            chr_boot=chr_boot,
         )
+        if chr_boot and result.last != "ready":
+            raise RuntimeError(
+                "CHR readiness failed. Login prompt unconfirmed. "
+                f"last={result.last}, reason={result.reason}, "
+                f"disposal={result.disposal}, "
+                f"exit_code={result.exit_code}"
+            )
         if interrupt and (
             killed_relay is None
             or killed_relay.returncode != -signal.SIGKILL
@@ -137,10 +156,18 @@ def rehearse(
         return result
 
 
-def run_guarded(scenario, start_relay, start_supervisor, drive):
+def run_guarded(
+    scenario, start_relay, start_supervisor, drive, *, chr_boot=False,
+):
     lifetime.require_available()
-    scenario.before_boot()
+    directory = scenario.before_boot()
     try:
+        if chr_boot:
+            if not isinstance(directory, Path):
+                raise RuntimeError("Missing CHR disk grant")
+            start_supervisor = partial(
+                start_supervisor, chr_directory=directory
+            )
         result = lifetime.run(start_relay, start_supervisor, drive)
     except BaseException:
         # A failed check can still have confirmed disposal. Preserve
