@@ -13,6 +13,10 @@ PUBLIC_CONFIG_FILES = (
 )
 
 
+class PrivateInput(ValueError):
+    """Automatic discovery must ignore this private path."""
+
+
 def check_file(path):
     if path.is_absolute() or ".." in path.parts or is_fixture(path):
         raise ValueError("expected a file in an allowed folder")
@@ -37,7 +41,8 @@ def input_file(name):
     for part in path.parts:
         hidden = part.startswith(".") and not public_config
         if hidden or part.casefold() == "secrets":
-            raise ValueError("hidden and private paths are excluded")
+            message = "hidden and private paths are excluded"
+            raise PrivateInput(message)
 
     private = {
         "credentials.json",
@@ -60,7 +65,7 @@ def input_file(name):
         or filename.endswith(suffixes)
         or ".tfstate" in filename
     ):
-        raise ValueError("private inputs are excluded")
+        raise PrivateInput("private inputs are excluded")
 
     check_file(path)
     return path

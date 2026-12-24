@@ -57,7 +57,7 @@ class LiveResults(PythonResults):
 
     def __init__(
         self, progress: Progress, *,
-        scenarios=False, cases=None, lease=None,
+        scenarios=False, cases=None, lease=None, inputs_stable=None,
     ):
         super().__init__()
         self.progress = progress
@@ -65,6 +65,7 @@ class LiveResults(PythonResults):
         self.unstarted = dict(cases or {})
         self._target = None
         self._lease = lease
+        self._inputs_stable = inputs_stable
         self._pending = None
 
     @property
@@ -80,6 +81,8 @@ class LiveResults(PythonResults):
 
         if self._target is None:
             raise RuntimeError("No active scenario target")
+        if self._inputs_stable and not self._inputs_stable():
+            raise RuntimeError("Scenario blocked by changed inputs")
         self._lease.reserve(self._target)
         self._pending = self._target
 
@@ -122,6 +125,11 @@ class LiveResults(PythonResults):
                 self.progress.finish_step(step.label, "BLOCKED")
         message = "\n".join(item.messages)
         self.progress.finish_test(item.summary(), message)
+
+        # Stopping between cases preserves class and module cleanup.
+        if not self.shouldStop and self._inputs_stable:
+            if not self._inputs_stable():
+                self.stop()
 
     def start_step(self, item):
         super().start_step(item)

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from hashlib import sha256
 from pathlib import Path
 from select import select
 from tempfile import TemporaryDirectory
@@ -1576,3 +1577,320 @@ raise Broken()
             self.assertIn("Broken", output)
             self.assertIn(r"\udcff", output)
             self.assertIn("test_project", output)
+
+    def test_input_manifest_changes_while_acquiring_locks(self):
+        """Stale plan - Reject changed declarations before import"""
+        test = LAB_SCENARIOS / "test_lab.py"
+        dependency = Path("tools/sample.txt")
+        self.write_file(dependency, "original")
+        self.write_scenario(
+            test,
+            IMPORT_MARKER + GUARDED_TEST + """
+        Path("tools/sample.txt").write_text("changed")
+        self.before_boot()
+        self.disposed()
+""",
+            "GuardedTests.test_start",
+        )
+        bad = LAB_SCENARIOS / "test_bad.name.py"
+        self.write_file(bad, IMPORT_TRAP)
+        locks = self.runner / "execution/locks.py"
+        with locks.open("a", encoding="utf-8") as source:
+            source.write("""
+import json
+
+original_hold = hold
+
+@contextmanager
+def hold(targets, run_id):
+    with original_hold(targets, run_id) as lease:
+        manifest = targets[0].path.with_name("manifest.json")
+        data = json.loads(manifest.read_text())
+        data["files"]["test_lab.py"]["inputs"] = ["tools/sample.txt"]
+        manifest.write_text(json.dumps(data))
+        yield lease
+""")
+
+        run = self.run_tests("--scenarios")
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertFalse((self.project / "started").exists())
+        actual = (self.project / dependency).read_text()
+        self.assertEqual("original", actual)
+        for output in (run.stderr, self.report.read_text()):
+            self.assertIn(str(bad), output)
+            self.assertIn("dots before the .py suffix", output)
+            self.assertIn("manifest.json", output)
+
+    def test_rediscovery_reports_new_errors_and_lost_tests(self):
+        """Shadowed package - Fail even if its test bytes survive"""
+        test = COMPONENTS / "tools/demo/test_ready.py"
+        source = """\
+import unittest
+from pathlib import Path
+
+class Demo(unittest.TestCase):
+    def test_shadow(self):
+        parent = Path(__file__).parent.parent
+        (parent / "demo.py").touch()
+        (parent / "test_new.invalid.py").touch()
+"""
+        self.write(test, source)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        for output in (run.stderr, self.report.read_text()):
+            self.assertIn(f"MISSING {test}", output)
+            self.assertIn("test_new.invalid.py", output)
+            self.assertIn("unexpected import", output)
+
+    def test_input_report_names_affected_cases_and_shared_files(self):
+        """Changed inputs - Keep results and name affected cases"""
+        test = LAB_SCENARIOS / "test_inputs.py"
+        self.write_file("tools/sample.txt", "original")
+        self.write_file(test, """\
+import unittest
+from pathlib import Path
+
+class Lab(unittest.TestCase):
+    def test_a(self):
+        Path("tools/sample.txt").write_text("changed")
+        Path(__file__).with_name("helper.py").touch()
+
+    def test_b(self):
+        raise AssertionError("Should not run")
+""")
+        self.declare(test, {
+            "memory_mib": 1,
+            "cases": {
+                "Lab.test_a": {"inputs": ["tools/sample.txt"]},
+                "Lab.test_b": {},
+            },
+        })
+        self.write_scenario(
+            LAB_SCENARIOS / "test_later.py",
+            GUARDED_TEST,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios")
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertRegex(run.stderr, r"Total: +1\n")
+        report = self.report.read_text()
+        for output in (run.stderr, run.stdout, report):
+            self.assertIn("CHANGED tools/sample.txt", output)
+            self.assertIn(f"{test}::Lab.test_a", output)
+            self.assertNotIn(f"{test}::Lab.test_b", output)
+            self.assertIn("All selected tests", output)
+        self.assertIn("Lab.test_a  PASS", run.stdout)
+        self.assertIn("Lab.test_b  BLOCKED", run.stdout)
+        self.assertIn("GuardedTests.test_start  BLOCKED", run.stdout)
+        self.assertFalse((self.project / "started").exists())
+
+    def test_input_inventory_precedes_imports(self):
+        """Input evidence - Capture original bytes before loading"""
+        test = COMPONENTS / "home/test_router.py"
+        source = """\
+from pathlib import Path
+
+runs = Path(".cache/test-runner/runs")
+lock, = runs.glob("*/inputs.lock")
+Path("saved").write_bytes(lock.read_bytes())
+""" + PASSING_TEST
+        self.write(test, source)
+
+        run = self.run_tests()
+
+        self.assertEqual(0, run.returncode, run.stderr)
+        saved = self.project / "saved"
+        files = json.loads(saved.read_bytes())
+        expected = sha256(source.encode()).hexdigest()
+        self.assertEqual(expected, files[str(test)])
+        self.assertIn(str(test.with_name("manifest.json")), files)
+        self.assertIn("tools/test-runner/execution/project.py", files)
+
+    def test_input_edit_during_import_blocks_the_next_import(self):
+        """Import drift - Never import a changed sibling"""
+        later = COMPONENTS / "home/test_z.py"
+        edit = (
+            "from pathlib import Path\n"
+            f"with Path({str(later)!r}).open('a') as source:\n"
+            "    source.write('# edited')\n"
+        )
+        self.write(COMPONENTS / "home/test_a.py", edit + PASSING_TEST)
+        self.write(later, IMPORT_MARKER + PASSING_TEST)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn(f"CHANGED {later}", run.stderr)
+        self.assertIn("CHANGED", self.report.read_text())
+
+    def test_input_edit_blocks_an_already_loaded_component(self):
+        """Dispatch drift - Never execute an outdated suite"""
+        first = COMPONENTS / "home/test_a.py"
+        second = COMPONENTS / "home/test_z.py"
+        edit = "Path('tests/components/home/helper.py').touch()"
+        imports = "from pathlib import Path\n"
+        earlier = PASSING_TEST.replace("pass", edit)
+        self.write(first, imports + earlier)
+        marker = "Path('ran').touch()"
+        later = PASSING_TEST.replace("pass", marker)
+        self.write(second, imports + later)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "ran").exists())
+        expected = "ADDED tests/components/home/helper.py"
+        self.assertIn(expected, run.stderr)
+        self.assertIn("BLOCKED", self.report.read_text())
+
+    def test_input_edit_releases_blocked_component_fixture(self):
+        """Blocked component - Release its fixture without setup"""
+        test = COMPONENTS / "home/test_ready.py"
+        source = """\
+import unittest
+from pathlib import Path
+
+fixture = Path("fixture")
+fixture.touch(exist_ok=False)
+unittest.addModuleCleanup(Path("cleaned").touch)
+unittest.addModuleCleanup(fixture.unlink)
+Path(__file__).write_text("# edited")
+
+def setUpModule():
+    Path("setup").touch()
+
+class Ready(unittest.TestCase):
+    def test_ready(self):
+        Path("ran").touch()
+"""
+        self.write(test, source)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn(f"CHANGED {test}", run.stderr)
+        self.assertIn("test_ready.py  BLOCKED", run.stdout)
+        self.assertFalse((self.project / "setup").exists())
+        self.assertFalse((self.project / "ran").exists())
+        self.assertFalse((self.project / "fixture").exists())
+        self.assertTrue((self.project / "cleaned").exists())
+
+    def test_input_edit_blocks_the_next_scenario_case(self):
+        """Case dispatch - Stop before running a stale scenario"""
+        path = LAB_SCENARIOS / "test_lab.py"
+        source = """\
+from pathlib import Path
+import unittest
+
+def tearDownModule():
+    Path("cleaned").touch()
+
+class Lab(unittest.TestCase):
+    def test_a(self):
+        Path(__file__).with_name("manifest.json").unlink()
+
+    def test_b(self):
+        Path("ran").touch()
+"""
+        self.write_file(path, source)
+        self.declare(path, {
+            "memory_mib": 1,
+            "cases": {"Lab.test_a": {}, "Lab.test_b": {}},
+        })
+
+        run = self.run_tests("--scenarios")
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "ran").exists())
+        self.assertTrue((self.project / "cleaned").exists())
+        self.assertIn("MISSING", run.stderr)
+        self.assertIn("manifest.json", self.report.read_text())
+
+    def test_input_edit_in_last_test_invalidates_the_report(self):
+        """Final check - Keep earlier failures alongside drift"""
+        self.write(COMPONENTS / "home/test_a.py", FAILING_TEST)
+        test = COMPONENTS / "home/test_z.py"
+        edit = "Path(__file__).write_bytes(b'changed')"
+        source = PASSING_TEST.replace("pass", edit)
+        self.write(test, "from pathlib import Path\n" + source)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        for text in (run.stderr, self.report.read_text()):
+            self.assertIn("Simulated gateway failure", text)
+            self.assertIn(f"CHANGED {test}", text)
+            self.assertIn("ERROR", text)
+
+    def test_input_edit_in_passing_test_fails_the_run(self):
+        """Changed inputs - A passing assertion cannot hide drift"""
+        test = COMPONENTS / "home/test_router.py"
+        edit = "Path(__file__).write_bytes(b'changed')"
+        source = PASSING_TEST.replace("pass", edit)
+        self.write(test, "from pathlib import Path\n" + source)
+
+        run = self.run_tests()
+
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("CHANGED", run.stderr)
+        self.assertIn("ERROR", self.report.read_text())
+        self.assertIn("ProjectTests.test_project  PASS", run.stdout)
+        report = self.report.read_text()
+        for output in (run.stderr, run.stdout, report):
+            self.assertIn(f"Affected: {test}", output)
+
+    def test_input_new_test_in_a_new_selected_folder_stops_run(self):
+        """New tests - Report the new path without importing it"""
+        source = """\
+from pathlib import Path
+import unittest
+
+class Change(unittest.TestCase):
+    def test_add(self):
+        folder = Path("tests/components/new")
+        folder.mkdir()
+        (folder / "test_new.py").write_text("raise RuntimeError")
+"""
+        self.write(COMPONENTS / "home/test_edit.py", source)
+
+        narrow = self.run_tests("tests/components/home")
+        self.assertEqual(0, narrow.returncode, narrow.stderr)
+        added = COMPONENTS / "new/test_new.py"
+        (self.project / added).unlink()
+        (self.project / added.parent).rmdir()
+
+        full = self.run_tests()
+        self.assertEqual(1, full.returncode, full.stderr)
+        self.assertIn(f"ADDED {added}", full.stderr)
+        self.assertIn("ADDED", self.report.read_text())
+
+    def test_input_edit_stops_boot_before_reservation(self):
+        """Launch guard - Recheck even inside a running case"""
+        dependency = Path("tools/sample.txt")
+        self.write_file(dependency, "first")
+        test = LAB_SCENARIOS / "test_lab.py"
+        self.write_file(test, GUARDED_TEST + """
+        Path("tools/sample.txt").write_text("other")
+        self.before_boot()
+        Path("granted").touch()
+        self.disposed()
+""")
+        self.declare(test, {
+            "inputs": [str(dependency)],
+            "memory_mib": 1,
+            "cases": {"GuardedTests.test_start": {}},
+        })
+
+        run = self.run_tests("--scenarios", LAB_SCENARIOS)
+
+        self.assertFalse((self.project / "granted").exists())
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn(f"CHANGED {dependency}", run.stderr)
+        self.assertFalse(list(self.home.rglob("*.pending")))

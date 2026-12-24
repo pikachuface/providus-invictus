@@ -7,6 +7,7 @@ from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
+from discovery.inputs import changes, fingerprint, stage
 from discovery.manifests import plan
 from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
 from discovery.selection import select_scenarios, select_tests
@@ -19,6 +20,8 @@ from reporting.terminal_tree import show_tree
 from results.python_results import describe_error, safe_message
 from results.result_tree import UNSUCCESSFUL, ResultItem, build_tree
 from shell.cli import print_empty_selection, print_problem
+
+INPUTS_CHANGED = "Test inputs changed"
 
 # Purpose:
 #   Run project suites independently and publish their results
@@ -60,17 +63,119 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
         with hold(planned.targets, run_id) as lease:
             return run_locked(
                 directories, selection, planned, lease,
-                scenarios=scenarios,
+                run_id=run_id, scenarios=scenarios,
             )
     except (LockError, OSError) as error:
         print_problem(f"Test run stopped. {error}")
         return 1
 
 
-def run_locked(directories, selection, planned, lease, *, scenarios):
+class ProjectInputs:
+    """Keep the original inventory and the first signs of a change."""
+
+    def __init__(self, selection, directories, *, scenarios):
+        self.selection = selection
+        self.directories = directories
+        self.scenarios = scenarios
+        self.select = select_scenarios if scenarios else select_tests
+        self.problems = []
+        self.staging_error = None
+
+    def start(self, planned, run_id):
+        self.targets = planned.targets
+        if not self.targets:
+            return
+
+        try:
+            self.before = fingerprint(self.targets)
+        except (OSError, ValueError) as error:
+            self.problems.append(f"Cannot read test inputs. {error}")
+            return
+
+        # Locks protect the original targets. A manifest edit during
+        # acquisition can change the plan before the first hash.
+        current = plan(self.selection, scenarios=self.scenarios)
+        if current.errors:
+            self.problems.extend(current.errors.values())
+            return
+        if current != planned:
+            self.problems.append("Test plan changed. Retry.")
+            changed = set(self.targets).symmetric_difference(
+                current.targets
+            )
+            folders = {target.path.parent for target in changed}
+            for folder in sorted(folders):
+                self.problems.append(f"  {folder / 'manifest.json'}")
+            return
+
+        try:
+            stage(run_id, self.before)
+        except OSError as error:
+            # Show test results even when saving the report fails.
+            self.staging_error = f"Cannot save inputs.lock. {error}"
+
+    def stable(self):
+        # Once invalidated, restoring the file cannot rescue the run.
+        if self.problems:
+            return False
+        if not self.targets:
+            return True
+
+        try:
+            if not os.path.samefile(".", REPOSITORY):
+                raise OSError("Working directory left the repository")
+            after = fingerprint(self.targets, allow_missing=True)
+            self.problems.extend(
+                changes(self.before, after, targets=self.targets)
+            )
+            self.check_selection(after)
+        except (OSError, ValueError, RuntimeError) as error:
+            message = f"Cannot verify test inputs. {error}"
+            self.problems.append(message)
+        return not self.problems
+
+    def check_selection(self, after):
+        # An untracked test can expand the selection even when
+        # all tracked files are unchanged. Compare paths only.
+        current = self.select(self.directories)
+        original = self.selection
+        selected = set(original.files) | set(original.manifests)
+        found = set(current.files) | set(current.manifests)
+
+        # Report membership changes even when the file still exists.
+        added = after.keys() - self.before.keys()
+        removed = self.before.keys() - after.keys()
+        for path in sorted(found - selected - added):
+            self.problems.append(f"ADDED {path}")
+        for path in sorted(selected - found - removed):
+            self.problems.append(f"MISSING {path}")
+        for path, error in sorted(current.errors.items()):
+            if original.errors.get(path) != error:
+                message = f"Discovery error at {path}: {error}"
+                self.problems.append(message)
+
+
+def run_locked(
+    directories, selection, planned, lease, *, run_id, scenarios
+):
+    inputs = ProjectInputs(
+        selection, directories, scenarios=scenarios
+    )
+    try:
+        inputs.start(planned, run_id)
+    except ValueError as error:
+        print_problem(f"Cannot stage test inputs. {error}")
+        return 1
+
+    cases = defaultdict(dict)
+    if scenarios:
+        for target in planned.targets:
+            cases[target.path][target.case] = target
+
     with ExitStack() as pending:
         results, suites, total = load_project(
-            selection, planned, pending, scenarios=scenarios
+            selection, planned, pending, cases, inputs.stable,
+            scenarios=scenarios,
         )
         heading = "Scenario tests" if scenarios else "Component tests"
         progress = Progress(total, LiveDisplay(heading))
@@ -78,11 +183,20 @@ def run_locked(directories, selection, planned, lease, *, scenarios):
             report_issue(progress, path, result)
 
         successful, blocked = execute(
-            suites, results, progress, planned.targets, lease,
+            suites, results, progress, cases, lease, inputs.stable,
             scenarios=scenarios,
         )
 
     tree = build_tree(results)
+    inputs.stable()
+    problems = inputs.problems
+    if inputs.staging_error:
+        problems.append(inputs.staging_error)
+    if problems:
+        message = "\n".join(problems)
+        tree.record("ERROR", message)
+        progress.issue("Test inputs", "ERROR", message)
+
     status = tree.summary()
     empty = not progress.summary.total and status == "NO TESTS"
     if not progress.summary.total and status not in UNSUCCESSFUL:
@@ -99,7 +213,9 @@ def run_locked(directories, selection, planned, lease, *, scenarios):
     if empty:
         print_empty_selection(directories)
     else:
-        show_tree(tree, force=blocked or not progress.summary.total)
+        interrupted = blocked or bool(problems)
+        force = interrupted or not progress.summary.total
+        show_tree(tree, force=force)
 
     try:
         write_report(tree, destination=REPOSITORY / REPORT)
@@ -121,7 +237,9 @@ def release_module(path, result, abandon):
         abandon()
 
 
-def load_project(selection, planned, pending, *, scenarios):
+def load_project(
+    selection, planned, pending, cases, stable, *, scenarios
+):
     results = {}
     errors = selection.errors | planned.errors
     for path, message in errors.items():
@@ -139,6 +257,9 @@ def load_project(selection, planned, pending, *, scenarios):
     for path in paths:
         result = ResultItem(label=path.name)
         results[path] = result
+        if not stable():
+            block_suite(result, cases.get(path), INPUTS_CHANGED)
+            continue
         with capture_errors(path, result, scenarios=scenarios):
             register = partial(
                 pending.callback, release_module, path, result
@@ -146,7 +267,7 @@ def load_project(selection, planned, pending, *, scenarios):
             suite = load_suite(
                 path,
                 scenario_targets=scenario_targets,
-                on_abandon=register if scenarios else None,
+                on_abandon=register,
             )
             total += suite.countTestCases()
             suites[path] = suite
@@ -155,25 +276,22 @@ def load_project(selection, planned, pending, *, scenarios):
 
 
 def report_issue(progress, path, result):
-    if result.status:
+    if result.status and result.status != "BLOCKED":
         message = "\n".join(result.messages)
         progress.issue(str(path), result.status, message)
 
 
-def execute(suites, results, progress, targets, lease, *, scenarios):
-    cases = defaultdict(dict)
-    if scenarios:
-        for target in targets:
-            cases[target.path][target.case] = target
-
+def execute(
+    suites, results, progress, cases, lease, stable, *, scenarios
+):
     successful = True
-    cleanup_pending = False
+    blocked = ""
     for path, suite in suites.items():
         result = results[path]
-        if cleanup_pending:
-            block_cases(
-                result, cases[path], "Previous cleanup unconfirmed"
-            )
+        if not blocked and not stable():
+            blocked = INPUTS_CHANGED
+        if blocked:
+            block_suite(result, cases.get(path), blocked)
             continue
 
         outcomes = LiveResults(
@@ -181,22 +299,30 @@ def execute(suites, results, progress, targets, lease, *, scenarios):
             scenarios=scenarios,
             cases=cases.get(path),
             lease=lease,
+            inputs_stable=stable if scenarios else None,
         )
         result.children = outcomes.items
         with capture_errors(path, result, scenarios=scenarios):
             suite.run(result=outcomes)
-        cleanup_pending = outcomes.cleanup_pending
-        if cleanup_pending:
-            block_cases(
-                result, outcomes.unstarted, "Case did not start"
-            )
+        if outcomes.cleanup_pending:
+            blocked = "Previous cleanup unconfirmed"
+            if outcomes.unstarted:
+                block_suite(
+                    result, outcomes.unstarted, "Case did not start"
+                )
+        elif outcomes.unstarted and not stable():
+            blocked = INPUTS_CHANGED
+            block_suite(result, outcomes.unstarted, blocked)
         report_issue(progress, path, result)
         if not outcomes.wasSuccessful():
             successful = False
-    return successful, cleanup_pending
+    return successful, bool(blocked)
 
 
-def block_cases(result, cases, reason):
+def block_suite(result, cases, reason):
+    if not cases:
+        result.record("BLOCKED", reason)
+        return
     for case in cases:
         child = ResultItem(label=case)
         child.record("BLOCKED", reason)

@@ -1,5 +1,6 @@
 {
   "files": {
+    "test_inputs.py": {},
     "test_selection.py": {},
     "test_suites.py": {},
     "test_manifests.py": {}
