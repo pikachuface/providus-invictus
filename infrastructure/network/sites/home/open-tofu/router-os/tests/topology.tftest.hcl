@@ -94,7 +94,31 @@ run "bridge" {
       routeros_interface_ethernet.ports["port_7_unused"].factory_name
       == "ether7"
     )
-    error_message = "Physical port 7 must stay disabled."
+    error_message = "Keep port_7_unused disabled and bound to ether7."
+  }
+
+  assert {
+    condition = {
+      for role, port in routeros_interface_ethernet.ports :
+      role => port.factory_name if port.disabled && port.name == role
+      } == {
+      sfp_1_unused  = "sfp-sfpplus1"
+      port_5_unused = "ether5"
+      port_6_unused = "ether6"
+      port_7_unused = "ether7"
+    }
+    error_message = <<-ERROR
+      Keep the RB5009 spare ports disabled with their expected
+      role names and factory assignments.
+    ERROR
+  }
+
+  assert {
+    condition = (
+      !routeros_interface_bridge.lan.auto_mac &&
+      routeros_interface_bridge.lan.admin_mac == "38:32:7A:34:90:38"
+    )
+    error_message = "Keep the fixed RB5009 bridge MAC."
   }
 
   assert {

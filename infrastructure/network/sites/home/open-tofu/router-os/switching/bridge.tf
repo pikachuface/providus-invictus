@@ -1,7 +1,7 @@
 resource "routeros_interface_bridge" "lan" {
   name           = "switch-bridge"
   auto_mac       = false
-  admin_mac      = "38:32:7A:34:90:38"
+  admin_mac      = var.hardware.bridge_mac
   vlan_filtering = true
 }
 
