@@ -7,10 +7,19 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**The owner approved starting only the [first offline PR][changes].**
-Make the factory port names and bridge MAC configurable. Compare
-offline plans to check that the RB5009 defaults, network policy
-and resource addresses stay unchanged.
+**The RB5009 plan matched `main` offline.** [PR #45][proposal]
+recorded the design. The owner approved starting only the first
+offline step. [PR #46][hardware] makes the factory port names
+and bridge MAC configurable.
+
+At `394546e`, all 38 resource addresses and 113 configured values
+matched `main` at `aabf034` with the RB5009 defaults. The
+checked-in synthetic mapping and a second independent mapping
+each changed only nine factory names and one bridge MAC.
+
+In a disposable copy, deliberately omitting the root’s
+`hardware` argument left the native tests passing. The separate
+comparison of mocked root plans caught the omission.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -67,7 +76,8 @@ guest for tools.
 
 [design]: router-os.md
 [checks]: router-os.md#failure-and-cleanup
-[changes]: router-os.md#proposed-pull-requests
+[proposal]: https://github.com/pikachuface/magnum-opus/pull/45
+[hardware]: https://github.com/pikachuface/magnum-opus/pull/46
 [observation]: router-os.md#tagged-vlan-99-entering-port-4
 [network]: ../../network/WI-0004-rebuild-the-home-network/README.md
 [recovery]:
