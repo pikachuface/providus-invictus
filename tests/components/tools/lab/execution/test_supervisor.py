@@ -499,6 +499,27 @@ print('ready', flush=True)
         evidence = json.dumps(asdict(result))
         self.assertEqual(read_result(evidence), result)
 
+    def test_cancelled_goal_lists_only_allowed_endings(self):
+        for goal in ("ready", "authenticated", "identified"):
+            with self.subTest(goal=goal):
+                result = supervisor.Result(
+                    last="verified", reason="deadline", exit_code=0
+                )
+                state = supervisor.Pending(
+                    event=goal, chr_boot=True, goal=goal
+                )
+                expected = f"Expected closed or {goal} then closed"
+                if goal != "ready":
+                    expected += " or console failed then closed"
+
+                with self.assertRaises(ValueError) as error:
+                    supervisor._verify_cleanup(
+                        result, b"private\nclosed\n", state
+                    )
+
+                self.assertEqual(str(error.exception), expected)
+                self.assertEqual(result.disposal, "unconfirmed")
+
     def test_chr_loss_rejects_incomplete_or_extra_evidence(self):
         for event, output, status in (
             ("creating", b"closed\n", 0),

@@ -128,10 +128,9 @@ def supervise(
             pending,
         )
     except (ImportError, OSError, RuntimeError, ValueError) as error:
+        result.error = str(error)
         if worker is None:
             result.error = f"{type(error).__name__}: {error}"
-        else:
-            result.error = str(error)
         if not launch_attempted:
             result.disposal = "not started"
     finally:
@@ -302,20 +301,26 @@ def _verify_cleanup(result, output, state):
         raise ValueError(f"Missing CHR worker event {pending}")
     elif cancelled and pending:
         # CHR may see control EOF while waiting for the login prompt.
-        expected = f"{pending}\nclosed\n".encode("ascii")
+        # The same can happen during the dialogue, before the worker
+        # reports either the requested goal or a refused proof.
+        endings = [(pending, "closed")]
         if state.chr_boot and pending == state.goal:
-            allowed = [b"closed\n", expected]
+            endings.insert(0, ("closed",))
             if pending in CONSOLE_GOALS:
-                failed = f"{CONSOLE_FAILURE}\nclosed\n"
-                allowed.append(failed.encode("ascii"))
-            if output not in allowed:
-                raise ValueError(
-                    f"Expected closed or {pending} then closed"
-                )
-        elif output != expected:
-            raise ValueError(f"Expected {pending} then closed")
+                endings.append((CONSOLE_FAILURE, "closed"))
+
+        allowed = [
+            ("\n".join(events) + "\n").encode("ascii")
+            for events in endings
+        ]
+        if output not in allowed:
+            choices = [" then ".join(events) for events in endings]
+            raise ValueError("Expected " + " or ".join(choices))
+
         # A late ready confirms shutdown but cannot prove the guest
         # was live before cancellation.
+        # A late console goal or refusal also proves only shutdown.
+        # Keep the last timely checkpoint and the cancellation reason.
         if pending != state.goal:
             result.last = pending
     elif output != b"closed\n":
