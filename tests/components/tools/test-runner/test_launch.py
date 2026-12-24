@@ -2209,7 +2209,9 @@ class Disk(Scenario):
         self.disposed()
 """)
         with patch.dict(os.environ, MAGNUM_OPUS_LAB_SSD=str(ssd)):
-            run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+            run = self.run_tests(
+                "--scenarios", timeout=TIMEOUT_SECONDS
+            )
         self.assertEqual(0, run.returncode, run.stderr + run.stdout)
         data = self.capacity_history()
         planned, = data["planned"]

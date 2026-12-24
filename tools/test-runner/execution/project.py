@@ -198,7 +198,7 @@ def run_locked(
             planned.targets,
             measure=partial(measure_capacity, guest_root),
         )
-        if not any(target.guest_disk_mib for target in decision.ready):
+        if not any(case.guest_disk_mib for case in decision.ready):
             guest_root = None
 
     with ExitStack() as pending:

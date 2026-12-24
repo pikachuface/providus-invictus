@@ -57,16 +57,22 @@ class Check(Scenario):
         self.assertEqual(folder, self.before_boot())
         self.assertTrue(disk.exists())
         self.disposed()
-        atexit.register(lambda: Path("exit").touch()
-                        if disk.exists() else None)
+
+        def check_exit():
+            if disk.exists():
+                Path("exit").touch()
+
+        atexit.register(check_exit)
 
     def test_other(self):
         self.assertIsNone(self.before_boot())
         self.disposed()
 """)
         results = self.launch(first, second)
-        self.assertEqual("PASS", build_tree(results).summary(),
-                         self.display.getvalue())
+        self.assertEqual(
+            "PASS", build_tree(results).summary(),
+            self.display.getvalue(),
+        )
         self.assertTrue((self.root / "exit").exists())
         self.assertFalse(self.directory.exists())
         self.assertFalse(self.lease.pending)
@@ -143,7 +149,9 @@ self.fail("synthetic failure")
         self.check_retained("self.disposed()\nos._exit(1)")
 
     def test_unmount_before_cleanup_retains_disk_and_marker(self):
-        self.check_retained('self.disposed()\nPath("mountinfo").write_text("")')
+        self.check_retained(
+            'self.disposed()\nPath("mountinfo").write_text("")'
+        )
 
     def test_swapped_path_refuses_reuse_and_retains_both(self):
         target = self.disk_case("""\

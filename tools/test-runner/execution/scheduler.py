@@ -173,11 +173,11 @@ def collect(events, running, lease, timeout, *, draining=False):
                     raise KeyboardInterrupt(worker.interruption)
                 continue
             has_disks = worker.disks and worker.disks.created
-            if has_disks and not worker.unconfirmed:
+            if has_disks and worker.unconfirmed:
+                raise RuntimeError("Scenario disposal unconfirmed")
+            if has_disks:
                 worker.disks.cleanup()
             for case, target in worker.targets.items():
-                if has_disks and worker.unconfirmed:
-                    break
                 if case != worker.unconfirmed:
                     lease.confirm_cleanup(target)
             if worker.unconfirmed:

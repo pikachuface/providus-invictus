@@ -18,7 +18,7 @@ def check_mount(root: Path):
         raise OSError(f"Expected an absolute guest mount at {root}")
     for path in (*reversed(root.parents), root):
         if not stat.S_ISDIR(path.lstat().st_mode):
-            raise OSError(f"Expected an unlinked directory at {path}")
+            raise OSError(f"Unsafe guest storage path at {path}")
 
     # mountinfo escapes whitespace and backslashes as octal digits.
     def decode(match):
@@ -103,7 +103,8 @@ class GuestStorage:
                 or info.st_nlink != 1
                 or info.st_uid != os.geteuid()
             ):
-                raise OSError(f"Unsafe guest disk at {self.path / name}")
+                path = self.path / name
+                raise OSError(f"Unsafe guest disk at {path}")
 
         self.check_directory()
         for name in files:

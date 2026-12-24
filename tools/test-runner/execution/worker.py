@@ -105,9 +105,9 @@ class LaunchPermission:
         if code == b"D" and target.guest_disk_mib:
             line = self.grants.readline(PIPE_BUF)
             if line.endswith(b"\n"):
-                directory = Path(json.loads(line))
-                if directory.is_absolute() and ".." not in directory.parts:
-                    return directory
+                path = Path(json.loads(line))
+                if path.is_absolute() and ".." not in path.parts:
+                    return path
         raise RuntimeError("Scenario launch refused")
 
     def confirm_cleanup(self, target):
