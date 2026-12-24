@@ -1,13 +1,17 @@
 import os
 import sys
 import unittest
-from contextlib import contextmanager
+from collections import defaultdict
+from contextlib import ExitStack, contextmanager
+from functools import partial
 from pathlib import Path
+from uuid import uuid4
 
 from discovery.manifests import plan
 from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
 from discovery.selection import select_scenarios, select_tests
 from discovery.suites import load_suite
+from execution.locks import LockError, hold
 from execution.progress import LiveResults, Progress
 from reporting.live_display import LiveDisplay
 from reporting.markdown_report import write_report
@@ -51,17 +55,33 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
         return 2
 
     planned = plan(selection, scenarios=scenarios)
-    results, suites, total = load_project(
-        selection, planned, scenarios=scenarios
-    )
-    heading = "Scenario tests" if scenarios else "Component tests"
-    progress = Progress(total, LiveDisplay(heading))
-    for path, result in results.items():
-        report_issue(progress, path, result)
+    run_id = uuid4().hex
+    try:
+        with hold(planned.targets, run_id) as lease:
+            return run_locked(
+                directories, selection, planned, lease,
+                scenarios=scenarios,
+            )
+    except (LockError, OSError) as error:
+        print_problem(f"Test run stopped. {error}")
+        return 1
 
-    successful = execute(
-        suites, results, progress, scenarios=scenarios
-    )
+
+def run_locked(directories, selection, planned, lease, *, scenarios):
+    with ExitStack() as pending:
+        results, suites, total = load_project(
+            selection, planned, pending, scenarios=scenarios
+        )
+        heading = "Scenario tests" if scenarios else "Component tests"
+        progress = Progress(total, LiveDisplay(heading))
+        for path, result in results.items():
+            report_issue(progress, path, result)
+
+        successful, blocked = execute(
+            suites, results, progress, planned.targets, lease,
+            scenarios=scenarios,
+        )
+
     tree = build_tree(results)
     status = tree.summary()
     empty = not progress.summary.total and status == "NO TESTS"
@@ -79,7 +99,7 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
     if empty:
         print_empty_selection(directories)
     else:
-        show_tree(tree, force=not progress.summary.total)
+        show_tree(tree, force=blocked or not progress.summary.total)
 
     try:
         write_report(tree, destination=REPOSITORY / REPORT)
@@ -96,7 +116,12 @@ def run_project(directories: list[str], *, scenarios=False) -> int:
     return 1 if status in UNSUCCESSFUL else 0
 
 
-def load_project(selection, planned, *, scenarios):
+def release_module(path, result, abandon):
+    with capture_errors(path, result, scenarios=True):
+        abandon()
+
+
+def load_project(selection, planned, pending, *, scenarios):
     results = {}
     errors = selection.errors | planned.errors
     for path, message in errors.items():
@@ -115,8 +140,13 @@ def load_project(selection, planned, *, scenarios):
         result = ResultItem(label=path.name)
         results[path] = result
         with capture_errors(path, result, scenarios=scenarios):
+            register = partial(
+                pending.callback, release_module, path, result
+            )
             suite = load_suite(
-                path, scenario_targets=scenario_targets
+                path,
+                scenario_targets=scenario_targets,
+                on_abandon=register if scenarios else None,
             )
             total += suite.countTestCases()
             suites[path] = suite
@@ -130,15 +160,44 @@ def report_issue(progress, path, result):
         progress.issue(str(path), result.status, message)
 
 
-def execute(suites, results, progress, *, scenarios):
+def execute(suites, results, progress, targets, lease, *, scenarios):
+    cases = defaultdict(dict)
+    if scenarios:
+        for target in targets:
+            cases[target.path][target.case] = target
+
     successful = True
+    cleanup_pending = False
     for path, suite in suites.items():
-        outcomes = LiveResults(progress, scenarios=scenarios)
         result = results[path]
+        if cleanup_pending:
+            block_cases(
+                result, cases[path], "Previous cleanup unconfirmed"
+            )
+            continue
+
+        outcomes = LiveResults(
+            progress,
+            scenarios=scenarios,
+            cases=cases.get(path),
+            lease=lease,
+        )
         result.children = outcomes.items
         with capture_errors(path, result, scenarios=scenarios):
             suite.run(result=outcomes)
+        cleanup_pending = outcomes.cleanup_pending
+        if cleanup_pending:
+            block_cases(
+                result, outcomes.unstarted, "Case did not start"
+            )
         report_issue(progress, path, result)
         if not outcomes.wasSuccessful():
             successful = False
-    return successful
+    return successful, cleanup_pending
+
+
+def block_cases(result, cases, reason):
+    for case in cases:
+        child = ResultItem(label=case)
+        child.record("BLOCKED", reason)
+        result.children.append(child)

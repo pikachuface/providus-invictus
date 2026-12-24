@@ -4,7 +4,7 @@ import os
 import signal
 import subprocess
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from select import PIPE_BUF, select
 from time import monotonic
@@ -124,7 +124,9 @@ def rehearse(
                 raise RuntimeError("Stalled launcher relay exited")
 
         started = monotonic()
-        result = lifetime.run(start_relay, start_supervisor, drive)
+        result = run_guarded(
+            scenario, start_relay, start_supervisor, drive
+        )
         if interrupt and (
             killed_relay is None
             or killed_relay.returncode != -signal.SIGKILL
@@ -133,6 +135,24 @@ def rehearse(
         if stall and monotonic() - started < RUN_SECONDS:
             raise RuntimeError("Premature deadline")
         return result
+
+
+def run_guarded(scenario, start_relay, start_supervisor, drive):
+    lifetime.require_available()
+    scenario.before_boot()
+    try:
+        result = lifetime.run(start_relay, start_supervisor, drive)
+    except BaseException:
+        # A failed check can still have confirmed disposal. Preserve
+        # the original error or interruption if confirmation fails.
+        with suppress(Exception):
+            lifetime.require_available()
+            scenario.disposed()
+        raise
+
+    lifetime.require_available()
+    scenario.disposed()
+    return result
 
 
 def exchange(checkpoint, requests, progress, fault, stall):

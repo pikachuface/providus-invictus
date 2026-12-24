@@ -1,6 +1,7 @@
 import inspect
 import sys
 import unittest
+from contextlib import contextmanager
 from importlib import import_module
 from importlib.machinery import PathFinder
 from importlib.util import module_from_spec
@@ -53,9 +54,8 @@ class SuiteLoader(unittest.TestLoader):
         return names
 
 
-def load_suite(
-    path: Path, *, scenario_targets=None
-) -> unittest.TestSuite:
+@contextmanager
+def isolated_module_cleanups():
     # unittest can run its global cleanups but cannot detach them.
     # Keep entries opaque. Loading and execution must stay serial.
     stack = getattr(unittest.case, "_module_cleanups", None)
@@ -65,6 +65,20 @@ def load_suite(
     previous = stack.copy()
     stack.clear()
     try:
+        yield stack
+    finally:
+        # Failed imports and empty modules get no module teardown.
+        try:
+            if stack:
+                unittest.case.doModuleCleanups()
+        finally:
+            stack[:] = previous
+
+
+def load_suite(
+    path: Path, *, scenario_targets=None, on_abandon=None
+) -> unittest.TestSuite:
+    with isolated_module_cleanups() as stack:
         # Separate modules can share a filename across sites.
         module = import_module(module_name(path))
         if Path(module.__file__) != REPOSITORY / path:
@@ -76,33 +90,40 @@ def load_suite(
         if scenario_targets is not None:
             check_suite(path, suite, scenario_targets)
         if stack and suite.countTestCases():
-            defer_module_cleanups(module, stack)
+            abandon = defer_module_cleanups(module, stack)
+            if on_abandon is not None:
+                on_abandon(abandon)
         return suite
-    finally:
-        # Failed imports and empty modules get no module teardown.
-        try:
-            if stack:
-                unittest.case.doModuleCleanups()
-        finally:
-            stack[:] = previous
 
 
-def defer_module_cleanups(module, stack) -> None:
+def defer_module_cleanups(module, stack):
     # In a combined suite the previous module's teardown runs
     # inside the next suite. Only setUpModule is late enough.
     pending = stack.copy()
     setup = getattr(module, "setUpModule", None)
 
-    def start_module():
-        stack.extend(pending)
+    def transfer(destination):
+        destination.extend(pending)
+        pending.clear()
         if setup is None:
             del module.setUpModule
         else:
             module.setUpModule = setup
+
+    def start_module():
+        transfer(stack)
+        if setup is not None:
             setup()
+
+    def abandon():
+        # A stopped run never calls setUpModule for later suites.
+        if pending:
+            with isolated_module_cleanups() as isolated:
+                transfer(isolated)
 
     module.setUpModule = start_module
     stack.clear()
+    return abandon
 
 
 def collect_tests(module) -> unittest.TestSuite:

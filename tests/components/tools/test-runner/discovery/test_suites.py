@@ -34,11 +34,11 @@ class ModuleCleanupTests(unittest.TestCase):
         sys.path.insert(0, str(self.root))
         self.addCleanup(sys.path.remove, str(self.root))
 
-    def load(self, name, source=FIXTURE_TEST):
+    def load(self, name, source=FIXTURE_TEST, **options):
         path = Path(f"{self.root.name}_{name}.py")
         (self.root / path).write_text(source, encoding="utf-8")
         self.addCleanup(sys.modules.pop, path.stem, None)
-        return suites.load_suite(path)
+        return suites.load_suite(path, **options)
 
     def fixture(self, name):
         return self.root / f"{self.root.name}_{name}.txt"
@@ -62,6 +62,47 @@ class ModuleCleanupTests(unittest.TestCase):
         self.assertEqual(1, result.testsRun)
         self.assertEqual([], result.errors + result.failures)
         self.assertFalse(self.fixture("second").exists())
+
+    def test_abandon_restores_setup_and_keeps_outer_cleanups(self):
+        """Abandoned module - Only its own callbacks run once"""
+        source = FIXTURE_TEST + """
+def setUpModule():
+    raise AssertionError("Unexpected setup")
+
+original_setup = setUpModule
+"""
+        pending = []
+        self.load("abandoned", source, on_abandon=pending.append)
+        module = sys.modules[f"{self.root.name}_abandoned"]
+        fixture = self.fixture("abandoned")
+        self.assertTrue(fixture.exists())
+
+        with suites.isolated_module_cleanups():
+            outer = []
+            unittest.addModuleCleanup(outer.append, "done")
+            abandon, = pending
+            abandon()
+            self.assertFalse(fixture.exists())
+            self.assertIs(module.original_setup, module.setUpModule)
+            abandon()
+            self.assertEqual([], outer)
+        self.assertEqual(["done"], outer)
+
+    def test_abandon_after_normal_teardown_does_not_repeat_it(self):
+        """Executed module - unittest already released the fixture"""
+        pending = []
+        suite = self.load("ready", on_abandon=pending.append)
+
+        result = unittest.TestResult()
+        suite.run(result=result)
+        self.assertTrue(result.wasSuccessful(), result.errors)
+        self.assertFalse(self.fixture("ready").exists())
+
+        replacement = self.fixture("ready")
+        replacement.touch()
+        abandon, = pending
+        abandon()
+        self.assertTrue(replacement.exists())
 
     def test_combined_suite(self):
         """Combined suite - Each fixture lasts through its test."""

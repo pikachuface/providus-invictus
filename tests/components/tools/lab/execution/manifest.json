@@ -1,5 +1,12 @@
 {
   "files": {
+    "test_guarded.py": {
+      "inputs": [
+        "tests/scenarios/tools/lab/lifetime.py",
+        "tools/lab/execution/lifetime.py",
+        "tools/lab/execution/supervisor.py"
+      ]
+    },
     "test_lifetime.py": {},
     "test_supervisor.py": {}
   }

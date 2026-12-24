@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from select import select
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -36,6 +37,7 @@ IMPORT_TRAP = 'raise RuntimeError("Simulated import failure")'
 IMPORT_MARKER = 'from pathlib import Path\nPath("imported").touch()\n'
 LAUNCHERS = ("bin/run-tests", "tests/run-tests.sh")
 
+TIMEOUT_SECONDS = 10
 COMPONENTS = Path("tests/components")
 SELF_TESTS = COMPONENTS / "tools/test-runner"
 LAB_SCENARIOS = Path("tests/scenarios/tools/lab")
@@ -57,6 +59,9 @@ class LauncherTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.outside = Path(temporary.name)
+        # Synthetic project launches must never own real user locks.
+        self.home = self.outside / "home"
+        self.home.mkdir()
         self.project = self.outside / "owner's project"
         self.other_cache = self.outside / "other project"
         self.runner = self.project / "tools/test-runner"
@@ -97,7 +102,7 @@ class LauncherTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source, encoding="utf-8")
 
-    def run_tests(self, *arguments):
+    def run_tests(self, *arguments, timeout=None):
         command = [
             sys.executable,
             "-B",
@@ -109,7 +114,11 @@ class LauncherTests(unittest.TestCase):
         return subprocess.run(
             command,
             cwd=self.outside,
-            env=os.environ | {"COLUMNS": "80"},
+            env=os.environ | {
+                "COLUMNS": "80",
+                "HOME": str(self.home),
+            },
+            timeout=timeout,
             capture_output=True,
             encoding="utf-8",
         )
@@ -119,7 +128,7 @@ class LauncherTests(unittest.TestCase):
         destination.parent.mkdir(exist_ok=True)
         shutil.copy(REPOSITORY / launcher, destination)
 
-        environment = os.environ.copy()
+        environment = os.environ | {"HOME": str(self.home)}
         environment.pop("PYTHONDONTWRITEBYTECODE", None)
         environment["PYTHONPYCACHEPREFIX"] = str(self.other_cache)
 
@@ -130,6 +139,268 @@ class LauncherTests(unittest.TestCase):
             capture_output=True,
             encoding="utf-8",
         )
+
+    def start_other_checkout(self, *arguments):
+        checkout = self.outside / "other checkout"
+        shutil.copytree(self.project, checkout)
+        runner = checkout / "tools/test-runner"
+        process = subprocess.Popen(
+            [sys.executable, "-B", runner, *arguments],
+            cwd=checkout,
+            env=os.environ | {"HOME": str(self.home)},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(self.stop_runner, process)
+        pipes = [process.stdout]
+        readable, _, _ = select(pipes, [], [], TIMEOUT_SECONDS)
+        self.assertTrue(readable, "Other CLI did not start")
+        line = process.stdout.readline()
+        if line != "ready\n":
+            self.fail(process.communicate(timeout=TIMEOUT_SECONDS))
+        return process
+
+    def stop_runner(self, process):
+        if process.poll() is None:
+            process.kill()
+        process.communicate(timeout=TIMEOUT_SECONDS)
+
+    def test_lock_conflict_stops_imports_in_another_checkout(self):
+        """Two CLIs - Reject overlap before importing any file"""
+        path = COMPONENTS / "z/test_shared.py"
+        pause = 'print("ready", flush=True)\ninput()\n'
+        self.write(path, pause + PASSING_TEST)
+        owner = self.start_other_checkout()
+        self.write(
+            COMPONENTS / "a/test_first.py",
+            IMPORT_MARKER + PASSING_TEST,
+        )
+        self.write(path, PASSING_TEST)
+
+        other = self.run_tests(timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, other.returncode, other.stderr)
+        self.assertIn(str(path), other.stderr)
+        self.assertIn(str(owner.pid), other.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertFalse(self.report.exists())
+
+        independent = self.run_shell(COMPONENTS / "a")
+        self.assertEqual(
+            0, independent.returncode, independent.stderr
+        )
+        self.assertTrue((self.project / "imported").exists())
+
+        owner.communicate("\n", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(0, owner.returncode)
+        retry = self.run_tests()
+        self.assertEqual(0, retry.returncode, retry.stderr)
+
+    def test_lock_race_keeps_pending_after_runner_death(self):
+        """Runner death - Block even a different scenario case"""
+        path = LAB_SCENARIOS / "test_lab.py"
+        source = GUARDED_TEST + """
+        self.before_boot()
+        print("ready", flush=True)
+        input()
+        self.disposed()
+"""
+        self.write_scenario(path, source, "GuardedTests.test_start")
+        owner = self.start_other_checkout("--scenarios")
+        self.write_scenario(
+            path,
+            IMPORT_MARKER + PASSING_TEST,
+            "ProjectTests.test_project",
+        )
+
+        other = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, other.returncode, other.stderr)
+        self.assertIn("scheduler", other.stderr)
+        self.assertIn(str(owner.pid), other.stderr)
+        self.assertFalse((self.project / "imported").exists())
+
+        self.stop_runner(owner)
+        retry = self.run_shell("--scenarios")
+        self.assertEqual(1, retry.returncode, retry.stderr)
+        self.assertIn("cleanup unconfirmed", retry.stderr)
+        self.assertIn("GuardedTests.test_start", retry.stderr)
+        self.assertFalse((self.project / "imported").exists())
+        self.assertFalse(self.report.exists())
+
+    def test_lock_covers_each_launch_of_the_same_scenario(self):
+        """Repeat boot - Each grant lasts through disposal"""
+        source = GUARDED_TEST + """
+        home = Path.home()
+        for attempt in ("first", "second"):
+            self.before_boot()
+            marker, = home.rglob("*.pending")
+            owner = marker.read_text()
+            self.assertIn("GuardedTests.test_start", owner)
+            self.disposed()
+            self.assertFalse(marker.exists(), attempt)
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_repeat.py",
+            source,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_lock_preserves_interrupt_after_confirmed_disposal(self):
+        """Interruption - Keep the original error after disposal"""
+        source = """
+from execution.steps import Scenario
+
+class Synthetic(Scenario):
+    def test_launch(self):
+        self.before_boot()
+        try:
+            raise KeyboardInterrupt("Interrupted during launch")
+        finally:
+            self.disposed()
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_interrupt.py",
+            source,
+            "Synthetic.test_launch",
+        )
+
+        run = self.run_tests("--scenarios")
+        self.assertNotEqual(0, run.returncode)
+        self.assertIn("Interrupted during launch", run.stderr)
+        self.assertNotIn("Unknown test outcome", run.stderr)
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_lock_missing_disposal_stops_later_scenarios(self):
+        """Unconfirmed disposal - Fail the case and stop dispatch"""
+        first = LAB_SCENARIOS / "test_early.py"
+        self.write_scenario(
+            first,
+            GUARDED_TEST + "        self.before_boot()\n",
+            "GuardedTests.test_start",
+        )
+        self.write_scenario(
+            LAB_SCENARIOS / "test_later.py",
+            GUARDED_TEST.replace("started", "later"),
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("cleanup unconfirmed", run.stderr)
+        self.assertFalse((self.project / "later").exists())
+        self.assertIn("test_early.py  ERROR", run.stdout)
+
+    def test_lock_abandoned_scenarios_release_loaded_fixtures(self):
+        """Unconfirmed disposal - Unwind fixtures without setup"""
+        source = """
+from execution.steps import Scenario
+
+class Lab(Scenario):
+    def test_a(self):
+        self.before_boot()
+        self.skipTest("Lost evidence")
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_a.py", source, "Lab.test_a"
+        )
+        later = """
+import unittest
+from pathlib import Path
+
+def load_tests(loader, tests, pattern):
+    temp = Path("fixture")
+    temp.touch(exist_ok=False)
+    unittest.addModuleCleanup(Path("cleaned").touch)
+    unittest.addModuleCleanup(temp.unlink)
+    unittest.addModuleCleanup(temp.read_bytes)
+    return tests
+
+def setUpModule():
+    Path("setup").touch()
+
+class Lab(unittest.TestCase):
+    def test_c(self):
+        Path("started").touch()
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_c.py", later, "Lab.test_c"
+        )
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("Lost evidence", run.stdout)
+        self.assertFalse((self.project / "setup").exists())
+        self.assertFalse((self.project / "started").exists())
+        self.assertFalse((self.project / "fixture").exists())
+        self.assertTrue((self.project / "cleaned").exists())
+        self.assertIn("test_c.py  BLOCKED", run.stdout)
+        marker, = self.home.rglob("*.pending")
+        self.assertIn("Lab.test_a", marker.read_text())
+
+    def test_lock_reports_all_cases_blocked_by_disposal(self):
+        """Same and later files - Show each unstarted case once"""
+        path = LAB_SCENARIOS / "test_a.py"
+        source = """
+import unittest
+from pathlib import Path
+from execution.steps import Scenario
+
+class Earlier(Scenario):
+    @classmethod
+    def setUpClass(cls):
+        raise unittest.SkipTest("Earlier prerequisite missing")
+
+    def test_one(self):
+        Path("started").touch()
+
+class Lab(Scenario):
+    def test_a(self):
+        self.before_boot()
+        self.skipTest("Lost evidence")
+
+    def test_b(self):
+        Path("started").touch()
+"""
+        self.write_file(path, source)
+        self.declare(path, {
+            "memory_mib": 1,
+            "cases": {
+                "Earlier.test_one": {},
+                "Lab.test_a": {},
+                "Lab.test_b": {},
+            },
+        })
+        self.write_scenario(
+            LAB_SCENARIOS / "test_c.py",
+            GUARDED_TEST.replace("test_start", "test_c"),
+            "GuardedTests.test_c",
+        )
+
+        run = self.run_tests("--scenarios")
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertRegex(run.stderr, r"Total: +1\n")
+        self.assertFalse((self.project / "started").exists())
+        report = self.report.read_text(encoding="utf-8")
+        for output in (run.stdout, report):
+            with self.subTest(markdown=output == report):
+                self.assertEqual(1, output.count("Lab.test_a"))
+                text = " ".join(output.split())
+                self.assertIn("Earlier prerequisite missing", text)
+                for case in ("Earlier.test_one", "Lab.test_b"):
+                    self.assertEqual(1, output.count(case))
+                    self.assertIn(f"{case} BLOCKED", text)
+                self.assertEqual(2, text.count("Case did not start"))
+                self.assertEqual(1, text.count("GuardedTests.test_c"))
+                self.assertRegex(
+                    output,
+                    r"GuardedTests\.test_c +BLOCKED\n"
+                    r".*Previous cleanup unconfirmed",
+                )
 
     def test_verify_checks_all_trees_without_imports_or_reports(self):
         """Verification - Reports all gaps and checks the repair"""
@@ -177,6 +448,7 @@ class LauncherTests(unittest.TestCase):
                 run = self.run_shell("--verify", launcher=launcher)
                 self.assertEqual(0, run.returncode, run.stderr)
                 self.assertIn("Verified", run.stdout)
+                self.assertFalse(any(self.home.iterdir()))
                 self.assertFalse((self.project / "imported").exists())
                 self.assertEqual(previous, self.report.read_bytes())
 
@@ -912,6 +1184,7 @@ class ReportTests(Scenario):
         self.assertEqual(0, run.returncode, run.stderr)
         self.assertRegex(run.stderr, r"Total: +1\n")
         self.assertIn("Runner self-tests", run.stderr)
+        self.assertFalse(any(self.home.iterdir()))
         self.assertIn("tools/test-runner - Project", run.stderr)
         self.assertFalse(self.report.exists())
 
