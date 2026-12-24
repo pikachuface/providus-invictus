@@ -239,8 +239,9 @@ addresses.
   or invalid, [check its path and checksum][prepare].
 - **`disposal=confirmed`** means the lab stopped and reaped any
   guest it started. If the message starts with `Expected`,
-  compare `last` and `reason` with the pair that follows.
-  Otherwise read `error` for the cause.
+  compare `last` and `reason` with the pair that follows. For
+  `CHR readiness failed`, read `last` and `reason`. For
+  `Result(...)`, read `error`.
 
   `Expected authenticated and launcher lost. last=verified,
   reason=launcher lost, disposal=confirmed`
