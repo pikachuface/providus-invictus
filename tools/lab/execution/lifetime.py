@@ -44,14 +44,18 @@ def run(start_relay, start_supervisor, drive):
         try:
             _finish(relay, supervisor, deadline)
         except Exception as cleanup:
-            if not isinstance(original, Exception):
-                raise original from cleanup
-            # The runner reports only the outer exception message.
-            raise RuntimeError(
-                f"{original}\nLab shutdown failed. {cleanup}"
-            ) from original
+            _raise_with_cleanup(original, cleanup)
         raise
     return _finish(relay, supervisor, deadline)
+
+
+def _raise_with_cleanup(original, cleanup):
+    if not isinstance(original, Exception):
+        raise original from cleanup
+    # The runner reports only the outer exception message.
+    raise RuntimeError(
+        f"{original}\nLab shutdown failed. {cleanup}"
+    ) from original
 
 
 def close_launcher(process):
@@ -69,13 +73,19 @@ def close_launcher(process):
 def _finish(relay, supervisor, deadline):
     try:
         close_launcher(relay)
-    finally:
+    except BaseException as original:
         # Even a failed relay reap must leave time for disposal.
-        if supervisor is not None:
-            result = _completion(supervisor, deadline)
+        if supervisor is None:
+            raise
+        try:
+            _completion(supervisor, deadline)
+        except Exception as cleanup:
+            _raise_with_cleanup(original, cleanup)
+        raise
 
     if supervisor is None:
         raise RuntimeError("Supervisor startup unconfirmed")
+    result = _completion(supervisor, deadline)
     _guard.release()
     if result.error:
         raise RuntimeError(str(result))

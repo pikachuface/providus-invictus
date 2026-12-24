@@ -94,6 +94,30 @@ class LifetimeTests(unittest.TestCase):
         self.assertIsInstance(failure.__cause__, RuntimeError)
         self.assert_blocked()
 
+    def test_interrupt_after_reap_keeps_evidence_failure(self):
+        self.evidence = "malformed"
+        original = KeyboardInterrupt()
+        close = lifetime.close_launcher
+
+        def interrupt_after_reap(relay):
+            close(relay)
+            raise original
+
+        with (
+            patch.object(
+                lifetime, "close_launcher", interrupt_after_reap
+            ),
+            self.assertRaises(KeyboardInterrupt) as caught,
+        ):
+            lifetime.run(self.launch, self.monitor, Mock())
+
+        self.assertIs(caught.exception, original)
+        self.assertIsInstance(original.__cause__, RuntimeError)
+        self.assertIn("malformed evidence", str(original.__cause__))
+        self.assertEqual(self.launcher.returncode, 0)
+        self.assertEqual(self.supervisor.returncode, 0)
+        self.assert_blocked()
+
     def test_cleanup_error_preserves_checkpoint_error(self):
         failure = self.interrupt(
             RuntimeError("Expected verified"),
