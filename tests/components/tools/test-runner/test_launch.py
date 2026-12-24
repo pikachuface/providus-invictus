@@ -10,6 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 from select import select
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from unittest.mock import patch
 
 from discovery.paths import REPOSITORY
@@ -182,6 +183,11 @@ sys.stderr.isatty = lambda: True
             text=True,
         )
         self.addCleanup(self.stop_runner, process)
+        if "--scenarios" in arguments:
+            # Worker output is replayed only after it has exited.
+            self.wait_for_file(checkout / "ready")
+            return process
+
         pipes = [process.stdout]
         readable, _, _ = select(pipes, [], [], TIMEOUT_SECONDS)
         self.assertTrue(readable, "Other CLI did not start")
@@ -189,6 +195,12 @@ sys.stderr.isatty = lambda: True
         if line != "ready\n":
             self.fail(process.communicate(timeout=TIMEOUT_SECONDS))
         return process
+
+    def wait_for_file(self, path):
+        deadline = monotonic() + TIMEOUT_SECONDS
+        while not path.exists():
+            self.assertLess(monotonic(), deadline, str(path))
+            sleep(0.01)
 
     def stop_runner(self, process):
         if process.poll() is None:
@@ -229,10 +241,17 @@ sys.stderr.isatty = lambda: True
         """Runner death - Block even a different scenario case"""
         path = LAB_SCENARIOS / "test_lab.py"
         source = GUARDED_TEST + """
+        import os
+        import time
+
         self.before_boot()
-        print("ready", flush=True)
-        input()
-        self.disposed()
+        owner = os.getppid()
+        Path("ready").touch()
+        deadline = time.monotonic() + 10
+        while os.getppid() == owner:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        Path("orphaned").touch()
 """
         self.write_scenario(path, source, "GuardedTests.test_start")
         owner = self.start_other_checkout("--scenarios")
@@ -249,6 +268,7 @@ sys.stderr.isatty = lambda: True
         self.assertFalse((self.project / "imported").exists())
 
         self.stop_runner(owner)
+        self.wait_for_file(self.outside / "other checkout/orphaned")
         retry = self.run_shell("--scenarios")
         self.assertEqual(1, retry.returncode, retry.stderr)
         self.assertIn("cleanup unconfirmed", retry.stderr)
@@ -266,7 +286,8 @@ sys.stderr.isatty = lambda: True
             owner = marker.read_text()
             self.assertIn("GuardedTests.test_start", owner)
             self.disposed()
-            self.assertFalse(marker.exists(), attempt)
+            # The reservation lasts until the worker exits cleanly.
+            self.assertTrue(marker.exists(), attempt)
 """
         self.write_scenario(
             LAB_SCENARIOS / "test_repeat.py",
@@ -308,18 +329,31 @@ class Synthetic(Scenario):
         first = LAB_SCENARIOS / "test_early.py"
         self.write_scenario(
             first,
-            GUARDED_TEST + "        self.before_boot()\n",
+            GUARDED_TEST + """
+        self.before_boot()
+        Path("launched").touch()
+""",
             "GuardedTests.test_start",
         )
         self.write_scenario(
             LAB_SCENARIOS / "test_later.py",
-            GUARDED_TEST.replace("started", "later"),
+            GUARDED_TEST.replace("started", "independent") + """
+        import time
+        deadline = time.monotonic() + 5
+        while not Path("launched").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        self.before_boot()
+        Path("later").touch()
+        self.disposed()
+""",
             "GuardedTests.test_start",
         )
 
         run = self.run_tests("--scenarios")
         self.assertEqual(1, run.returncode, run.stderr)
         self.assertIn("cleanup unconfirmed", run.stderr)
+        self.assertTrue((self.project / "launched").exists())
         self.assertFalse((self.project / "later").exists())
         self.assertIn("test_early.py  ERROR", run.stdout)
 
@@ -328,19 +362,34 @@ class Synthetic(Scenario):
         source = """
 from execution.steps import Scenario
 
+import time
+from pathlib import Path
+
 class Lab(Scenario):
     def test_a(self):
         self.before_boot()
+        Path("granted").touch()
+        deadline = time.monotonic() + 5
+        while not Path("fixture").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
         self.skipTest("Lost evidence")
 """
         self.write_scenario(
             LAB_SCENARIOS / "test_a.py", source, "Lab.test_a"
         )
         later = """
+import time
 import unittest
 from pathlib import Path
 
 def load_tests(loader, tests, pattern):
+    # Load a fixture while the other worker still owns the lab.
+    deadline = time.monotonic() + 5
+    while not Path("granted").exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Missing grant")
+        time.sleep(0.01)
     temp = Path("fixture")
     temp.touch(exist_ok=False)
     unittest.addModuleCleanup(Path("cleaned").touch)
@@ -372,6 +421,8 @@ class Lab(unittest.TestCase):
 
     def test_lock_reports_all_cases_blocked_by_disposal(self):
         """Same and later files - Show each unstarted case once"""
+        # Each worker fits alone. The later file must stay queued.
+        self.simulate_capacity((512, 10, 1))
         path = LAB_SCENARIOS / "test_a.py"
         source = """
 import unittest
@@ -1678,6 +1729,8 @@ class Demo(unittest.TestCase):
 
     def test_input_report_names_affected_cases_and_shared_files(self):
         """Changed inputs - Keep results and name affected cases"""
+        # Only the first file fits until the input change stops us.
+        self.simulate_capacity((512, 10, 1))
         test = LAB_SCENARIOS / "test_inputs.py"
         self.write_file("tools/sample.txt", "original")
         self.write_file(test, """\
@@ -2355,3 +2408,386 @@ def load_tests(loader, tests, pattern):
         self.assertEqual(expected, data["input_changes"])
         skipped, = data["user_skips"]
         self.assertIn(str(other), skipped)
+
+    def test_worker_scratch_stays_with_staging_until_cleanup(self):
+        """Keep logs and temporary files on the preflight disk"""
+        source = GUARDED_TEST + """
+        import os
+        import tempfile
+
+        folder = Path(tempfile.gettempdir())
+        self.assertEqual(folder, Path(os.environ["TMPDIR"]))
+        runs = Path(".cache/test-runner/runs").resolve()
+        staging, = runs.iterdir()
+        self.assertTrue(folder.is_relative_to(staging), folder)
+        self.assertEqual(0o700, folder.stat().st_mode & 0o777)
+        self.assertTrue(os.path.samefile(1, folder / "stdout"))
+        self.assertTrue(os.path.samefile(2, folder / "stderr"))
+        with tempfile.NamedTemporaryFile(delete=False) as file:
+            self.assertEqual(folder, Path(file.name).parent)
+        Path("staging").write_text(str(staging))
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_scratch.py", source,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(0, run.returncode, run.stderr)
+        staging = Path((self.project / "staging").read_text())
+        self.assertFalse(staging.exists())
+        history = self.capacity_history()
+        self.assertEqual(staging.name, history["run_id"])
+        self.assertEqual("PASS", history["outcome"])
+
+    def test_scenario_files_overlap_and_keep_ordered_results(self):
+        source = """\
+from pathlib import Path
+import os
+import time
+from execution.steps import Scenario
+
+class Synthetic(Scenario):
+    def test_ready(self):
+        self.require_scenarios()
+        Path("{own}").write_text(str(os.getpid()))
+        deadline = time.monotonic() + 5
+        while not Path("{peer}").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+"""
+        for own, peer in (("one", "two"), ("two", "one")):
+            self.write_scenario(
+                Path(f"tests/scenarios/site/test_{own}.py"),
+                source.format(own=own, peer=peer),
+                "Synthetic.test_ready",
+            )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(0, run.returncode, run.stderr)
+        first = (self.project / "one").read_text()
+        second = (self.project / "two").read_text()
+        self.assertNotEqual(first, second)
+        self.assertRegex(run.stderr, r"Total: +2\n")
+        history = self.project / ".local/test-results"
+        saved, = history.glob("*/results.json")
+        data = json.loads(saved.read_bytes())
+        self.assertEqual("PASS", data["outcome"])
+        report = self.report.read_text()
+        self.assertLess(
+            report.index("test_one.py"), report.index("test_two.py")
+        )
+
+    def test_change_during_scenario_import_blocks_first_case(self):
+        path = LAB_SCENARIOS / "test_stale.py"
+        source = GUARDED_TEST + """
+Path(__file__).with_name("manifest.json").unlink()
+"""
+        self.write_scenario(path, source, "GuardedTests.test_start")
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "started").exists())
+        self.assertIn("MISSING", run.stderr)
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_skip_preserves_selected_instances_and_full_history(self):
+        self.simulate_capacity((512, 10, 1), answer="skip\n")
+        path = LAB_SCENARIOS / "test_cases.py"
+        self.write_file(path, """\
+from pathlib import Path
+from execution.steps import Scenario
+
+class Synthetic(Scenario):
+    def test_small(self):
+        self.require_scenarios()
+        Path("small").write_text(self.marker)
+
+    def test_large(self):
+        Path("large").touch()
+
+def load_tests(loader, suite, pattern):
+    for test in suite:
+        test.marker = "original instance"
+    return suite
+""")
+        self.declare(path, {
+            "memory_mib": 512,
+            "cases": {
+                "Synthetic.test_small": {},
+                "Synthetic.test_large": {"memory_mib": 513},
+            },
+        })
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertFalse((self.project / "large").exists())
+        self.assertEqual(
+            "original instance", (self.project / "small").read_text()
+        )
+        self.assertRegex(run.stderr, r"Total: +1\n")
+        self.assertRegex(run.stderr, r"Passed: +1\n")
+        self.assertIn("INCOMPLETE", run.stdout)
+        history = self.project / ".local/test-results"
+        saved, = history.glob("*/results.json")
+        data = json.loads(saved.read_bytes())
+        self.assertEqual("INCOMPLETE", data["outcome"])
+        self.assertEqual(
+            {"Synthetic.test_small", "Synthetic.test_large"},
+            {item["case"] for item in data["planned"]},
+        )
+        skip, = data["user_skips"]
+        self.assertIn("Synthetic.test_large", skip)
+        self.assertIn("SKIPPED BY USER - NOT ENOUGH RAM", skip)
+        self.assertIn("required 513 MiB, available 512 MiB", skip)
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_changed_input_prevents_queued_file_import(self):
+        self.simulate_capacity((512, 10, 1))
+        source = GUARDED_TEST + """
+        Path(__file__).with_name("manifest.json").unlink()
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_first.py",
+            source,
+            "GuardedTests.test_start",
+        )
+        self.write_scenario(
+            LAB_SCENARIOS / "test_later.py",
+            IMPORT_MARKER + PASSING_TEST,
+            "ProjectTests.test_project",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertTrue((self.project / "started").exists())
+        self.assertFalse((self.project / "imported").exists())
+        self.assertIn("MISSING", run.stderr)
+        self.assertIn("test_later.py", self.report.read_text())
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_changed_inputs_drain_active_peer_and_refuse_launch(self):
+        peer = """\
+import time
+from pathlib import Path
+from execution.steps import Scenario
+
+class Active(Scenario):
+    def test_first(self):
+        Path("active").touch()
+        deadline = time.monotonic() + 5
+        while not Path("denied").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        Path("finished").touch()
+
+    def test_next(self):
+        Path("stale").touch()
+"""
+        path = LAB_SCENARIOS / "test_peer.py"
+        self.write_file(path, peer)
+        self.declare(path, {
+            "memory_mib": 512,
+            "cases": {
+                "Active.test_first": {},
+                "Active.test_next": {},
+            },
+        })
+        other = GUARDED_TEST + """
+        import time
+        deadline = time.monotonic() + 5
+        while not Path("active").exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        Path(__file__).with_name("manifest.json").unlink()
+        try:
+            self.before_boot()
+            Path("granted").touch()
+        finally:
+            Path("denied").touch()
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_change.py",
+            other,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("MISSING", run.stderr)
+        self.assertTrue((self.project / "finished").exists())
+        self.assertFalse((self.project / "granted").exists())
+        self.assertFalse((self.project / "stale").exists())
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_input_change_stops_before_later_class_setup(self):
+        path = LAB_SCENARIOS / "test_change.py"
+        self.write_file(path, """\
+import unittest
+from pathlib import Path
+
+class Early(unittest.TestCase):
+    def test_one(self):
+        Path(__file__).with_name("manifest.json").unlink()
+
+    @classmethod
+    def tearDownClass(cls):
+        Path("finished").touch()
+
+class Later(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Path("setup").touch()
+
+    def test_two(self):
+        Path("ran").touch()
+""")
+        self.declare(path, {
+            "memory_mib": 1,
+            "cases": {"Early.test_one": {}, "Later.test_two": {}},
+        })
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("MISSING", run.stderr)
+        self.assertTrue((self.project / "finished").exists())
+        self.assertFalse((self.project / "setup").exists())
+        self.assertFalse((self.project / "ran").exists())
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def reject_receipt(self, mutation, reason):
+        source = GUARDED_TEST + """
+        send = self._reporter.send
+
+        def corrupt(kind, *data):
+            if kind == "result":
+                name, title, elapsed, steps, item = data
+                children = item["children"]
+                blocked = dict(
+                    label="Verify disposal", status="BLOCKED",
+                    messages=[], children=[],
+                )
+                MUTATION
+            return send(kind, *data)
+
+        self._reporter.send = corrupt
+""".replace("MUTATION", mutation)
+        self.write_scenario(
+            LAB_SCENARIOS / "test_receipt.py",
+            source,
+            "GuardedTests.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn(reason, run.stderr)
+        self.assertEqual("ERROR", self.capacity_history()["outcome"])
+        self.assertIn("test_receipt.py  ERROR", run.stdout)
+        self.assertTrue((self.project / "started").exists())
+        for output in (run.stdout, self.report.read_text()):
+            self.assertIn("No confirmed result", output)
+            self.assertNotIn("Case did not start", output)
+        marker, = self.home.rglob("*.pending")
+        self.assertIn("GuardedTests.test_start", marker.read_text())
+
+    def test_receipt_blocked_step(self):
+        self.reject_receipt(
+            'children.append(blocked)\n'
+            '                steps.append(('
+            '"Verify disposal", "BLOCKED", "", None))',
+            "Blocked check",
+        )
+
+    def test_receipt_blocked_subtest(self):
+        self.reject_receipt(
+            'children[0]["children"].append(blocked)',
+            "Blocked check",
+        )
+
+    def test_receipt_missing_step(self):
+        self.reject_receipt("steps.clear()", "Missing scenario step")
+
+    def test_receipt_wrong_label(self):
+        self.reject_receipt(
+            'item["label"] = "Other.test_other"',
+            "Wrong result label",
+        )
+
+    def test_receipt_documented_failure(self):
+        source = """
+from execution.steps import Scenario
+
+class Synthetic(Scenario):
+    def test_start(self):
+        '''Verify shutdown'''
+        self.step("Verify disposal")
+        self.fail("Synthetic failure")
+"""
+        self.write_scenario(
+            LAB_SCENARIOS / "test_receipt.py",
+            source,
+            "Synthetic.test_start",
+        )
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertEqual("FAIL", self.capacity_history()["outcome"])
+        self.assertIn("tools/lab - Verify shutdown", run.stdout)
+        self.assertIn("Verify disposal  BLOCKED", run.stdout)
+        self.assertIn("Synthetic failure", run.stderr)
+        self.assertFalse(list(self.home.rglob("*.pending")))
+
+    def test_changed_input_in_teardown_prevents_class_setup(self):
+        self.check_class_transition("tearDownClass")
+
+    def test_failed_setup_prevents_next_setup_after_change(self):
+        self.check_class_transition("setUpClass")
+
+    def check_class_transition(self, hook):
+        path = LAB_SCENARIOS / "test_transition.py"
+        self.write_file("fixture.txt", "original")
+        self.write_file(path, f"""\
+import unittest
+from pathlib import Path
+
+fixture = Path("fixture.txt")
+unittest.addModuleCleanup(Path("cleaned").touch)
+
+class Early(unittest.TestCase):
+    @classmethod
+    def {hook}(cls):
+        fixture.write_text("changed")
+        if "{hook}" == "setUpClass":
+            raise RuntimeError("Failed fixture")
+
+    def test_start(self):
+        Path("early").touch()
+
+class Later(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Path("read").write_text(fixture.read_text())
+        fixture.write_text("original")
+
+    def test_end(self):
+        Path("later").touch()
+""")
+        self.declare(path, {
+            "memory_mib": 1,
+            "inputs": ["fixture.txt"],
+            "cases": {"Early.test_start": {}, "Later.test_end": {}},
+        })
+
+        run = self.run_tests("--scenarios", timeout=TIMEOUT_SECONDS)
+        self.assertFalse((self.project / "read").exists())
+        self.assertFalse((self.project / "later").exists())
+        self.assertTrue((self.project / "cleaned").exists())
+        self.assertEqual(1, run.returncode, run.stderr)
+        self.assertIn("CHANGED fixture.txt", run.stderr)
+        history = self.capacity_history()
+        self.assertEqual("INCOMPLETE", history["outcome"])
+        self.assertFalse(list(self.home.rglob("*.pending")))
+        if hook == "setUpClass":
+            self.assertIn("Failed fixture", run.stderr)
+        else:
+            self.assertTrue((self.project / "early").exists())

@@ -1,18 +1,17 @@
 import os
 import sys
 import unittest
-from collections import defaultdict
 from contextlib import ExitStack, contextmanager
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
-from discovery.inputs import changes, fingerprint
+from discovery.inputs import changes, check_parents, fingerprint
 from discovery.manifests import plan
 from discovery.paths import REPORT, REPOSITORY, SCENARIOS, SELF_TESTS
 from discovery.selection import select_scenarios, select_tests
 from discovery.suites import load_suite
-from execution import capacity
+from execution import capacity, scheduler
 from execution.locks import LockError, hold
 from execution.progress import LiveResults, Progress
 from reporting import history
@@ -188,19 +187,14 @@ def run_locked(
         return 1
 
     decision = capacity.Preflight(None, planned.targets)
-    if scenarios and planned.targets and not inputs.problems:
+    if scenarios and inputs.run is not None:
         decision = capacity.preflight(
             planned.targets, measure=measure_capacity
         )
 
-    cases = defaultdict(dict)
-    if scenarios:
-        for target in decision.ready:
-            cases[target.path][target.case] = target
-
     with ExitStack() as pending:
         results, suites, total = load_project(
-            selection, planned, pending, cases, inputs.stable,
+            selection, planned, pending, decision.ready, inputs.stable,
             scenarios=scenarios,
         )
         heading = "Scenario tests" if scenarios else "Component tests"
@@ -208,10 +202,32 @@ def run_locked(
         for path, result in results.items():
             report_issue(progress, path, result)
 
-        successful, blocked = execute(
-            suites, results, progress, cases, lease, inputs.stable,
-            scenarios=scenarios,
-        )
+        if scenarios:
+            outcomes = {}
+            if decision.ready and inputs.run is not None:
+                outcomes = scheduler.run(
+                    planned.targets,
+                    ready=decision.ready,
+                    scratch=worker_scratch(inputs.run),
+                    lease=lease,
+                    measure=measure_capacity,
+                    stable=inputs.stable,
+                    progress=progress,
+                )
+            results.update(outcomes)
+            successful = all(
+                item.summary() not in UNSUCCESSFUL
+                for item in outcomes.values()
+            )
+            blocked = any(
+                case.status == "BLOCKED"
+                for file in outcomes.values()
+                for case in file.children
+            )
+        else:
+            successful, blocked = execute(
+                suites, results, progress, inputs.stable
+            )
 
     tree = build_tree(results)
     inputs.check_final(tree, progress)
@@ -228,6 +244,22 @@ def run_locked(
         directories, tree, progress, inputs, successful,
         scenarios=scenarios, blocked=blocked, user_skips=user_skips,
     )
+
+
+def worker_scratch(run):
+    # Preflight may have paused while the user made space.
+    directory = run.directory
+    try:
+        check_parents(directory / "inputs.lock")
+    except ValueError as error:
+        raise OSError(f"Cannot stage worker files. {error}") from None
+
+    info = directory.stat()
+    if info.st_dev != REPORT.parent.stat().st_dev:
+        raise OSError(f"{directory} is outside the measured disk")
+    if info.st_mode & 0o077:
+        raise OSError(f"Expected private staging at {directory}")
+    return REPOSITORY / directory
 
 
 def measure_capacity():
@@ -316,7 +348,7 @@ def release_module(path, result, abandon):
 
 
 def load_project(
-    selection, planned, pending, cases, stable, *, scenarios
+    selection, planned, pending, ready, stable, *, scenarios
 ):
     results = {}
     errors = selection.errors | planned.errors
@@ -327,31 +359,25 @@ def load_project(
             messages=[message],
         )
 
+    # Only the owning worker imports a scenario file.
+    if scenarios:
+        return results, {}, len(ready)
+
     # Count before execution. Import each selected module only once.
     suites = {}
     total = 0
-    scenario_targets = planned.targets if scenarios else None
-    if scenarios:
-        paths = cases.keys()
-    else:
-        paths = dict.fromkeys(t.path for t in planned.targets)
-    for path in paths:
+    for target in ready:
+        path = target.path
         result = ResultItem(label=path.name)
         results[path] = result
         if not stable():
-            block_suite(result, cases.get(path), INPUTS_CHANGED)
+            result.record("BLOCKED", INPUTS_CHANGED)
             continue
         with capture_errors(path, result, scenarios=scenarios):
             register = partial(
                 pending.callback, release_module, path, result
             )
-            admitted = cases[path].keys() if scenarios else None
-            suite = load_suite(
-                path,
-                scenario_targets=scenario_targets,
-                admitted_cases=admitted,
-                on_abandon=register,
-            )
+            suite = load_suite(path, on_abandon=register)
             total += suite.countTestCases()
             suites[path] = suite
 
@@ -364,49 +390,21 @@ def report_issue(progress, path, result):
         progress.issue(str(path), result.status, message)
 
 
-def execute(
-    suites, results, progress, cases, lease, stable, *, scenarios
-):
+def execute(suites, results, progress, stable):
     successful = True
-    blocked = ""
+    blocked = False
     for path, suite in suites.items():
         result = results[path]
-        if not blocked and not stable():
-            blocked = INPUTS_CHANGED
-        if blocked:
-            block_suite(result, cases.get(path), blocked)
+        if not stable():
+            blocked = True
+            result.record("BLOCKED", INPUTS_CHANGED)
             continue
 
-        outcomes = LiveResults(
-            progress,
-            scenarios=scenarios,
-            cases=cases.get(path),
-            lease=lease,
-            inputs_stable=stable if scenarios else None,
-        )
+        outcomes = LiveResults(progress)
         result.children = outcomes.items
-        with capture_errors(path, result, scenarios=scenarios):
+        with capture_errors(path, result, scenarios=False):
             suite.run(result=outcomes)
-        if outcomes.cleanup_pending:
-            blocked = "Previous cleanup unconfirmed"
-            if outcomes.unstarted:
-                block_suite(
-                    result, outcomes.unstarted, "Case did not start"
-                )
-        elif outcomes.unstarted and not stable():
-            blocked = INPUTS_CHANGED
-            block_suite(result, outcomes.unstarted, blocked)
         report_issue(progress, path, result)
         if not outcomes.wasSuccessful():
             successful = False
-    return successful, bool(blocked)
-
-
-def block_suite(result, cases, reason):
-    if not cases:
-        result.record("BLOCKED", reason)
-        return
-    for case in cases:
-        child = ResultItem(label=case)
-        child.record("BLOCKED", reason)
-        result.children.append(child)
+    return successful, blocked
