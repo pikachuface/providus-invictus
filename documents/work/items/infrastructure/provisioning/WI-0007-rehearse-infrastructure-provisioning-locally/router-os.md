@@ -3,7 +3,7 @@
 Check the first OpenTofu plan over port 3 on a disposable
 MikroTik Cloud Hosted Router (CHR).
 
-The [lab][progress] stops after the plan and certificate check.
+The [lab][check] stops after the plan and certificate check.
 [Later steps](#proposed-pull-requests) need owner approval.
 A virtual console cannot prove RB5009 recovery.
 
@@ -16,6 +16,7 @@ A virtual console cannot prove RB5009 recovery.
 - [Prepare the same configuration](#prepare-the-same-configuration)
 - [Hand over to OpenTofu](#hand-over-to-opentofu)
   - [Why these choices?](#why-these-choices)
+- [Why REST?](#why-rest)
 - [Acceptance checks](#acceptance-checks)
   - [Tagged VLAN 99 entering port 4](#tagged-vlan-99-entering-port-4)
   - [Failure and cleanup](#failure-and-cleanup)
@@ -98,7 +99,7 @@ checks on all three ports remain proposals.
 | Port | Endpoint | Purpose |
 | --- | --- | --- |
 | 2 | Access point stand-in | Send and observe tagged traffic. |
-| 3 | Operator | Reach the RouterOS API from Trusted 90. |
+| 3 | Operator | Reach RouterOS over HTTPS from Trusted 90. |
 | 4 | Server stand-in | Check management and VM traffic. |
 
 QEMU receives [open TAP handles] so the clients need neither
@@ -144,19 +145,19 @@ changes to the access path.
 
 1. The [worker] logs in and [identifies interfaces][inventory]
    on fresh CHR. It fills in [console.rsc][script] for this run,
-   sets temporary credentials, enables API-SSL, opens the path
+   sets temporary credentials, enables `www-ssl`, opens the path
    through Trusted 90 to Management 99 and waits for port 3 to
    forward.
 2. OpenTofu starts offline with fresh state, a restricted
    environment, a read-only lockfile and a [local mirror][tools].
    The [provider] trusts the certificate read from the console.
-   It reaches `10.10.99.1:8729` through `10.10.90.1` on port 3
-   without DHCP or DNS.
+   It uses [REST over HTTPS](#why-rest) at `10.10.99.1:443`
+   through `10.10.90.1` on port 3 without DHCP or DNS.
 3. [imports.tf][imports] declares [imports][Import] for the
    bridge, port 3 membership, two VLAN interfaces and their
    gateways. The [check][matches] requires unchanged imports
    and additions. OpenTofu doesn’t manage the accounts,
-   certificate or API service.
+   certificate or HTTPS service.
 4. Trusting another certificate for the same address must yield
    just one error, an unknown issuer on the router connection.
 
@@ -164,18 +165,12 @@ changes to the access path.
 
 The coordinator chose this design after the [trial][progress].
 
-- **Stalled plans.** The [adapter][tofu] stops a plan after
-  five seconds and restarts it until the deadline. The longest
-  successful plan under load took one second. Failed plans
-  aren’t retried. Plans only read. **Never retry apply blindly.**
-  A [lost reply][retry] can leave a new object on CHR missing
-  from OpenTofu state.
 - **Certificate.** CHR signs its own certificate for `10.10.99.1`.
   The private key stays on CHR. No workstation CA is needed.
   Each guest has its own certificate, so trusting a different
   one for the same address tests identity without a second guest.
 - **Certificate retry.** CHR can [briefly refuse][retry] its
-  new certificate. The console tries the API-SSL assignment
+  new certificate. The console tries to assign it to `www-ssl`
   up to five times, one second apart.
 - **Clock.** The trial needed no adjustment, so the console
   leaves the clock alone.
@@ -186,6 +181,51 @@ The coordinator chose this design after the [trial][progress].
   importing static entries requires internal numbers.
 - **WAN.** The console removes the initial DHCP client after
   checking it. OpenTofu plans a [disabled client][wan].
+
+## Why REST?
+
+On 2026-12-25 the owner chose **REST over HTTPS** to bypass
+a bug in provider 1.99.1 on the workstation. RouterOS isn’t
+the cause and needs no update for this.
+
+The provider’s binary API library can lose an early reply and
+wait forever. During apply, the router could create an object
+that OpenTofu never records in state. REST skips that library.
+
+We [repeated read-only plans][rest] on disposable CHR.
+
+| Connection | RouterOS | Plans that hung |
+| --- | --- | --- |
+| Binary API | 7.24.8 | 39 of 1,148 |
+| Binary API | 7.25.3 (latest stable at the time) | 4 of 148 |
+| REST over HTTPS | 7.24.8 | 0 of 713 |
+
+**Outside the repository**, OpenTofu applied the same code over
+REST on both CHR versions. The next plan was empty. OpenTofu
+then detected and repaired four manual changes.
+
+**Cost.** `www-ssl` exposes WebFig too, but [WI-0004][access]
+already plans to use port 443 for it. [The script][script]
+disables API-SSL. Both CHR versions required `api` and `rest-api`
+together. The account lacks the [`web` right for WebFig][rights].
+
+**Alternatives**
+
+- **Restart stalled plans.** The lab did this before switching
+  to REST. It works for read-only plans. Apply writes, so
+  repeating it after a lost reply is unsafe.
+- **Wait for a fix.** The [issue][bug] was open. The provider’s
+  maintainers had merged nothing since 2026-03-16.
+- **Fix the library ourselves.** We’d have to build and maintain
+  our own provider.
+- **Use a patched provider fork.** [TohaUA 2.11.0][toha] needs
+  RouterOS 7.25 or later, ruling it out while the lab uses 7.24.8.
+  [forthal 2.17.0][forthal] worked but the fork was a week old
+  and changing daily. Either fork would entrust the router
+  password to a new maintainer’s code.
+
+Revisit when the provider ships a fixed library or stops
+working with the installed RouterOS version.
 
 ## Acceptance checks
 
@@ -272,16 +312,13 @@ in `tests/scenarios/infrastructure/network/sites/home/`.
 
 ## Proposed pull requests
 
-Step 1 is [implemented][progress]. The owner decides separately
-on each later step.
+Steps [1][progress] and [2][rest] are implemented. Steps 3 and 4
+need separate owner approval.
 
 1. **Open the path on port 3.** Plan against disposable CHR
    and reject a wrong certificate.
-2. **Switch OpenTofu to REST over HTTPS.** This avoids the
-   [affected library][retry]. Replace `api-ssl` with `www-ssl`,
-   grant `rest-api`, change [`hosturl`][provider], remove plan
-   restarts and repeat the check. [WI-0004][access] leaves the
-   transport open and already proposes HTTPS for WebFig.
+2. **[Switch OpenTofu to REST over HTTPS](#why-rest).** Run the
+   same check without restarting stalled plans.
 3. **Apply the plan.** Apply exactly the checked plan on the
    same guest. Plan again with the same state and inputs.
    Require no changes. Compare static objects from the console
@@ -348,6 +385,13 @@ tagged Management traffic on port 4 separately.
 [inventory]: ../../../../../../tools/lab/adapters/chr_console.py
 [identity]: #identify-the-interfaces
 [progress]: README.md#open-the-path-on-port-3
+[rest]: README.md#switch-opentofu-to-rest-over-https
+[bug]: https://github.com/go-routeros/routeros/issues/33
+[rights]: https://manual.mikrotik.com/docs/cli-reference/user/group/
+[toha]:
+  https://github.com/TohaUA/terraform-provider-routeros/releases/tag/v2.11.0
+[forthal]:
+  https://github.com/forthal/terraform-provider-routeros/releases/tag/v2.17.0
 [retry]: README.md#found-while-testing
 [worker]: ../../../../../../tools/lab/adapters/worker.py
 [sandbox]: ../../../../../../tools/lab/adapters/sandbox.py

@@ -292,8 +292,9 @@ Add new files there or the [offline check][mounts] fails.
 
 For `planned`, the worker logs in, identifies interfaces and
 runs [console.rsc][script] on fresh CHR. Only the console
-changes RouterOS. [OpenTofu][plan] connects through port 3
-with the real provider, trusting CHR’s public certificate.
+changes RouterOS. [OpenTofu][plan] uses the real provider to
+connect through port 3 over [HTTPS][rest]. It trusts CHR’s
+public certificate.
 
 The [check][matches] requires unchanged imports and additions,
 at least one each. With a different certificate trusted for
@@ -337,12 +338,10 @@ no supported way to view it.
 
   - Here `reason=launcher lost` matches, but the relay died too
     early. The test expects to lose it **after login**.
-  - `reason=deadline` means the [launch time limit][limits] ran out.
-    For the plan, the lab restarts any attempt that takes five
-    seconds, because the provider can [lose a reply][lost]. Every
-    attempt may have hung, so run the case again. If it repeats,
-    check `pvid=90` on port 3 in [console.rsc][script]. A missing
-    value or bracket there can leave CHR waiting for input.
+  - `reason=deadline` means the [launch time limit][limits] expired.
+    For `planned`, check `pvid=90` on port 3 in [console.rsc][script].
+    A wrong PVID cuts OpenTofu off. The plan waits until the deadline.
+    A missing value or bracket can leave CHR waiting for input.
   - `reason=console failed` means CHR gave an [unexpected
     reply][replies] during login, identification or setup.
     The report can’t tell you which reply was wrong. For `planned`,
@@ -357,8 +356,10 @@ no supported way to view it.
     1. From the repository root, repeat the [grep][tools]
        with `archive` set to the ZIP in `open-tofu/` on the SSD.
     2. Match [imports.tf][imports] names to [console.rsc][script].
-    3. Match its `opentofu` account to `router_username` in
-       [open_tofu.py][plan].
+    3. Check that `www-ssl` uses the exported certificate and
+       [the provider][provider] uses HTTPS.
+    4. Match the `opentofu` account to `router_username` in
+       [open_tofu.py][plan]. Check its group has `api` and `rest-api`.
 
   - `reason=plan differs` means missing imports or additions,
     or unexpected actions such as changes, replacements or
@@ -483,7 +484,8 @@ scenarios to check the actual runtime.
 [zip-provider]:
   https://github.com/terraform-routeros/terraform-provider-routeros/releases/tag/v1.99.1
 [plan]: adapters/open_tofu.py
-[lost]: https://github.com/go-routeros/routeros/issues/33
+[rest]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/README.md#why-rest
 [matches]: models/first_plan.py
 [vlans]: ../../infrastructure/network/sites/home/vlans/
 [router]: ../../infrastructure/network/sites/home/open-tofu/router-os/

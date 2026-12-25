@@ -7,6 +7,7 @@ RouterOS configuration managed with OpenTofu.
 
 - [Access point on port 2](#access-point-on-port-2)
 - [Choose the router hardware](#choose-the-router-hardware)
+- [Why REST?](#why-rest)
 - [First run on CHR](#first-run-on-chr)
 - [Check the home VLANs offline](#check-the-home-vlans-offline)
   - [Review module inputs](#review-changes-to-module-inputs)
@@ -54,20 +55,31 @@ object at the root.
 - `bridge_mac` sets the fixed bridge address. Use a nonzero
   unicast MAC with colons.
 
+## Why REST?
+
+The [provider](providers.tf) on the workstation uses **REST
+over HTTPS** because its binary API (`apis://`) library can
+lose a reply and wait forever. During apply, the router could
+create an object that OpenTofu never records in state.
+RouterOS isn’t the cause and needs no update for this.
+See [CHR results and alternatives][decision].
+
 ## First run on CHR
 
-**Rehearsed only on CHR 7.24.8, never on an RB5009.** Real
+**The lab uses CHR 7.24.8. No RB5009 was tested.** Real
 hardware requires separate owner approval.
 
 [console.rsc](first-run/console.rsc) requires a fresh router
 without default configuration. It sets the admin password,
-disables unencrypted services and the reverse proxy, removes
-all DHCP clients and creates an API account and one-day
-certificate. It bridges port 3 with two VLANs for API access.
+disables unencrypted services, both binary API services and
+the reverse proxy, removes all DHCP clients and bridges port 3
+with two VLANs. It also enables `www-ssl` on port 443 with a
+one-day certificate, exposing WebFig as well as REST. It creates
+the `opentofu` account without the [`web` right][rights].
 
 The [lab][plan] adds [imports.tf][imports] to its temporary root.
 OpenTofu plans to adopt six objects from the console and
-[create the rest](main.tf). Nothing is applied.
+[create the rest](main.tf). The lab stops before apply.
 
 Keep imports in [first-run/](first-run/).
 In the root module they break [mocked tests][mocked] with
@@ -157,6 +169,9 @@ ID and check each `vlan_gateway` binds `10.10.<ID>.1/24` to
 that interface.
 
 [spare roles]: switching/ports.tf
+[rights]: https://manual.mikrotik.com/docs/cli-reference/user/group/
+[decision]:
+  ../../../../../../documents/work/items/infrastructure/provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/router-os.md#why-rest
 [imports]: first-run/imports.tf
 [mocked]: #check-the-home-vlans-offline
 [plan]: ../../../../../../tools/lab/README.md#check-the-first-plan
