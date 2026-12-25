@@ -1,5 +1,7 @@
-"""Verify a fresh CHR guest through its private serial pipes."""
+"""Verify the CHR console and open the path for the first plan."""
 
+import os
+import re
 import select
 import sys
 
@@ -7,6 +9,8 @@ from tools.lab.models import chr_interfaces
 
 
 CONSOLE_FAILURE = "console failed"
+SCRIPT = "/console.rsc"
+PASSWORD_BYTES = 16
 LOGIN_NAME = b"admin+ct250w"
 PASSWORD_PROMPT = LOGIN_NAME + b"\r\nPassword: "
 LICENCE_PROMPT = (
@@ -113,6 +117,12 @@ class _Console:
             if _reply_complete(reply, previous_size, ending):
                 return bytes(reply)
 
+    def configure(self, text):
+        """RouterOS replies to successful setup with a prompt only."""
+        reply = self.exchange(text + b"\r", SHELL_PROMPT)
+        if reply != text + b"\r\n\r" + SHELL_PROMPT:
+            raise ProofRefused("Unexpected setup output.")
+
     def command(self, text):
         reply = self.exchange(text + b"\r", SHELL_PROMPT)
         echo = text + b"\r\n\r"
@@ -154,12 +164,46 @@ def _identify(console, addresses):
         raise ProofRefused("Unexpected CHR inventory.") from None
 
 
+def _open_path(console, factory_names, addresses):
+    workstation = "port_3_personal_workstation"
+    # Reserve a separate suffix outside the synthetic NIC indices.
+    bridge_mac = addresses[workstation].rsplit(":", 1)[0] + ":F0"
+    router_password = os.urandom(PASSWORD_BYTES).hex()
+    values = {
+        "<port 3 factory name>": factory_names[workstation],
+        "<bridge MAC>": bridge_mac,
+        "<admin password>": os.urandom(PASSWORD_BYTES).hex(),
+        "<opentofu password>": router_password,
+    }
+    with open(SCRIPT) as source:
+        script = source.read()
+    for placeholder, value in values.items():
+        script = script.replace(placeholder, value)
+    for line in script.splitlines():
+        if line and not line.startswith("#"):
+            console.configure(line.encode("ascii"))
+
+    reply = console.command(b":put [/file/get api.crt contents]")
+    router_certificate = reply.replace("\r\n", "\n").strip() + "\n"
+    if not re.fullmatch(
+        r"-----BEGIN CERTIFICATE-----\n"
+        r"(?:[A-Za-z0-9+/]+\n)*[A-Za-z0-9+/]+={0,2}\n"
+        r"-----END CERTIFICATE-----\n", router_certificate,
+    ):
+        raise ProofRefused("Expected one public certificate.")
+
+    return (
+        dict(factory_names=factory_names, bridge_mac=bridge_mac),
+        router_password, router_certificate,
+    )
+
+
 def verify(guest, marker, addresses, goal, remaining_bytes):
     """Start after the versioned login prompt.
 
     Control pipe EOF cancels the proof. Serial EOF is an error.
     """
-    if goal not in ("authenticated", "identified"):
+    if goal not in ("authenticated", "identified", "planned"):
         raise ValueError("Invalid CHR console goal.")
     if addresses != chr_interfaces.addresses(marker):
         raise ValueError("Unexpected CHR address assignment.")
@@ -167,8 +211,22 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
     console = _Console(guest, remaining_bytes)
     try:
         _authenticate(console, marker)
-        if goal == "identified":
-            _identify(console, addresses)
+        if goal in ("identified", "planned"):
+            factory_names = _identify(console, addresses)
+        if goal == "planned":
+            # Only this goal mounts open_tofu.py.
+            from tools.lab.adapters import open_tofu
+
+            (
+                hardware, router_password, router_certificate
+            ) = _open_path(console, factory_names, addresses)
+            failure = open_tofu.plan(
+                hardware, router_password, router_certificate
+            )
+            # RouterOS logs refused API logins here. A quiet check
+            # would replace the plan's reason with a console failure.
+            if failure:
+                return failure, console.remaining_bytes
         console.require_quiet()
     except Cancelled:
         return None

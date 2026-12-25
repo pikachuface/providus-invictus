@@ -279,7 +279,7 @@ print("closed")
 supervisor.CONSOLE_SECONDS = {seconds}
 
 
-def command(fault, *, disk_fd, console):
+def command(fault, *, disk_fd, console, mounts):
     assert not fault
     return [sys.executable, "-ISB", "-c", {source!r}, console]
 

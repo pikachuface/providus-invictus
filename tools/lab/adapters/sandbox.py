@@ -2,15 +2,30 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import stat
 from pathlib import Path
+from tempfile import TemporaryFile
 
 from . import worker
 
 
+REPOSITORY = Path(__file__).parents[3]
+HOME_SITE = REPOSITORY / "infrastructure/network/sites/home"
+SCENARIO_MANIFEST = REPOSITORY / (
+    "tests/scenarios/infrastructure/network/"
+    "router-os-open-tofu/manifest.json"
+)
 RUNTIME = Path("/usr/lib64")
 CHR_BIOS_SOURCE = "/usr/share/qemu/bios-256k.bin"
+
+# Nothing else from a VLAN manifest may enter the sandbox.
+VLAN_SETTING = re.compile(
+    r"(vlan_id|subnet|gateway|dynamic_dhcp_enabled): [\w./]+"
+    r"|dhcp_range:|  (start|end): [\w./]+"
+)
 
 
 def runtime_file(name):
@@ -23,9 +38,75 @@ def runtime_file(name):
     return target
 
 
+def plan_inputs():
+    from . import chr_console, open_tofu
+
+    # The runner checks exactly these files for links and changes.
+    files = json.loads(SCENARIO_MANIFEST.read_text())["files"]
+    first_run = HOME_SITE / "open-tofu/router-os/first-run"
+    inputs = {}
+    for name in files["test_plan.py"]["inputs"]:
+        path = REPOSITORY / name
+        if not path.is_relative_to(HOME_SITE):
+            continue
+        if path == first_run / "console.rsc":
+            inputs[path] = chr_console.SCRIPT
+        elif path == first_run / "imports.tf":
+            inputs[path] = f"{open_tofu.ROOT_MODULE}/imports.tf"
+        else:
+            relative = path.relative_to(HOME_SITE)
+            inputs[path] = f"{open_tofu.WORK}/{relative}"
+    return inputs
+
+
+def _network_settings(vlan_manifest):
+    # Some YAML readers also break lines here, others don't.
+    if re.search("[\x85\u2028\u2029]", vlan_manifest):
+        raise ValueError("Unexpected line break in a VLAN manifest.")
+
+    # Keep the owner's device list outside the sandbox. It must
+    # come last. Comments may name devices too, so drop those as well.
+    kept, devices = [], False
+    for line in vlan_manifest.split("\n"):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if devices and line.startswith(" "):
+            continue
+        if line == "devices:" and not devices:
+            devices = True
+            continue
+        if devices or not VLAN_SETTING.fullmatch(line):
+            raise ValueError("Unexpected line in a VLAN manifest.")
+        kept.append(line)
+    return "\n".join(kept) + "\n"
+
+
+def open_plan_mounts(pins, directory, identity):
+    """Open the tools and copy the router files for one plan."""
+    from . import chr_image, open_tofu
+
+    tofu, archive = chr_image.open_tools(pins, directory, identity)
+    provider = "registry.opentofu.org/terraform-routeros/routeros"
+    archive_name = chr_image.PROVIDER_ARCHIVE.name
+    package = f"{open_tofu.MIRROR}/{provider}/{archive_name}"
+    mounts = [
+        ("--ro-bind-fd", tofu, open_tofu.TOFU),
+        ("--ro-bind-fd", archive, package),
+    ]
+    for path, target in plan_inputs().items():
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".yaml":
+            text = _network_settings(text)
+        copy = pins.enter_context(TemporaryFile())
+        copy.write(text.encode())
+        copy.seek(0)
+        mounts.append(("--ro-bind-data", copy.fileno(), target))
+    return mounts
+
+
 def command(
     marker: str, fault: str = "", *,
-    disk_fd: int | None = None, console: str = "",
+    disk_fd: int | None = None, console: str = "", mounts=(),
 ) -> list[str]:
     mode = None if disk_fd is None else "chr"
     if type(console) is not str:
@@ -94,10 +175,22 @@ def command(
             "--bind-fd", str(disk_fd), worker.CHR_DISK,
         ])
     if console:
-        for path in (
+        modules = [
             "models/chr_interfaces.py",
             "adapters/chr_console.py",
-        ):
+        ]
+        if console == "planned":
+            from .open_tofu import WORK
+
+            modules.extend([
+                "models/first_plan.py",
+                "adapters/open_tofu.py",
+            ])
+            argv.extend(["--tmpfs", "/tmp", "--tmpfs", WORK])
+            for option, fd, target in mounts:
+                argv.extend([option, str(fd), target])
+
+        for path in modules:
             argv.extend([
                 "--ro-bind", str(here.parent / path),
                 f"/tools/lab/{path}",

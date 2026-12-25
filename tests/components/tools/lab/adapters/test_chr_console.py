@@ -1,13 +1,19 @@
 import io
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
-from tools.lab.adapters import chr_console
+from tools.lab.adapters import chr_console, open_tofu
 from tools.lab.models.chr_interfaces import addresses
 
 
+GUEST_CERTIFICATE = (
+    "-----BEGIN CERTIFICATE-----\n"
+    "Z3Vlc3Q=\n"
+    "-----END CERTIFICATE-----\n"
+)
 MARKER = "0123456789abcdef"
 SHELL_PROMPT = b"\r\r\r\x1b[9999B[admin@CHR] > "
 PROOF = b':put ("01234567" . "89abcdef")'
@@ -388,3 +394,119 @@ class ConsoleTests(TestCase):
         with self.assertRaises(ValueError):
             dialogue.verify()
         dialogue.guest.stdout.read.assert_not_called()
+
+    def test_planning_follows_observed_port_and_silent_setup(self):
+        steps = identification()
+        # The test inventory puts the workstation on ether4.
+        factory_names = {
+            "port_1_wan": "ether1",
+            "port_2_access_point": "ether3",
+            "port_3_personal_workstation": "ether4",
+            "port_4_proxmox_server": "ether2",
+            "port_5_unused": "ether6",
+            "port_6_unused": "ether8",
+            "port_7_unused": "ether5",
+            "port_8_work_laptop": "ether7",
+            "sfp_1_unused": "ether9",
+        }
+        bridge = "02:01:23:45:67:F0"
+        hardware = {
+            "factory_names": factory_names,
+            "bridge_mac": bridge,
+        }
+        router_password = bytes(range(16))
+        admin_password = bytes(reversed(range(16)))
+        path = Path(
+            "infrastructure/network/sites/home/open-tofu/"
+            "router-os/first-run/console.rsc"
+        )
+        script = path.read_text()
+        filled = script.replace("<port 3 factory name>", "ether4")
+        filled = filled.replace("<bridge MAC>", bridge)
+        filled = filled.replace(
+            "<admin password>", admin_password.hex()
+        )
+        filled = filled.replace(
+            "<opentofu password>", router_password.hex()
+        )
+        for line in filled.splitlines():
+            if not line or line.startswith("#"):
+                continue
+            self.assertFalse("<" in line, "Unresolved placeholder.")
+            text = line.encode()
+            reply = text + b"\r\n\r" + SHELL_PROMPT
+            steps.append((text + b"\r", reply))
+
+        read = b":put [/file/get api.crt contents]"
+        pem = GUEST_CERTIFICATE
+        printed = pem.encode().replace(b"\n", b"\r\n")
+        steps.append(command(read, printed))
+        dialogue = Dialogue(steps)
+        with (
+            patch("builtins.open", mock_open(read_data=script)),
+            patch.object(
+                chr_console.os, "urandom",
+                side_effect=[router_password, admin_password],
+            ),
+            patch.object(open_tofu, "plan") as plan,
+        ):
+            plan.return_value = None
+            event, _ = dialogue.verify("planned")
+
+        self.assertEqual(event, "planned")
+        self.assertEqual(len(dialogue.steps), 0)
+        self.assertEqual(plan.call_count, 1)
+        expected = (hardware, router_password.hex(), pem)
+        self.assertEqual(plan.call_args.args, expected)
+
+    def test_only_one_public_certificate_can_reach_the_plan(self):
+        read = b":put [/file/get api.crt contents]"
+        pem = GUEST_CERTIFICATE.encode()
+
+        with (
+            patch("builtins.open", mock_open(read_data="")),
+            patch.object(open_tofu, "plan") as plan,
+        ):
+            for invalid in (
+                b"",
+                pem + pem,
+                pem + b"-----BEGIN PRIVATE KEY-----",
+                b"extra" + pem,
+            ):
+                steps = identification() + [command(read, invalid)]
+                self.assert_refused(steps, "planned")
+            plan.assert_not_called()
+
+    def test_console_log_spoils_success_but_keeps_a_plan_reason(self):
+        read = b":put [/file/get api.crt contents]"
+        pem = GUEST_CERTIFICATE.encode()
+        steps = identification() + [command(read, pem)]
+
+        with (
+            patch("builtins.open", mock_open(read_data="")),
+            patch.object(open_tofu, "plan") as plan,
+        ):
+            for result, expected in (
+                ("plan failed", "plan failed"),
+                (None, "console failed"),
+            ):
+                plan.return_value = result
+                dialogue = Dialogue(steps, trailing_read=b"log")
+                event, _ = dialogue.verify("planned")
+                self.assertEqual(event, expected)
+
+    def test_setup_output_refuses_proof_before_planning(self):
+        read = b":put [/file/get api.crt contents]"
+        pem = GUEST_CERTIFICATE.encode()
+        reply = command(read, pem)
+        with (
+            patch("builtins.open", mock_open(read_data="setup")),
+            patch.object(open_tofu, "plan", return_value=None),
+        ):
+            # An empty output here prints a blank line.
+            for output in (b"", b"unexpected"):
+                steps = identification() + [
+                    command(b"setup", output),
+                    reply,
+                ]
+                self.assert_refused(steps, "planned")

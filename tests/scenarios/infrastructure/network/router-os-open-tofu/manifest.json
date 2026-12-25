@@ -1,0 +1,56 @@
+{
+  "files": {
+    "test_plan.py": {
+      "inputs": [
+        "tests/scenarios/tools/lab/lifetime.py",
+        "tools/lab/execution/lifetime.py",
+        "tools/lab/execution/supervisor.py",
+        "tools/lab/adapters/chr_image.py",
+        "tools/lab/adapters/sandbox.py",
+        "tools/lab/adapters/runtime.txt",
+        "tools/lab/adapters/worker.py",
+        "tools/lab/models/chr_interfaces.py",
+        "tools/lab/adapters/chr_console.py",
+        "tools/lab/models/first_plan.py",
+        "tools/lab/adapters/open_tofu.py",
+        "infrastructure/network/sites/home/open-tofu/router-os/main.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/providers.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/validation.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/variables.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/versions.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/vlans.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/firewall/versions.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/routing/addresses.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/routing/routes.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/routing/variables.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/routing/versions.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/routing/vlan-interfaces.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/services/dns.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/services/versions.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/switching/outputs.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/switching/ports.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/switching/variables.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/switching/versions.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/switching/vlans.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/system/versions.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl",
+        "infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc",
+        "infrastructure/network/sites/home/open-tofu/router-os/first-run/imports.tf",
+        "infrastructure/network/sites/home/vlans/guests.yaml",
+        "infrastructure/network/sites/home/vlans/home-automation.yaml",
+        "infrastructure/network/sites/home/vlans/management.yaml",
+        "infrastructure/network/sites/home/vlans/personal.yaml",
+        "infrastructure/network/sites/home/vlans/servers.yaml",
+        "infrastructure/network/sites/home/vlans/trusted.yaml",
+        "infrastructure/network/sites/home/vlans/work.yaml"
+      ],
+      "memory_mib": 1024,
+      "storage_mib": 8,
+      "guest_disk_mib": 128,
+      "cases": {
+        "PlanTests.test_first_run": {}
+      }
+    }
+  }
+}

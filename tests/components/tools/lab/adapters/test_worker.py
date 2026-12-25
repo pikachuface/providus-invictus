@@ -235,11 +235,17 @@ class WiringTests(WorkerFixture):
         replace(patch.object(worker, "tap_namespace", owners.get))
 
         self.inspected = []
+        self.changes = []
 
         def query(*args):
+            network = system.setns.call_args.args[0]
+            if "add" in args or "set" in args:
+                self.assertEqual(self.inspected, [11, 13, 15, 10])
+                self.drop.assert_not_called()
+                self.changes.append((network, args))
+                return
             if args != ("address", "show"):
                 return []
-            network = system.setns.call_args.args[0]
             self.inspected.append(network)
             links = [{"ifname": "lo", "flags": ["LOOPBACK"]}]
             if network != 10:
@@ -247,6 +253,35 @@ class WiringTests(WorkerFixture):
             return links
 
         replace(patch.object(worker, "ip", query))
+
+    def test_only_planning_configures_the_verified_port_three(self):
+        self.source.buffer = io.BytesIO(b"continue\nboot\n")
+
+        def launch(*args, **options):
+            self.assertEqual(worker.os.setns.call_args.args[0], 13)
+            self.drop.assert_called_once()
+            return self.launch.return_value
+
+        self.launch.side_effect = launch
+        with patch.object(worker, "wait_for_chr"):
+            worker.run(MARKER, "", "planned")
+
+        self.launch.assert_called_once()
+        self.assertEqual(self.changes, [
+            (13, ("address", "add", "10.10.90.10/24", "dev", "tap0")),
+            (13, ("link", "set", "tap0", "up")),
+            (13, (
+                "route", "add", "10.10.99.0/24", "via", "10.10.90.1",
+            )),
+        ])
+
+    def test_identification_keeps_the_disconnected_network(self):
+        self.source.buffer = io.BytesIO(b"continue\n")
+
+        worker.run(MARKER, "", "identified")
+
+        self.assertFalse(self.changes)
+        self.assertEqual(worker.os.setns.call_args.args[0], 10)
 
     def test_creation_eof_releases_handles_without_booting(self):
         self.source.buffer = io.BytesIO()
@@ -413,7 +448,7 @@ class ProtocolTests(WorkerFixture):
     def test_bad_exit_after_ready_never_reports_closed(self):
         release = Mock()
 
-        def wire(stack, fault):
+        def wire(stack, fault, mode):
             stack.callback(release)
             return [11, 12, 13]
 

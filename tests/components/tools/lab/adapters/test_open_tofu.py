@@ -12,6 +12,7 @@ from unittest import TestCase
 from unittest.mock import call, patch
 
 from tools.lab.adapters import chr_console, open_tofu
+from tools.lab.execution.supervisor import CONSOLE_FAILURES
 
 
 # Captured from the provider. Preserve the complete diagnostic.
@@ -63,6 +64,8 @@ class PlanTests(TestCase):
         hardware = {"factory_names": {"port": "ether4"}}
         reason = open_tofu.plan(hardware, "private", "public")
         self.assertEqual(self.output.getvalue(), "")
+        if reason is not None:
+            self.assertIn(reason, CONSOLE_FAILURES["planned"])
         return reason
 
     def test_first_plan_then_reject_an_unrelated_issuer(self):

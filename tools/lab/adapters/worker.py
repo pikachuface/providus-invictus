@@ -19,7 +19,11 @@ TAP_PORTS = {
     "port_4_proxmox_server":       4,
 }
 PORTS = tuple(TAP_PORTS.values())
-CONSOLE_GOALS = ("authenticated", "identified")
+# The workstation is personal-workstation in vlans/trusted.yaml.
+WORKSTATION_CIDR = "10.10.90.10/24"
+WORKSTATION_GATEWAY = "10.10.90.1"
+MANAGEMENT_SUBNET = "10.10.99.0/24"
+CONSOLE_GOALS = ("authenticated", "identified", "planned")
 NETWORK = "/proc/self/ns/net"
 STANDARD_FDS = {0, 1, 2}
 CHILD_TIMEOUT_SECONDS = 2
@@ -191,7 +195,8 @@ def ip(*args):
         timeout=CHILD_TIMEOUT_SECONDS,
         check=True,
     )
-    return json.loads(result.stdout)
+    # Changes print nothing.
+    return json.loads(result.stdout) if result.stdout else None
 
 
 def check_routes():
@@ -234,7 +239,7 @@ def authorised(event, expected):
     return True
 
 
-def wire(stack, fault):
+def wire(stack, fault, mode):
     # The outer bwrap network may belong to another user
     # namespace. Create one we can return to after each TAP.
     disconnected = new_network(stack)
@@ -265,7 +270,19 @@ def wire(stack, fault):
     )
     if fault:
         raise ValueError("Fault escaped validation.")
+    if mode == "planned":
+        networks = dict(zip(TAP_PORTS, endpoints))
+        _become_workstation(networks["port_3_personal_workstation"])
     return taps
+
+
+def _become_workstation(endpoint):
+    # The only external link here is the guest’s own port 3.
+    # Both QEMU and OpenTofu run here after dropping privileges.
+    os.setns(endpoint, os.CLONE_NEWNET)
+    ip("address", "add", WORKSTATION_CIDR, "dev", "tap0")
+    ip("link", "set", "tap0", "up")
+    ip("route", "add", MANAGEMENT_SUBNET, "via", WORKSTATION_GATEWAY)
 
 
 DEBUG_PORT = 0xE9
@@ -527,7 +544,7 @@ def run(marker, fault, mode=None):
     check_sandbox()
     try:
         with ExitStack() as stack:
-            taps = wire(stack, fault)
+            taps = wire(stack, fault, mode)
             if taps is not None:
                 drop_privileges()
                 boot(stack, marker, taps, mode)

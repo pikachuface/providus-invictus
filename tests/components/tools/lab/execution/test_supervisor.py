@@ -71,6 +71,9 @@ class SupervisorTests(unittest.TestCase):
         with (
             TemporaryFile() as disk,
             patch.object(chr_image, "open_disk", return_value=disk),
+            patch.object(
+                sandbox, "open_plan_mounts", return_value=()
+            ),
         ):
             return self.exercise(
                 WORKER + source,
@@ -81,7 +84,7 @@ class SupervisorTests(unittest.TestCase):
 
     @patch.object(supervisor, "RUN_SECONDS", 0)
     def test_console_requires_exact_goal_and_stop(self):
-        for goal in ("authenticated", "identified"):
+        for goal in ("authenticated", "identified", "planned"):
             with self.subTest(goal=goal):
                 result = self.console_run(
                     replace_once(READY, "ready", goal) + CLOSED,
@@ -95,7 +98,12 @@ class SupervisorTests(unittest.TestCase):
                 self.assertFalse(result.error)
 
     def test_console_rejects_wrong_goal_and_unexpected_output(self):
-        for event in ("ready", "authenticated", "private text"):
+        for event in (
+            "ready",
+            "authenticated",
+            "private text",
+            "plan differs",
+        ):
             with self.subTest(event=event):
                 result = self.console_run(
                     replace_once(READY, "ready", event) + CLOSED
@@ -145,6 +153,20 @@ class SupervisorTests(unittest.TestCase):
                 self.assertEqual(result.disposal, "confirmed")
                 self.assertFalse(result.error)
 
+    def test_late_plan_refusal_cannot_confirm_identification(self):
+        state = supervisor.Pending(
+            event="identified", goal="identified", is_chr_guest=True
+        )
+        result = supervisor.Result(
+            last="verified", reason="deadline", exit_code=0
+        )
+
+        with self.assertRaises(ValueError):
+            supervisor._verify_cleanup(
+                result, b"plan differs\nclosed\n", state
+            )
+        self.assertEqual(result.disposal, "unconfirmed")
+
     def test_rejected_console_proof_still_needs_cleanup(self):
         rejected = replace_once(READY, "ready", "console failed")
 
@@ -170,6 +192,35 @@ class SupervisorTests(unittest.TestCase):
                 result = self.console_run(rejected + end)
                 self.assertEqual(result.disposal, "unconfirmed")
                 self.assertNotIn("private text", str(result))
+
+    def test_console_refusals_end_at_verified_only(self):
+        for reason in (
+            "console failed",
+            "plan failed",
+            "plan differs",
+            "wrong certificate accepted",
+        ):
+            with self.subTest(reason=reason):
+                source = replace_once(READY, "ready", reason) + CLOSED
+                result = self.console_run(source, "planned")
+                self.assertEqual(result.reason, reason)
+                self.assertEqual(result.last, "verified")
+                self.assertEqual(result.disposal, "confirmed")
+                self.assertFalse(result.error)
+                evidence = json.dumps(asdict(result))
+                self.assertEqual(read_result(evidence), result)
+
+                result.reason = "deadline"
+                result.disposal = "unconfirmed"
+                pending = supervisor.Pending(
+                    event="planned", goal="planned", is_chr_guest=True
+                )
+                supervisor._verify_cleanup(
+                    result, f"{reason}\nclosed\n".encode(), pending
+                )
+                self.assertEqual(result.disposal, "confirmed")
+                self.assertEqual(result.reason, "deadline")
+                self.assertEqual(result.last, "verified")
 
     def test_only_a_pending_console_goal_can_fail_validation(self):
         failed = "print('console failed', flush=True)\n"
@@ -400,15 +451,18 @@ print('ready', flush=True)
                 evidence = json.dumps(asdict(result))
                 self.assertEqual(read_result(evidence), result)
 
-    def test_sandbox_gets_only_the_disk_descriptor(self):
+    def test_sandbox_gets_only_the_granted_descriptors(self):
         reader, writer = os.pipe()
         self.addCleanup(os.close, reader)
         self.addCleanup(os.close, writer)
 
-        for goal in ("", "authenticated", "identified"):
+        for goal in ("", "authenticated", "identified", "planned"):
             with (
                 self.subTest(goal=goal),
                 TemporaryFile() as disk,
+                TemporaryFile() as tofu,
+                TemporaryFile() as source,
+                patch.object(sandbox, "open_plan_mounts") as prepare,
                 patch.object(
                     chr_image, "open_disk", return_value=disk
                 ),
@@ -416,6 +470,15 @@ print('ready', flush=True)
                 patch.object(subprocess, "Popen") as launch,
             ):
                 descriptor = disk.fileno()
+                mounts = ()
+                expected = (descriptor,)
+                if goal == "planned":
+                    mounts = [
+                        ("--ro-bind-fd", tofu.fileno(), "/tofu"),
+                        ("--ro-bind-data", source.fileno(), "/input"),
+                    ]
+                    prepare.return_value = mounts
+                    expected += (tofu.fileno(), source.fileno())
                 command.return_value = ["/usr/bin/bwrap"]
                 launch.side_effect = OSError("Uncertain launch")
 
@@ -423,10 +486,11 @@ print('ready', flush=True)
                     reader, writer, console=goal, **DISK_GRANT
                 )
                 command.assert_called_once_with(
-                    ANY, "", disk_fd=descriptor, console=goal
+                    ANY, "", disk_fd=descriptor, console=goal,
+                    mounts=mounts,
                 )
                 options = launch.call_args.kwargs
-                self.assertEqual(options["pass_fds"], (descriptor,))
+                self.assertEqual(options["pass_fds"], expected)
                 self.assertTrue(options["close_fds"])
                 self.assertTrue(disk.closed)
                 self.assertEqual(result.disposal, "unconfirmed")
@@ -501,7 +565,8 @@ print('ready', flush=True)
         self.assertEqual(read_result(evidence), result)
 
     def test_cancelled_goal_lists_only_allowed_endings(self):
-        for goal in ("ready", "authenticated", "identified"):
+        goals = ("ready", "authenticated", "identified", "planned")
+        for goal in goals:
             with self.subTest(goal=goal):
                 result = supervisor.Result(
                     last="verified", reason="deadline", exit_code=0
@@ -512,6 +577,12 @@ print('ready', flush=True)
                 expected = f"Expected closed or {goal} then closed"
                 if goal != "ready":
                     expected += " or console failed then closed"
+                if goal == "planned":
+                    expected += (
+                        " or plan failed then closed"
+                        " or plan differs then closed"
+                        " or wrong certificate accepted then closed"
+                    )
 
                 with self.assertRaises(ValueError) as error:
                     supervisor._verify_cleanup(

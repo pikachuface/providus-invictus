@@ -13,8 +13,17 @@ from time import monotonic
 
 RUN_SECONDS = 10
 CONSOLE_SECONDS = 40
-CONSOLE_GOALS = ("authenticated", "identified")
-CONSOLE_FAILURE = "console failed"
+CONSOLE_FAILURES = {
+    "authenticated": ("console failed",),
+    "identified": ("console failed",),
+    "planned": (
+        "console failed",
+        "plan failed",
+        "plan differs",
+        "wrong certificate accepted",
+    ),
+}
+CONSOLE_GOALS = tuple(CONSOLE_FAILURES)
 # Allow the worker both guest waits (terminate, then kill) and exit.
 CLOSE_SECONDS = 5
 REAP_SECONDS = 2
@@ -43,11 +52,13 @@ class Pending:
     goal: str = "ready"
 
 
-def _command(fault, *, disk_fd=None, console=""):
+def _command(fault, *, disk_fd, console, mounts):
     from tools.lab.adapters.sandbox import command
 
     marker = secrets.token_hex(8)
-    argv = command(marker, fault, disk_fd=disk_fd, console=console)
+    argv = command(
+        marker, fault, disk_fd=disk_fd, console=console, mounts=mounts
+    )
     if not argv or argv[0] != "/usr/bin/bwrap":
         raise ValueError("Expected the lab sandbox")
     return argv
@@ -108,21 +119,31 @@ def supervise(
             raise ValueError("Missing CHR disk grant")
         if is_chr_guest and fault:
             raise ValueError("Unexpected CHR wiring fault")
-        with ExitStack() as disks:
+        with ExitStack() as pins:
             descriptor = None
             descriptors = ()
             if is_chr_guest:
                 require_chr_grant(chr_directory, chr_identity)
                 from tools.lab.adapters.chr_image import open_disk
 
-                disk = disks.enter_context(
+                disk = pins.enter_context(
                     open_disk(chr_directory, chr_identity)
                 )
                 descriptor = disk.fileno()
                 descriptors = (descriptor,)
 
+            mounts = ()
+            if console == "planned":
+                from tools.lab.adapters import sandbox
+
+                mounts = sandbox.open_plan_mounts(
+                    pins, chr_directory, chr_identity
+                )
+                descriptors += tuple(fd for _, fd, _ in mounts)
+
             command = _command(
-                fault, disk_fd=descriptor, console=console
+                fault, disk_fd=descriptor, console=console,
+                mounts=mounts,
             )
             launch_attempted = True
             worker = _launch(command, descriptors)
@@ -218,13 +239,11 @@ def _monitor(
             continue
 
         event = pending.event
-        if (
-            event in CONSOLE_GOALS
-            and line == CONSOLE_FAILURE.encode("ascii")
-        ):
+        reason = line.decode("ascii", "replace")
+        if reason in CONSOLE_FAILURES.get(event, ()):
             line.clear()
             pending.event = None
-            return CONSOLE_FAILURE
+            return reason
         if line != event.encode("ascii"):
             if pending.is_chr_guest:
                 raise ValueError(f"Expected worker event {event}")
@@ -310,8 +329,8 @@ def _verify_cleanup(result, output, state):
         endings = [(pending, "closed")]
         if state.is_chr_guest and pending == state.goal:
             endings.insert(0, ("closed",))
-            if pending in CONSOLE_GOALS:
-                endings.append((CONSOLE_FAILURE, "closed"))
+            for reason in CONSOLE_FAILURES.get(pending, ()):
+                endings.append((reason, "closed"))
 
         allowed = [
             ("\n".join(events) + "\n").encode("ascii")
