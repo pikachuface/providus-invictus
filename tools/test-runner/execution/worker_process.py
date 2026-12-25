@@ -335,8 +335,10 @@ class Worker:
     def grant(self, directory=None):
         code = b"+"
         if directory is not None:
-            path = json.dumps(str(directory)).encode("ascii")
-            code = b"D" + path + b"\n"
+            # The name may already refer to a replacement directory.
+            info = os.fstat(self.disks.descriptor)
+            grant = [str(directory), info.st_dev, info.st_ino]
+            code = b"D" + json.dumps(grant).encode("ascii") + b"\n"
             if len(code) > PIPE_BUF:
                 raise OSError(f"Guest path too long: {directory}")
         self.permit(code)

@@ -7,23 +7,28 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**Diskless KVM isolation and cleanup.** On the initial snapshot
-of [draft PR #47][isolation] (`b4d338d`), all 50 [offline lab tests]
-and all 8 [KVM scenarios][vm] passed with zero skips.
-We’re preparing [guest disk storage](#guest-disk-storage).
-The [RouterOS rehearsal][design] remains a proposal.
+**All 10 KVM scenarios passed again at `e34c494` with zero skips.**
+Both MikroTik Cloud Hosted Router (CHR) guests reached the
+login prompt. The lab [stopped and reaped][results] both
+QEMU processes. Console provisioning and traffic checks
+still need approval.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [What we checked](#what-we-checked)
 - [Guest disk storage](#guest-disk-storage)
+- [RouterOS first boot](#routeros-first-boot)
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
 </details>
 
 ## What we checked
+
+**Diskless KVM.** On the initial snapshot of [draft PR #47][isolation]
+(`b4d338d`), all 50 [offline lab tests] and all 8 [KVM scenarios][vm]
+passed with zero skips.
 
 **Isolation.** The scenarios ran inside an extra disconnected
 network namespace and a fresh PID namespace. The [lab] rejected
@@ -40,8 +45,8 @@ separate stall check also left none. In an offline test,
 simulated missing cleanup evidence blocked further launches
 in the same test process.
 
-These checks used trusted code and synthetic data. CHR, packet
-forwarding, the real provider and private restores remain untested.
+The diskless checks used trusted code and synthetic data. They
+didn’t cover CHR, forwarding, the real provider or private restores.
 
 **Hardware inputs.** [PR #45][proposal] recorded the design.
 [PR #46][hardware] made the factory port names and bridge MAC
@@ -53,21 +58,66 @@ a deliberately omitted argument that the native tests missed.
 
 ## Guest disk storage
 
-The owner agreed to keep KVM disks under `/srv`. The proposed
-[SSD layout][storage] separates reusable images from disposable
-guest disks so cleanup can leave the images intact.
+The owner agreed to keep KVM disks under `/srv`. [PR #56][disks]
+merged at `b4493cc`. The [SSD layout][storage] separates reusable
+images from disposable guest disks so cleanup can leave the
+images intact.
 
 An explicit mount takes extra setup. If it’s missing, the
 runner must stop before writing guest disks to the underlying
 filesystem. A bind mount can share space with the checkout.
 Counting that space twice could let a run fill the disk.
 
-This change covers the runner and synthetic checks only.
-Host setup, image acquisition and booting CHR remain separate.
+PR #56 covered the runner and synthetic checks only.
+
+## RouterOS first boot
+
+An ordinary user ran the checks from a clean archive of
+`500e8c4`. All 17 manifests passed offline verification, as did
+all 98 [lab component tests][offline lab tests]. All eight
+[diskless cases][vm] and both CHR boots passed with zero skips.
+
+**After review.** From clean archives of `e34c494`, we verified
+17 manifests. All 213 component tests (including 103 lab tests)
+and 376 separate runner checks passed with zero skips. The KVM
+rerun reproduced the observations below for both CHR boots.
+
+**Isolation.** Both runs used extra user, PID, mount and
+disconnected network namespaces. `MAGNUM_OPUS_LAB_SSD` pointed
+to a temporary dedicated bind mount under `/tmp` containing the
+verified source image. Only the lab could see the mount. No
+persistent `/srv` setup was needed.
+
+**First boot.** The first case killed the launcher relay at the
+[login prompt][boot]. The second requested a stop through the
+relay when a fresh guest reached the same prompt. Neither guest
+received input. We didn’t test graceful RouterOS shutdown.
+
+An observer sampled both QEMU processes. Each had its own
+loopback-only network namespace, three TAPs, an empty environment
+and no effective capabilities. Each used `/dev/null` for input,
+a pipe for output, a read-only BIOS and a distinct private
+128 MiB disk.
+
+**Cleanup.** No CHR processes, run directories or pending markers
+remained after exit. The [source image][image] SHA-256 was
+unchanged.
+
+**Separate fault checks on a disposable copy of `e34c494`.**
+After the observer saw QEMU open its disk, we killed the relay
+before the prompt. The expected error reported `last=verified`,
+`reason=launcher lost` and `disposal=confirmed`. A fresh boot
+succeeded and cleanup removed both disks.
+
+Replacing the granted directory before handoff prevented writes
+to either directory. The runner kept the cleanup marker.
+
+No check went beyond the login prompt. Factory interface mapping,
+provisioning, forwarding and physical recovery remain unverified.
 
 ## Next decision
 
-**Both RouterOS PRs await owner approval.** The next decision
+**The two follow-up PRs await owner approval.** The next decision
 covers the [CHR console handoff][handoff], target checks, imports
 and cleanup after interrupting the provider during apply.
 
@@ -107,7 +157,10 @@ Docker images locally for tasks like this and hasn’t decided
 whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
-[design]: router-os.md
+[results]: #routeros-first-boot
+[boot]: router-os.md#first-boot-only
+[image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
+[disks]: https://github.com/pikachuface/magnum-opus/pull/56
 [storage]:
 ../../../../../knowledge/guides/development/test-runner.md#guest-disks
 [handoff]: router-os.md#hand-over-to-opentofu

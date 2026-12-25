@@ -90,6 +90,27 @@ class CaseProgress:
         self.send("issue", label, message)
 
 
+def disk_grant(line):
+    if not line.endswith(b"\n"):
+        raise ValueError("Incomplete disk grant")
+    fields = json.loads(line.decode("ascii"))
+    if not isinstance(fields, list) or len(fields) != 3:
+        raise ValueError("Expected directory, device and inode")
+
+    directory, device, inode = fields
+    if not isinstance(directory, str) or "\0" in directory:
+        raise ValueError("Invalid guest directory")
+    path = Path(directory)
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("Expected an absolute guest directory")
+
+    if type(device) is not int or device < 0:
+        raise ValueError("Invalid guest device")
+    if type(inode) is not int or inode <= 0:
+        raise ValueError("Invalid guest inode")
+    return path, (device, inode)
+
+
 class LaunchPermission:
     """Ask the lease owner before each invocation."""
 
@@ -103,11 +124,12 @@ class LaunchPermission:
         if code == b"+" and not target.guest_disk_mib:
             return None
         if code == b"D" and target.guest_disk_mib:
-            line = self.grants.readline(PIPE_BUF)
-            if line.endswith(b"\n"):
-                path = Path(json.loads(line))
-                if path.is_absolute() and ".." not in path.parts:
-                    return path
+            line = self.grants.readline(PIPE_BUF - len(code))
+            try:
+                return disk_grant(line)
+            except (ValueError, RecursionError) as error:
+                message = "Scenario launch refused"
+                raise RuntimeError(message) from error
         raise RuntimeError("Scenario launch refused")
 
     def confirm_cleanup(self, target):

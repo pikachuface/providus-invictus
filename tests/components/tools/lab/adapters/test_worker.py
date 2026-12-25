@@ -11,6 +11,7 @@ from tools.lab.adapters import worker
 
 
 MARKER = "0123456789abcdef"
+CHR_PROMPT = b"MikroTik 7.24.8 (long-term)\r\r\nCHR Login: "
 
 
 class WorkerTests(TestCase):
@@ -304,6 +305,57 @@ class ProtocolTests(WorkerFixture):
         self.wire = replace(patch.object(worker, "wire"))
         self.bios = replace(patch.object(worker, "sealed_firmware"))
 
+    def test_chr_launch_exposes_only_fixed_devices_and_taps(self):
+        self.wire.return_value = [11, 12, 13]
+        with patch.object(worker, "wait_for_chr") as wait:
+            code = worker.run(MARKER, "", "chr")
+
+        self.assertEqual(code, 0)
+        self.drop.assert_called_once()
+        self.bios.assert_not_called()
+        self.wait.assert_not_called()
+        wait.assert_called_once_with(self.launch.return_value)
+        self.launch.assert_called_once_with(
+            [
+                "/usr/bin/qemu-system-x86_64",
+                "-no-user-config",
+                "-nodefaults",
+                "-no-reboot",
+                "-machine", "pc,accel=kvm",
+                "-bios", "/bios.bin",
+                "-display", "none",
+                "-serial", "stdio",
+                "-monitor", "none",
+                "-parallel", "none",
+                "-m", "512",
+                "-drive", "format=raw,if=ide,file=/disk.raw",
+                "-netdev", "tap,id=port2,fd=11,vhost=off",
+                "-device", "e1000,netdev=port2,romfile=,rombar=0",
+                "-netdev", "tap,id=port3,fd=12,vhost=off",
+                "-device", "e1000,netdev=port3,romfile=,rombar=0",
+                "-netdev", "tap,id=port4,fd=13,vhost=off",
+                "-device", "e1000,netdev=port4,romfile=,rombar=0",
+            ],
+            env={},
+            close_fds=True,
+            pass_fds=(11, 12, 13),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+
+    def test_bad_chr_request_fails_before_wiring(self):
+        for fault, mode in (
+            ("swap", "chr"),
+            ("extra-link", "chr"),
+            ("", "/other.img"),
+        ):
+            with self.assertRaises(ValueError):
+                worker.run(MARKER, fault, mode)
+        self.wire.assert_not_called()
+        self.launch.assert_not_called()
+
     def test_only_confirmed_faults_can_be_reported(self):
         self.wire.side_effect = worker.Refused("swap")
 
@@ -372,6 +424,152 @@ class ProtocolTests(WorkerFixture):
                 self.assertEqual(events.getvalue(), expected)
                 guest.stdout.close.assert_called_once()
                 release.assert_called_once()
+
+
+class ChrTests(WorkerFixture):
+    def setUp(self):
+        super().setUp()
+        replace = self.stack.enter_context
+        replace(patch.object(worker, "wire", return_value=[4, 5, 6]))
+        self.source.buffer.readline.return_value = b"boot\n"
+        self.source.buffer.read.return_value = b""
+        self.guest = self.launch.return_value
+        self.serial = self.guest.stdout
+        self.select = replace(patch.object(worker.select, "select"))
+
+    def console(self, chunks, *after):
+        self.serial.read.side_effect = chunks
+        events = [[self.serial] for _ in chunks] + list(after)
+
+        def available(readers, writers, errors, timeout=None):
+            self.assertCountEqual(readers, [self.source, self.serial])
+            # Let the worker check an idle console before the next
+            # blocking wait receives the shutdown request.
+            if not events:
+                if timeout == 0:
+                    return [], [], []
+                return [self.source], [], []
+            event = events.pop(0)
+            if not event:
+                self.assertEqual(timeout, 0)
+            return event, [], []
+
+        self.select.side_effect = available
+
+    def test_exact_split_prompt_without_newline_then_shutdown(self):
+        chunks = [b"booting\r\n"]
+        chunks.extend(bytes([byte]) for byte in CHR_PROMPT)
+        self.console(chunks)
+
+        code = worker.run(MARKER, "", "chr")
+
+        self.assertEqual(code, 0)
+        expected = "verified\nready\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.guest.terminate.assert_called_once()
+        self.guest.wait.assert_called_once()
+
+    def test_terminal_reset_starts_a_line_even_across_reads(self):
+        self.console([b"H\x1b[J\x1b", b"c", CHR_PROMPT])
+
+        worker.wait_for_chr(self.guest)
+
+        self.assertEqual(self.output.getvalue(), "ready\n")
+
+    def test_control_eof_precedes_even_a_complete_prompt(self):
+        self.console([CHR_PROMPT], [self.source])
+
+        code = worker.run(MARKER, "", "chr")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.serial.close.assert_called_once()
+        self.guest.terminate.assert_called_once()
+        self.guest.wait.assert_called_once()
+        self.pipes.assert_called_once()
+
+    def test_control_eof_during_a_partial_prompt_stops_guest(self):
+        self.console([CHR_PROMPT[:-1]])
+
+        code = worker.run(MARKER, "", "chr")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.guest.wait.assert_called_once()
+
+    def test_cancellation_wins_over_pending_serial_data(self):
+        self.console([], [self.source, self.serial])
+
+        worker.wait_for_chr(self.guest)
+
+        self.serial.read.assert_not_called()
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_extra_control_data_is_never_guest_input(self):
+        self.console([], [self.source])
+        self.source.buffer.read.return_value = b"x"
+
+        with self.assertRaisesRegex(ValueError, "control"):
+            worker.wait_for_chr(self.guest)
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_wrong_or_stale_prompts_never_report_ready(self):
+        for chunks in (
+            [b"Login: "],
+            [b"CHR Login: "],
+            [b"prefix " + CHR_PROMPT],
+            [b"H\x1b[Jc" + CHR_PROMPT],
+            [b"H\x1b[J\x1bC" + CHR_PROMPT],
+            [b"\x1bcx" + CHR_PROMPT],
+            [CHR_PROMPT.replace(b"7.24.8", b"7.24.80")],
+            [CHR_PROMPT.replace(b"CHR", b"MikroTik")],
+            [CHR_PROMPT.replace(b"\r\r", b"\r")],
+            [CHR_PROMPT[:-1]],
+            [CHR_PROMPT + b"extra"],
+            [CHR_PROMPT, b"extra"],
+        ):
+            with self.subTest(chunks=chunks):
+                self.console(chunks)
+                worker.wait_for_chr(self.guest)
+                self.assertEqual(self.output.getvalue(), "")
+
+    def test_serial_eof_before_ready_fails_without_transcript(self):
+        self.console([b"private\n" + CHR_PROMPT, b""])
+
+        with self.assertRaises(ValueError) as error:
+            worker.wait_for_chr(self.guest)
+        self.assertNotIn("private", str(error.exception))
+        self.assertNotIn("MikroTik", str(error.exception))
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_guest_must_still_be_alive_after_prompt(self):
+        self.console([CHR_PROMPT])
+        self.guest.poll.side_effect = [None, 0]
+
+        with self.assertRaises(ValueError):
+            worker.wait_for_chr(self.guest)
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_after_ready_serial_is_drained_until_eof_fails(self):
+        self.console(
+            [CHR_PROMPT], [], [self.serial], [self.serial]
+        )
+        self.serial.read.side_effect = [CHR_PROMPT, CHR_PROMPT, b""]
+
+        with self.assertRaisesRegex(ValueError, "serial"):
+            worker.wait_for_chr(self.guest)
+        self.assertEqual(self.output.getvalue(), "ready\n")
+
+    def test_serial_flood_is_bounded_and_private(self):
+        chunk_bytes = 4096
+        limit_bytes = 64 * 1024
+        chunks = [b"x" * chunk_bytes] * (limit_bytes // chunk_bytes)
+        self.console(chunks + [b"x"])
+
+        with self.assertRaisesRegex(ValueError, "limit") as error:
+            worker.wait_for_chr(self.guest)
+        self.assertNotIn("xxxx", str(error.exception))
+        self.assertEqual(self.output.getvalue(), "")
 
 
 class ShutdownTests(TestCase):

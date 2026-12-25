@@ -1,12 +1,16 @@
 """Build the single supported workstation sandbox."""
 
+from __future__ import annotations
+
 import os
+import stat
 from pathlib import Path
 
 from . import worker
 
 
 RUNTIME = Path("/usr/lib64")
+CHR_BIOS_SOURCE = "/usr/share/qemu/bios-256k.bin"
 
 
 def runtime_file(name):
@@ -19,10 +23,22 @@ def runtime_file(name):
     return target
 
 
-def command(marker: str, fault: str = "") -> list[str]:
-    worker.validate(marker, fault)
+def command(
+    marker: str, fault: str = "", *, disk_fd: int | None = None
+) -> list[str]:
+    mode = None if disk_fd is None else "chr"
+    worker.validate(marker, fault, mode)
     if not os.getuid() or not os.geteuid():
         raise PermissionError("The lab requires an ordinary user.")
+
+    if disk_fd is not None:
+        if (
+            type(disk_fd) is not int
+            or disk_fd <= max(worker.STANDARD_FDS)
+        ):
+            raise ValueError("Expected a private disk descriptor.")
+        if not stat.S_ISREG(os.fstat(disk_fd).st_mode):
+            raise ValueError("Expected a regular disk file.")
 
     argv = [
         "/usr/bin/bwrap",
@@ -62,8 +78,16 @@ def command(marker: str, fault: str = "") -> list[str]:
         path = f"/usr/bin/{tool}"
         argv.extend(["--ro-bind", path, path])
 
-    return argv + [
+    argv.extend([
         "--ro-bind", str(here / "worker.py"), "/worker.py",
+    ])
+    if disk_fd is not None:
+        argv.extend([
+            "--ro-bind", CHR_BIOS_SOURCE, worker.CHR_BIOS,
+            "--bind-fd", str(disk_fd), worker.CHR_DISK,
+        ])
+
+    argv.extend([
         "--remount-ro", "/",
         "--",
         "/usr/bin/python3",
@@ -71,4 +95,7 @@ def command(marker: str, fault: str = "") -> list[str]:
         "/worker.py",
         marker,
         fault,
-    ]
+    ])
+    if mode is not None:
+        argv.append(mode)
+    return argv

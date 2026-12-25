@@ -4,7 +4,9 @@ import os
 import secrets
 import signal
 import subprocess
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from pathlib import Path
 from select import select
 from time import monotonic
 
@@ -34,12 +36,17 @@ class Result:
 class Pending:
     event: str | None = "creating"
     line: bytearray = field(default_factory=bytearray)
+    chr_boot: bool = False
 
 
-def _command(fault):
+def _command(fault, *, disk_fd=None):
     from tools.lab.adapters.sandbox import command
 
-    argv = command(secrets.token_hex(8), fault)
+    marker = secrets.token_hex(8)
+    if disk_fd is None:
+        argv = command(marker, fault)
+    else:
+        argv = command(marker, fault, disk_fd=disk_fd)
     if not argv or argv[0] != "/usr/bin/bwrap":
         raise ValueError("Expected the lab sandbox")
     return argv
@@ -56,48 +63,82 @@ def reset_signals():
     signal.pthread_sigmask(signal.SIG_SETMASK, [])
 
 
-def supervise(launcher: int, progress: int, fault="") -> Result:
+def require_chr_grant(directory, identity):
+    if not isinstance(directory, Path):
+        raise RuntimeError("Missing CHR disk grant")
+    if not isinstance(identity, tuple) or len(identity) != 2:
+        raise RuntimeError("Missing CHR disk grant identity")
+    device, inode = identity
+    if type(device) is not int or device < 0:
+        raise RuntimeError("Invalid CHR disk grant device")
+    if type(inode) is not int or inode <= 0:
+        raise RuntimeError("Invalid CHR disk grant inode")
+
+
+def supervise(
+    launcher: int, progress: int, fault="", *,
+    chr_directory: Path | None = None,
+    chr_identity: tuple[int, int] | None = None,
+) -> Result:
     """Run in a dedicated process. Return evidence to its caller."""
     result = Result()
     deadline = monotonic() + RUN_SECONDS
     os.set_blocking(progress, False)
-    pending = Pending()
+    chr_boot = chr_directory is not None or chr_identity is not None
+    pending = Pending(chr_boot=chr_boot)
+    worker = None
+    launch_attempted = False
 
     try:
-        command = _command(fault)
-    except (ImportError, OSError, ValueError) as error:
-        return Result(
-            error=f"{type(error).__name__}: {error}",
-            disposal="not started",
-        )
+        with ExitStack() as disks:
+            descriptors = ()
+            if chr_boot:
+                require_chr_grant(chr_directory, chr_identity)
+                from tools.lab.adapters.chr_image import open_disk
 
-    # The supervisor owns the Bubblewrap child. The runner and
-    # launcher relay never signal that child directly.
-    try:
-        worker = subprocess.Popen(
-            command,
-            cwd="/",
-            env={},
-            close_fds=True,
-            start_new_session=True,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            bufsize=0,
-        )
-    except (ImportError, OSError, ValueError) as error:
-        return Result(error=f"{type(error).__name__}: {error}")
+                disk = disks.enter_context(
+                    open_disk(chr_directory, chr_identity)
+                )
+                descriptor = disk.fileno()
+                command = _command(fault, disk_fd=descriptor)
+                descriptors = (descriptor,)
+            else:
+                command = _command(fault)
 
-    try:
+            launch_attempted = True
+            worker = _launch(command, descriptors)
+
         result.reason = _monitor(
             worker, launcher, progress, deadline, fault, result,
             pending,
         )
-    except (OSError, ValueError) as error:
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
         result.error = str(error)
+        if worker is None:
+            result.error = f"{type(error).__name__}: {error}"
+        if not launch_attempted:
+            result.disposal = "not started"
     finally:
-        _dispose(worker, result, pending)
+        if worker is not None:
+            _dispose(worker, result, pending)
     return result
+
+
+def _launch(command, descriptors):
+    # The supervisor owns the Bubblewrap child. The runner and
+    # launcher relay never signal that child directly.
+    return subprocess.Popen(
+        command,
+        cwd="/",
+        env={},
+        close_fds=True,
+        pass_fds=descriptors,
+        start_new_session=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+    )
 
 
 def _monitor(
@@ -157,10 +198,13 @@ def _monitor(
                 raise ValueError("Worker line too long")
             continue
 
-        event = line.decode("ascii")
+        event = pending.event
+        if line != event.encode("ascii"):
+            if pending.chr_boot:
+                raise ValueError(f"Expected worker event {event}")
+            actual = line.decode("ascii")
+            raise ValueError(f"Unexpected worker event {actual!r}")
         line.clear()
-        if event != pending.event:
-            raise ValueError(f"Unexpected worker event {event!r}")
         result.last = event
         pending.event = None
         if event.startswith("refused "):
@@ -185,11 +229,13 @@ def _dispose(worker, result, pending):
         result.exit_code = worker.returncode
 
         diagnostic = _read_to_eof(worker.stderr)
-        if diagnostic:
+        if diagnostic and pending.chr_boot:
+            result.error = f"{result.error} CHR worker failed".strip()
+        elif diagnostic:
             detail = diagnostic.decode("ascii", "replace").strip()
             result.error = f"{result.error} {detail}".strip()
         output = pending.line + _read_to_eof(worker.stdout)
-        _verify_cleanup(result, output, pending.event)
+        _verify_cleanup(result, output, pending)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         result.cleanup_error = (
             f"{result.cleanup_error} {error}".strip()
@@ -209,7 +255,8 @@ def _read_to_eof(stream):
     return data
 
 
-def _verify_cleanup(result, output, pending):
+def _verify_cleanup(result, output, state):
+    pending = state.event
     cancelled = result.reason in CANCELLATIONS
     if cancelled and pending in REFUSALS:
         if (
@@ -225,8 +272,16 @@ def _verify_cleanup(result, output, pending):
             return
     elif result.exit_code != 0:
         raise ValueError("Expected closed and exit zero")
+    elif state.chr_boot and pending and not cancelled:
+        raise ValueError(f"Missing CHR worker event {pending}")
     elif cancelled and pending:
-        if output != f"{pending}\nclosed\n".encode("ascii"):
+        # CHR may see control EOF while waiting for the login prompt.
+        if state.chr_boot and pending == "ready":
+            if output not in (b"closed\n", b"ready\nclosed\n"):
+                raise ValueError(
+                    "Expected closed or ready then closed"
+                )
+        elif output != f"{pending}\nclosed\n".encode("ascii"):
             raise ValueError(f"Expected {pending} then closed")
         # A late ready confirms shutdown but cannot prove the guest
         # was live before cancellation.

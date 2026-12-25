@@ -1,5 +1,6 @@
+import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -46,6 +47,41 @@ class SandboxTests(TestCase):
 
         with self.assertRaises(ValueError):
             sandbox.command(MARKER, "--share-net")
+
+    def test_chr_adds_only_a_private_disk_and_read_only_bios(self):
+        diskless = sandbox.command(MARKER)
+        self.assertNotIn("--bind-fd", diskless)
+        self.assertNotIn("/usr/share/qemu/bios-256k.bin", diskless)
+
+        with TemporaryFile() as disk:
+            fd = disk.fileno()
+            argv = sandbox.command(MARKER, disk_fd=fd)
+
+        expected = diskless + ["chr"]
+        before = expected.index("--remount-ro")
+        expected[before:before] = [
+            "--ro-bind", "/usr/share/qemu/bios-256k.bin", "/bios.bin",
+            "--bind-fd", str(fd), "/disk.raw",
+        ]
+        self.assertEqual(argv, expected)
+
+    def test_chr_never_binds_directories_or_standard_pipes(self):
+        with TemporaryDirectory() as directory:
+            folder = os.open(directory, os.O_RDONLY)
+            try:
+                for fd in (folder, -1, 0, 1, 2, True, "3", 3.5):
+                    with self.subTest(fd=fd):
+                        with self.assertRaises(ValueError):
+                            sandbox.command(MARKER, disk_fd=fd)
+            finally:
+                os.close(folder)
+
+    def test_chr_rejects_synthetic_faults(self):
+        with TemporaryFile() as disk:
+            fd = disk.fileno()
+            for fault in ("extra-link", "swap"):
+                with self.assertRaises(ValueError):
+                    sandbox.command(MARKER, fault, disk_fd=fd)
 
     def test_private_namespaces_and_only_runtime_mounts(self):
         argv = sandbox.command(MARKER)

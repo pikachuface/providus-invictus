@@ -7,6 +7,10 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from tests.scenarios.tools.lab import lifetime as controller
+from tools.lab.execution.supervisor import Result
 
 
 REPOSITORY = Path(__file__).resolve().parents[5]
@@ -48,6 +52,98 @@ class Synthetic(Scenario):
 """
 
 
+class GrantTests(unittest.TestCase):
+    def test_require_opt_in_before_reserving_or_starting(self):
+        scenario = Mock()
+        scenario.require_scenarios.side_effect = unittest.SkipTest
+        with (
+            patch.object(controller, "Child") as child,
+            self.assertRaises(unittest.SkipTest),
+        ):
+            controller.rehearse(scenario, chr_boot=True)
+
+        scenario.before_boot.assert_not_called()
+        scenario.disposed.assert_not_called()
+        child.assert_not_called()
+
+    def test_diskless_permission_cannot_start_chr(self):
+        scenario = Mock(guest_directory_identity=None)
+        scenario.before_boot.return_value = None
+        with (
+            patch.object(controller, "Child") as child,
+            self.assertRaisesRegex(RuntimeError, "CHR disk grant"),
+        ):
+            controller.rehearse(scenario, chr_boot=True)
+
+        scenario.before_boot.assert_called_once_with()
+        child.assert_not_called()
+        scenario.disposed.assert_called_once_with()
+
+    def test_disk_grant_cannot_start_a_diskless_guest(self):
+        scenario = Mock(guest_directory_identity=(17, 93))
+        scenario.before_boot.return_value = Path("/grant")
+        with (
+            patch.object(controller.lifetime, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "diskless"),
+        ):
+            controller.rehearse(scenario, chr_boot=False)
+
+        run.assert_not_called()
+        scenario.disposed.assert_called_once_with()
+
+    def test_missing_identity_refuses_chr_before_launch(self):
+        scenario = Mock(guest_directory_identity=None)
+        scenario.before_boot.return_value = Path("/grant")
+        with (
+            patch.object(controller.lifetime, "run") as run,
+            self.assertRaisesRegex(RuntimeError, "CHR disk grant"),
+        ):
+            controller.rehearse(scenario, chr_boot=True)
+
+        run.assert_not_called()
+        scenario.disposed.assert_called_once_with()
+
+    def test_missing_prompt_reports_the_confirmed_shutdown(self):
+        result = Result(
+            last="verified",
+            reason="deadline",
+            exit_code=0,
+            disposal="confirmed",
+        )
+        message = (
+            "CHR readiness failed.*Login prompt.*"
+            "last=verified.*reason=deadline.*disposal=confirmed"
+        )
+        for interrupt in ("", "ready"):
+            with (
+                self.subTest(interrupt=interrupt),
+                patch.object(
+                    controller, "run_guarded", return_value=result
+                ),
+                self.assertRaisesRegex(RuntimeError, message),
+            ):
+                controller.rehearse(
+                    Mock(), chr_boot=True, interrupt=interrupt
+                )
+
+    def test_ready_still_requires_evidence_of_the_relay_kill(self):
+        result = Result(
+            last="ready",
+            reason="launcher lost",
+            exit_code=0,
+            disposal="confirmed",
+        )
+        with (
+            patch.object(
+                controller, "run_guarded", return_value=result
+            ),
+            self.assertRaisesRegex(RuntimeError, "Missing launcher"),
+        ):
+            controller.rehearse(
+                Mock(), chr_boot=True, interrupt="ready"
+            )
+
+
 class GuardedLaunchTests(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -77,11 +173,10 @@ class GuardedLaunchTests(unittest.TestCase):
         destination = self.folder / "manifest.json"
         destination.write_text(json.dumps(manifest))
 
-    def interrupt(self, cleanup_error):
-        source = SCENARIO + f"\nCLEANUP_ERROR = {cleanup_error!r}\n"
+    def run_synthetic(self, source):
         (self.folder / "test_synthetic.py").write_text(source)
 
-        run = subprocess.run(
+        return subprocess.run(
             [sys.executable, "-ISB", self.runner, "--scenarios"],
             cwd=self.root,
             env={"HOME": str(self.home)},
@@ -89,6 +184,10 @@ class GuardedLaunchTests(unittest.TestCase):
             text=True,
             timeout=TIMEOUT_SECONDS,
         )
+
+    def interrupt(self, cleanup_error):
+        source = SCENARIO + f"\nCLEANUP_ERROR = {cleanup_error!r}\n"
+        run = self.run_synthetic(source)
         self.assertNotEqual(0, run.returncode)
         self.assertIn("KeyboardInterrupt: Relay lost", run.stderr)
         return run
@@ -106,3 +205,42 @@ class GuardedLaunchTests(unittest.TestCase):
         self.assertEqual(1, len(markers))
         record = markers[0].read_text()
         self.assertIn("Synthetic.test_shutdown", record)
+
+    def test_image_refusal_releases_the_grant_for_retry(self):
+        adapters = self.root / "tools/lab/adapters"
+        adapters.mkdir()
+        (adapters / "chr_image.py").write_text("""\
+from pathlib import Path
+
+
+def open_disk(directory, identity):
+    assert directory == Path("/synthetic root/runs/test")
+    assert identity == (17, 93)
+    raise ValueError("Invalid CHR image")
+""")
+        source = """\
+from pathlib import Path
+
+from execution.steps import Scenario
+from .lifetime import rehearse
+
+
+class Synthetic(Scenario):
+    guest_directory_identity = (17, 93)
+
+    def before_boot(self):
+        super().before_boot()
+        return Path("/synthetic root/runs/test")
+
+    def test_shutdown(self):
+        for attempt in ("first", "retry"):
+            with self.subTest(attempt=attempt):
+                with self.assertRaisesRegex(
+                    RuntimeError, "Invalid CHR image.*not started"
+                ):
+                    rehearse(self, chr_boot=True)
+"""
+        run = self.run_synthetic(source)
+
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertFalse(list(self.home.rglob("*.pending")))

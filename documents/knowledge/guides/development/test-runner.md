@@ -38,8 +38,9 @@ current shell with the runner.
 | [All manifests](#verify-manifests) | `./bin/run-tests --verify` |
 | Component tests | `./bin/run-tests` |
 | Lab components | `./bin/run-tests tests/components/tools/lab` |
-| All scenarios | `./bin/run-tests --scenarios` |
-| Lab KVM | `./bin/run-tests --scenarios tests/scenarios/tools/lab` |
+| All scenarios with [CHR][image] | `./bin/run-tests --scenarios` |
+| Diskless | `./bin/run-tests --scenarios tests/scenarios/tools/lab` |
+| CHR only | [Run first boot](#select-scenario-directories) |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
 | Options and exit codes | `./bin/run-tests --help` or `-h` |
@@ -72,18 +73,29 @@ keeps its original setting even if a test fails.
 ### Select scenario directories
 
 Put **`--scenarios` first**. A scenario run replaces the project
-report and can start a [diskless KVM guest][lab]. The runner
-downloads nothing. Missing prerequisites and skips during
-scenario execution count as `ERROR` and give exit status `1`.
+report and can start [KVM guests][lab]. **Without a directory**
+it selects all scenarios, including RouterOS CHR. You’ll need
+the [dedicated SSD mount](#guest-disks) and a [verified CHR
+image][image] already on it. The runner downloads nothing.
 
-Use `--scenarios [DIRECTORY ...]`. With no directories, the
-runner selects all scenarios. To narrow the selection, pass
-directories under [`tests/scenarios/`][scenarios]. Overlapping
-paths run each test once. This runs only the lab scenarios.
+To narrow the selection, pass one or more directories under
+[`tests/scenarios/`][scenarios]. Overlapping paths run each
+test once. For **diskless KVM only**, use this command.
 
 ```sh
 ./bin/run-tests --scenarios tests/scenarios/tools/lab
 ```
+
+For **RouterOS first boot only**, run this after preparing the
+image.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os
+```
+
+Missing prerequisites and skips during scenario execution
+count as `ERROR` and give exit status `1`.
 
 > *Why did I get ZERO TESTS when I selected the lab directory?*
 
@@ -170,8 +182,17 @@ private `runs/<run-id>/` under the mount, or `None` for a
 diskless case. Write only regular disk files directly in that
 directory. Don’t create links or subdirectories.
 
+During a disk grant, `self.guest_directory_identity` gives you
+`(device, inode)`. The [scheduler][worker] reads both numbers
+with `os.fstat()` on its open directory descriptor. Pass the
+original pair with the path to the [lab supervisor][cleanup].
+Recomputing the pair from the path could silently accept a
+replacement directory. Diskless launches and `self.disposed()`
+clear the identity.
+
 Leave `images/` beside `runs/` for verified, read-only images.
-The runner doesn’t fetch or verify them.
+The runner doesn’t fetch or verify them. The [CHR lab][image]
+checks its own image before boot.
 
 Call `self.disposed()` only after confirming [lab cleanup][cleanup].
 Later disk launches in the same file reuse the directory. Include
@@ -300,7 +321,7 @@ the manifest before [filtering cases][suites]. Only standard
 `unittest.TestSuite` trees support a subset. Custom suites
 can still run in full.
 
-The lab currently estimates **512 MiB of RAM and 8 MiB of
+The diskless lab estimates **512 MiB of RAM and 8 MiB of
 scratch space** for each of its eight cases. Suppose only the extra
 link case needs 1024 MiB of RAM. Here’s how you’d change
 [`tests/scenarios/tools/lab/manifest.json`][lab-manifest].
@@ -651,6 +672,7 @@ match the command definitions.
 [update]: #update-the-manual-and-completions
 [launcher]: ../../../../bin/run-tests
 [lab]: ../../../../tools/lab/README.md
+[image]: ../../../../tools/lab/README.md#prepare-the-chr-image
 [lab-manifest]: ../../../../tests/scenarios/tools/lab/manifest.json
 [capacity]: ../../../../tools/test-runner/execution/linux_capacity.py
 [mount]: ../../../../tools/test-runner/execution/guest_storage.py

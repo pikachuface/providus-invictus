@@ -25,6 +25,12 @@ class Scenario(unittest.TestCase):
         self.require_scenarios()
         return self._reporter.before_boot()
 
+    @property
+    def guest_directory_identity(self) -> Optional[tuple[int, int]]:
+        """Device and inode pinned for the current disk grant."""
+        reporter = getattr(self, "_reporter", None)
+        return getattr(reporter, "guest_directory_identity", None)
+
     def disposed(self) -> None:
         self._reporter.disposed()
 
