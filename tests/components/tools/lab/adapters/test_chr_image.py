@@ -1,6 +1,7 @@
 import hashlib
 import os
 import stat
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -188,3 +189,50 @@ class ChrImageTests(TestCase):
 
         with patch.object(chr_image, "_digest", append_after_read):
             self.assert_refused(self.directory)
+
+    def test_tools_must_be_single_read_only_files(self):
+        folder = self.root / "open-tofu"
+        folder.mkdir()
+        tofu = folder / "tofu"
+        archive = folder / (
+            "terraform-provider-routeros_1.99.1_linux_amd64.zip"
+        )
+        tofu.write_bytes(b"tool")
+        tofu.chmod(0o500)
+        archive.write_bytes(b"archive")
+        archive.chmod(0o400)
+
+        def read_tools():
+            with ExitStack() as stack:
+                fds = chr_image.open_tools(
+                    stack, self.directory, self.identity
+                )
+                return [os.read(fd, 10) for fd in fds]
+
+        self.assertEqual(read_tools(), [b"tool", b"archive"])
+
+        tofu.chmod(0o400)
+        with self.assertRaisesRegex(ValueError, "tofu"):
+            read_tools()
+        tofu.chmod(0o500)
+
+        archive.chmod(0o600)
+        with self.assertRaises(ValueError):
+            read_tools()
+
+        archive.chmod(0o400)
+        os.link(archive, folder / "alias")
+        with self.assertRaises(ValueError):
+            read_tools()
+
+        archive.unlink()
+        archive.symlink_to("alias")
+        with self.assertRaises(ValueError):
+            read_tools()
+
+        archive.unlink()
+        (folder / "alias").rename(archive)
+        folder.rename(self.root / "other")
+        folder.symlink_to("other")
+        with self.assertRaises(OSError):
+            read_tools()
