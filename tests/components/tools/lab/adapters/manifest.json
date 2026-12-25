@@ -8,6 +8,7 @@
         "infrastructure/network/sites/home/open-tofu/router-os/first-run/imports.tf"
       ]
     },
+    "test_open_tofu.py": {},
     "test_sandbox.py": {},
     "test_worker.py": {}
   }

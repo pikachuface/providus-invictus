@@ -38,7 +38,7 @@ class ProofRefused(Exception):
     """A live CHR guest answered with an unexpected response."""
 
 
-class _Cancelled(Exception):
+class Cancelled(Exception):
     """The supervisor closed its control pipe."""
 
 
@@ -71,7 +71,7 @@ class _Console:
         if sys.stdin in ready:
             if sys.stdin.buffer.read(1):
                 raise ValueError("Expected control pipe closure.")
-            raise _Cancelled
+            raise Cancelled
         if self.guest.poll() is not None:
             raise ValueError("CHR exited during verification.")
         return serial in ready
@@ -170,7 +170,7 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
         if goal == "identified":
             _identify(console, addresses)
         console.require_quiet()
-    except _Cancelled:
+    except Cancelled:
         return None
     except ProofRefused:
         return CONSOLE_FAILURE, console.remaining_bytes
