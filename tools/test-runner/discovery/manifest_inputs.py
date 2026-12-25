@@ -5,11 +5,15 @@ from pathlib import Path
 
 from discovery.paths import is_fixture
 
-# Only these public files are needed to compile agent briefs.
+# Only these public files may be hidden inputs.
 PUBLIC_CONFIG_FILES = (
     ".config/ai-rulez/config.toml",
     ".config/mise.toml",
     ".config/mise.lock",
+    (
+        "infrastructure/network/sites/home/open-tofu/"
+        "router-os/.terraform.lock.hcl"
+    ),
 )
 
 
