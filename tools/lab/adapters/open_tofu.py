@@ -19,9 +19,12 @@ MIRROR = "/mirror"
 # heavy load.
 PLAN_SECONDS = 5
 PLAN_FAILURE = "plan failed"
+ROUTER_ADDRESS = "10.10.99.1"
+# The provider first asks for the RouterOS version.
 UNKNOWN_AUTHORITY_ERROR = (
-    "Error: could not connect to router os: tls: failed to verify "
-    "certificate: x509: certificate signed by unknown authority"
+    f'Error: Get "https://{ROUTER_ADDRESS}/rest/system/resource": '
+    "tls: failed to verify certificate: x509: "
+    "certificate signed by unknown authority"
 )
 
 # Same subject and IP as the guest. The signing key was discarded.
@@ -101,7 +104,7 @@ def plan(hardware, router_password, router_certificate):
     _write("api.crt", router_certificate)
     _write("unrelated.crt", UNRELATED_CERTIFICATE)
     _write("lab.auto.tfvars.json", json.dumps({
-        "router_address": "10.10.99.1",
+        "router_address": ROUTER_ADDRESS,
         "router_ca_file": f"{ROOT_MODULE}/api.crt",
         "router_username": "opentofu",
         "hardware": hardware,

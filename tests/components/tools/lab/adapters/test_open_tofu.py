@@ -17,8 +17,9 @@ from tools.lab.execution.supervisor import CONSOLE_FAILURES
 
 # Captured from the provider. Preserve the complete diagnostic.
 SUMMARY = (
-    "could not connect to router os: tls: failed to verify "
-    "certificate: x509: certificate signed by unknown authority "
+    'Get "https://10.10.99.1/rest/system/resource": '
+    "tls: failed to verify certificate: x509: "
+    "certificate signed by unknown authority "
     '(possibly because of "crypto/rsa: verification error" while '
     'trying to verify candidate authority certificate "10.10.99.1")'
 )
@@ -158,7 +159,12 @@ class PlanTests(TestCase):
 
     def test_wrong_trust_requires_the_specific_refusal(self):
         warning = REFUSAL.replace(b'"error"', b'"warn"')
-        registry = REFUSAL.replace(b"router os", b"registry")
+        expired = REFUSAL.replace(
+            b"signed by unknown authority",
+            b"has expired or is not yet valid",
+        )
+        other_host = REFUSAL.replace(b"10.10.99.1/", b"10.10.99.10/")
+        other_path = REFUSAL.replace(b"/rest/system/resource", b"/")
         error = b'{"@level":"error","@message":"timeout"}'
         detail = json.dumps({
             "@level": "error",
@@ -171,7 +177,9 @@ class PlanTests(TestCase):
             (0, REFUSAL, "wrong certificate accepted"),
             (1, warning + b"\n" + error, "plan failed"),
             (1, error, "plan failed"),
-            (1, registry, "plan failed"),
+            (1, expired, "plan failed"),
+            (1, other_host, "plan failed"),
+            (1, other_path, "plan failed"),
             (1, REFUSAL + b"\n" + error, "plan failed"),
             (1, REFUSAL + b"\n" + REFUSAL, "plan failed"),
             (1, detail, "plan failed"),
