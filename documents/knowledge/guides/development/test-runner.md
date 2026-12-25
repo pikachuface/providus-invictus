@@ -39,9 +39,9 @@ current shell with the runner.
 | [All manifests](#verify-manifests) | `./bin/run-tests --verify` |
 | Component tests | `./bin/run-tests` |
 | Lab components | `./bin/run-tests tests/components/tools/lab` |
-| All 12 scenarios with [CHR][image] | `./bin/run-tests --scenarios` |
+| All 13 scenarios with [CHR][image] and [OpenTofu][tofu] | `./bin/run-tests --scenarios` |
 | Diskless | `./bin/run-tests --scenarios tests/scenarios/tools/lab` |
-| CHR only | [First boot, console or both][select] |
+| CHR only | [First boot, console or OpenTofu plan][select] |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
 | Options and exit codes | `./bin/run-tests --help` or `-h` |
@@ -75,11 +75,9 @@ keeps its original setting even if a test fails.
 
 Put **`--scenarios` first**. A scenario run can start [KVM
 guests][lab] and replace the project report. **Without a directory**
-it selects all three directories, including RouterOS CHR first
-boot and console login. For any run that includes CHR,
-[prepare the image][image] on the [dedicated SSD mount](#guest-disks)
-first. The runner downloads nothing. Check the [lab’s memory,
-disk and time limits][limits] too.
+it selects all four directories. For CHR, [prepare the image][image]
+on the [lab SSD](#guest-disks). For the plan, [prepare OpenTofu][tofu]
+too. Check [resource limits][limits]. The runner downloads nothing.
 
 To narrow the selection, pass one or more directories under
 [`tests/scenarios/`][scenarios]. Overlapping paths run each
@@ -110,12 +108,20 @@ interfaces and checks which one the initial DHCP client uses.
 ```
 
 For **first boot and console together**, select both directories.
-This runs all four CHR cases without the diskless suite.
+This runs four cases without the diskless suite or OpenTofu.
 
 ```sh
 ./bin/run-tests --scenarios \
   tests/scenarios/infrastructure/network/router-os \
   tests/scenarios/infrastructure/network/router-os-console
+```
+
+**OpenTofu plan only** configures CHR by console and [plans][plan]
+over port 3 without applying changes.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os-open-tofu
 ```
 
 Missing prerequisites and skips during scenario execution
@@ -214,9 +220,9 @@ Recomputing the pair from the path could silently accept a
 replacement directory. Diskless launches and `self.disposed()`
 clear the identity.
 
-Leave `images/` beside `runs/` for verified, read-only images.
-The runner doesn’t fetch or verify them. The [CHR lab][image]
-checks its own image before boot.
+Keep read-only [images][image] and [OpenTofu files][tofu] in
+`images/` and `open-tofu/` beside `runs/`. The runner neither
+fetches nor verifies them. The lab checks its image before boot.
 
 Call `self.disposed()` only after confirming [lab cleanup][cleanup].
 Later disk launches in the same file reuse the directory. Include
@@ -228,10 +234,9 @@ files left by earlier launches in your peak estimate. The runner
 Within one `--scenarios` run, the [scheduler] can run up to
 **four independent files** at once, each in its own worker
 process. Cases in one file run in sequence and share fixtures.
-The lab groups its cases into three files. The eight [diskless
-cases][lab-manifest] share one file. The two [first boot
-cases][boot] share another. Both [console cases][console]
-run in the third.
+The lab has four files, one per directory. They cover eight
+[diskless cases][lab-manifest], two [first boots][boot], two
+[console checks][console] and one [OpenTofu plan][plan].
 
 For each file, the scheduler takes the largest RAM, scratch and
 guest disk estimates separately across cases that passed preflight.
@@ -316,9 +321,13 @@ The runner checks the selected manifests before importing tests.
 The manifest and test source are automatic inputs. Use `inputs`
 for additional files, one path per file from the repository root.
 Use regular files without links. Avoid duplicates, directories,
-globs, `./`, `..` and private files. The only allowed hidden paths
-are `.config/ai-rulez/config.toml`, `.config/mise.toml` and
-`.config/mise.lock`.
+globs, `./`, `..` and private files. Only these hidden paths
+are allowed.
+
+- `.config/ai-rulez/config.toml`
+- `.config/mise.toml`
+- `.config/mise.lock`
+- `infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl`
 
 ### For example
 
@@ -725,6 +734,8 @@ match the command definitions.
 [boot]: ../../../../tools/lab/README.md#read-the-evidence
 [console]: ../../../../tools/lab/README.md#check-the-chr-console
 [image]: ../../../../tools/lab/README.md#prepare-the-chr-image
+[tofu]: ../../../../tools/lab/README.md#prepare-opentofu
+[plan]: ../../../../tools/lab/README.md#check-the-first-plan
 [lab-manifest]: ../../../../tests/scenarios/tools/lab/manifest.json
 [capacity]: ../../../../tools/test-runner/execution/linux_capacity.py
 [mount]: ../../../../tools/test-runner/execution/guest_storage.py

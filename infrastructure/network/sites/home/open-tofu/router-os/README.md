@@ -7,6 +7,7 @@ RouterOS configuration managed with OpenTofu.
 
 - [Access point on port 2](#access-point-on-port-2)
 - [Choose the router hardware](#choose-the-router-hardware)
+- [First run on CHR](#first-run-on-chr)
 - [Check the home VLANs offline](#check-the-home-vlans-offline)
   - [Review module inputs](#review-changes-to-module-inputs)
 
@@ -52,6 +53,25 @@ object at the root.
   `ether1` with the factory name of the WAN port.
 - `bridge_mac` sets the fixed bridge address. Use a nonzero
   unicast MAC with colons.
+
+## First run on CHR
+
+**Rehearsed only on CHR 7.24.8, never on an RB5009.** Real
+hardware requires separate owner approval.
+
+[console.rsc](first-run/console.rsc) requires a fresh router
+without default configuration. It sets the admin password,
+disables unencrypted services and the reverse proxy, removes
+all DHCP clients and creates an API account and one-day
+certificate. It bridges port 3 with two VLANs for API access.
+
+The [lab][plan] adds [imports.tf][imports] to its temporary root.
+OpenTofu plans to adopt six objects from the console and
+[create the rest](main.tf). Nothing is applied.
+
+Keep imports in [first-run/](first-run/).
+In the root module they break [mocked tests][mocked] with
+`Importing is not supported in testing context`.
 
 ## Check the home VLANs offline
 
@@ -137,5 +157,8 @@ ID and check each `vlan_gateway` binds `10.10.<ID>.1/24` to
 that interface.
 
 [spare roles]: switching/ports.tf
+[imports]: first-run/imports.tf
+[mocked]: #check-the-home-vlans-offline
+[plan]: ../../../../../../tools/lab/README.md#check-the-first-plan
 [synthetic inputs]: tests/hardware.tftest.hcl
 [adoption]: ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/recovery.md#recover-the-access-point

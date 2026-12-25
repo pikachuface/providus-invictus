@@ -1,12 +1,13 @@
 # Check local KVM isolation and cleanup
 
-Check the virtual cables and guest cleanup with a diskless VM,
-or boot MikroTik Cloud Hosted Router (CHR) to check its login
-prompt or verify its Ethernet interfaces.
+Check virtual cables and cleanup with a diskless VM, or boot
+MikroTik Cloud Hosted Router (CHR) to check login, identify
+interfaces or plan the home configuration against CHR.
 
-**Use trusted code and synthetic data only.** The sandbox shares
-the workstation kernel. Keep private data and live networks out
-of the lab.
+**Use trusted code only.** The sandbox shares the workstation
+kernel. The plan reads tracked router code and VLAN settings
+without device lists. Keep secrets, private data and live
+networks out.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -15,8 +16,10 @@ of the lab.
 - [Prepare the CHR image](#prepare-the-chr-image)
   - [Verify the download](#verify-the-download)
   - [Copy to the dedicated SSD](#copy-to-the-dedicated-ssd)
+- [Prepare OpenTofu](#prepare-opentofu)
 - [Read the evidence](#read-the-evidence)
   - [Check the CHR console](#check-the-chr-console)
+  - [Check the first plan](#check-the-first-plan)
   - [Read a failure report](#read-a-failure-report)
 - [Trace cleanup](#trace-cleanup)
 - [After a workstation update](#after-a-workstation-update)
@@ -55,9 +58,16 @@ the cached report.
     tests/scenarios/infrastructure/network/router-os-console
   ```
 
-- **All scenarios** — `./bin/run-tests --scenarios` includes
-  first boot and console login. You need the dedicated SSD
-  mount and prepared image.
+- **OpenTofu plan only** — prepare the [CHR image][prepare] and
+  [both OpenTofu files][tools] on the dedicated SSD.
+
+  ```sh
+  ./bin/run-tests --scenarios \
+    tests/scenarios/infrastructure/network/router-os-open-tofu
+  ```
+
+- **All 13 scenarios** — `./bin/run-tests --scenarios` includes
+  the plan and needs the same three files.
 
 Keep component and scenario paths in [separate commands][scope].
 Without the flag, a scenario directory alone gives `ZERO TESTS`
@@ -72,18 +82,19 @@ run in sequence. Only one worker can use the lab at a time.
 - The [first boot][chr-manifest] and [console][console-suite]
   files each request 768 MiB of RAM for a 512 MiB guest,
   8 MiB of scratch space and 256 MiB for guest disks.
+- The [plan][plan-suite] needs 1,024 MiB RAM, 8 MiB scratch
+  space and a 128 MiB guest disk.
 
-For either pair on a separate guest filesystem, start with
-**at least 384 MiB free** after placing the source image. Allow
-extra space for filesystem overhead. The first 128 MiB disk
+For first boot or the console pair on a separate filesystem,
+leave **at least 384 MiB free** after preparing the files.
+Allow extra space for filesystem overhead. The first 128 MiB disk
 remains while the runner checks for the full 256 MiB free
 before the second boot. If the filesystem also holds scratch
 files or reports, [include their space too][resources].
 
 The [supervisor] allows **10 seconds per diskless or first boot
-launch** and **40 seconds per console launch**. In the three
-diskless cases that kill the relay, the second launch gets
-its own time limit.
+launch** and **40 seconds per console or plan launch**. Each
+diskless relay kill case gets a fresh limit for its second boot.
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -93,11 +104,13 @@ The KVM checks expect this workstation’s x86-64 Linux setup.
 - `bwrap`, `python3` (3.13), `ip` and `qemu-system-x86_64` in
   `/usr/bin/` with the [listed runtime files][runtime] under
   `/usr/lib64/`.
-- **CHR only** also needs `bwrap` with `--bind-fd` and
+- **All CHR checks** need `bwrap` with `--bind-fd` and
   `/usr/share/qemu/bios-256k.bin`.
+- **OpenTofu** also needs `--ro-bind-fd` and `--ro-bind-data`.
 
-The tests never download or install anything. If a prerequisite
-is missing, use the offline check.
+Tests download nothing. OpenTofu installs the provider from the
+local ZIP inside the sandbox. Missing prerequisites? Use the
+offline check.
 
 ## Prepare the CHR image
 
@@ -166,6 +179,49 @@ Expect a regular file with mode `-r--------` and link count
 The [runner][mount] checks the mount again. The [lab][adapter]
 checks the image and verifies each fresh copy before boot.
 
+## Prepare OpenTofu
+
+Allow **117 MiB** on the SSD. Save the [RouterOS 1.99.1
+provider][zip-provider] Linux AMD64 ZIP in `~/Downloads/`.
+
+Run as your ordinary user from the **repository root** so mise
+selects [OpenTofu 1.13.11][mise] and checks its download against
+[mise.lock][mise-lock]. Stop on any error.
+
+```sh
+mise install opentofu
+tofu=$(mise where opentofu)/tofu
+archive=~/Downloads/terraform-provider-routeros_1.99.1_linux_amd64.zip
+grep "$(sha256sum "$archive" | cut -d' ' -f1)" \
+  infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl
+```
+
+**Expect one matching line.** OpenTofu rechecks this hash.
+
+Repeat the [image mount checks](#copy-to-the-dedicated-ssd),
+including any `MAGNUM_OPUS_LAB_SSD` override.
+
+```sh
+cd /srv/magnum-opus/storage/ssd
+findmnt --mountpoint "$PWD" --submounts --output TARGET,SOURCE
+namei -l "$PWD/open-tofu"
+```
+
+For first setup, require a missing or empty `open-tofu/` on
+the checked mount.
+
+```sh
+mkdir -p open-tofu
+cp --update=none-fail "$tofu" "$archive" open-tofu/
+chmod 500 open-tofu/tofu
+chmod 400 open-tofu/*.zip
+```
+
+The [lab][adapter] rejects symlinks, extra hard links and
+writable files. It checks execute permission on `tofu` but
+doesn’t verify its contents. Return to the repository root to
+[run the check](#choose-a-check).
+
 ## Read the evidence
 
 Check the overall result first. If [inputs changed during the
@@ -177,9 +233,12 @@ A blocked step leaves its behaviour unverified.
 
 - **Wiring.** Each of ports 2, 3 and 4 gets one temporary
   virtual Ethernet link (TAP) in its own network namespace.
-  QEMU runs in a fourth with only loopback. Before boot the
-  worker checks TAP ownership and rejects extra links, IP
-  addresses and routes in any IPv4 or IPv6 table.
+  The [worker] checks TAP ownership and rejects extra links,
+  IP addresses and routes in any IPv4 or IPv6 table before
+  configuring a link. QEMU normally runs in a fourth namespace
+  with only loopback. For the [plan](#check-the-first-plan),
+  QEMU and OpenTofu share port 3’s namespace. Its only external
+  link leads to the guest.
   An extra link or swapped handles must trigger the matching
   refusal before boot. An unrelated startup error fails the test.
 - **Diskless boot.** After `verified`, the worker waits for an
@@ -201,8 +260,8 @@ A blocked step leaves its behaviour unverified.
 
 ### Check the CHR console
 
-Both cases use a private serial console on fresh, verified copies
-of the image.
+The two read-only cases and the first plan use a private serial
+console on fresh, verified copies of the image.
 
 **Only skip the password change on this isolated, disposable
 guest. Never do this on a real network.** After the same version
@@ -222,21 +281,48 @@ terminal detection and set the width to 250 columns.
   2, 3 and 4 have TAPs. The second case requests a normal stop
   after the initial DHCP client matches the observed WAN interface.
 
-Both cases require confirmed disposal. These checks make no
-RouterOS configuration changes. They cannot prove network access,
-forwarding, OpenTofu provisioning or physical router recovery.
+Both read-only cases require confirmed disposal. They make no
+RouterOS configuration changes and cannot prove connectivity,
+provisioning or physical recovery.
+
+### Check the first plan
+
+Only [declared router inputs][plan-suite] reach OpenTofu.
+Add new files there or the [offline check][mounts] fails.
+
+For `planned`, the worker logs in, identifies interfaces and
+runs [console.rsc][script] on fresh CHR. Only the console
+changes RouterOS. [OpenTofu][plan] connects through port 3
+with the real provider, trusting CHR’s public certificate.
+
+The [check][matches] requires unchanged imports and additions,
+at least one each. With a different certificate trusted for
+the same address, the only error must be an unknown issuer
+on the router connection. Disposal must be confirmed.
+
+A pass proves nothing about apply, a clean subsequent plan,
+VLAN forwarding or an RB5009.
 
 ### Read a failure report
 
 Check `disposal` first. It tells you whether the lab confirmed
 that the guest is gone. A failed check can still have confirmed
 disposal. Reports contain no console text, run marker or MAC
-addresses.
+addresses. The lab withholds plan output by design. There’s
+no supported way to view it.
 
 - **`disposal='not started'`** means this case launched no guest.
   Read `error` for the cause. A missing image can give
   `error="FileNotFoundError: ..."`. If the image is missing
   or invalid, [check its path and checksum][prepare].
+  Check [both tools][tools] for missing files, write access or
+  a non-executable `tofu` (permissions or a `noexec` mount).
+
+  For `Unexpected line in a VLAN manifest.` check your edits to
+  the [VLAN files][vlans]. The error names no file. Use no quotes,
+  trailing comments or trailing spaces. Use two spaces under
+  `dhcp_range:` and put `devices:` last. Add new settings to
+  `VLAN_SETTING` in [sandbox.py][sandbox].
 - **`disposal=confirmed`** means the lab stopped and reaped any
   guest it started. If the message starts with `Expected`,
   compare `last` and `reason` with the pair that follows. For
@@ -246,15 +332,40 @@ addresses.
   `Expected authenticated and launcher lost. last=verified,
   reason=launcher lost, disposal=confirmed`
 
-  `last=verified` means the wiring passed, but the requested
-  login or interface match remains unproved.
+  `last=verified` means the wiring passed, but the worker
+  hasn’t confirmed the requested console goal.
 
   - Here `reason=launcher lost` matches, but the relay died too
     early. The test expects to lose it **after login**.
   - `reason=deadline` means the [launch time limit][limits] ran out.
-  - `reason=console failed` means CHR answered, but the worker
-    rejected the login or interface match. The report can’t tell
-    you which reply was wrong. See the [expected replies][replies].
+    For the plan, the lab restarts any attempt that takes five
+    seconds, because the provider can [lose a reply][lost]. Every
+    attempt may have hung, so run the case again. If it repeats,
+    check `pvid=90` on port 3 in [console.rsc][script]. A missing
+    value or bracket there can leave CHR waiting for input.
+  - `reason=console failed` means CHR gave an [unexpected
+    reply][replies] during login, identification or setup.
+    The report can’t tell you which reply was wrong. For `planned`,
+    check [console.rsc][script] for a mistyped command.
+
+  The worker can report only `console failed` for `authenticated`
+  and `identified`. Only `planned` adds these reasons.
+
+  - `reason=plan failed` doesn’t distinguish installation,
+    connection, login, import, planning or certificate errors.
+
+    1. From the repository root, repeat the [grep][tools]
+       with `archive` set to the ZIP in `open-tofu/` on the SSD.
+    2. Match [imports.tf][imports] names to [console.rsc][script].
+    3. Match its `opentofu` account to `router_username` in
+       [open_tofu.py][plan].
+
+  - `reason=plan differs` means missing imports or additions,
+    or unexpected actions such as changes, replacements or
+    deletions. Compare [console.rsc][script] with [router code][router].
+  - `reason=wrong certificate accepted` is a **security problem**.
+    OpenTofu connected despite trusting another certificate.
+    Stop and check the provider and [its settings][provider].
 - **`disposal='unconfirmed'`** in `Result(...)` can mean CHR
   exited, closed its serial output or exceeded the output limit
   before the [worker saw the stop](#trace-cleanup). It can also
@@ -276,7 +387,7 @@ starts a **launcher relay** and an independent **[supervisor]**.
 Only the relay writes requests to the supervisor. The lab runner
 stays alive to check the result.
 
-**Leave the dedicated mount, image and run paths alone until
+**Leave the dedicated mount, image, tools and run paths alone until
 cleanup finishes.** A replacement directory can have the same
 path, owner and `0700` permissions. Waiting until cleanup to
 notice the swap could leave a guest disk in the wrong directory.
@@ -299,8 +410,10 @@ host directories.
    the control pipe to the [worker] inside the sandbox.
 2. The worker drops setup privileges before boot. Once it sees
    the control pipe close, **stopping takes priority**. It sends
-   no more input and stops reading the console. If QEMU started,
-   it must still be running, stop when asked and exit cleanly.
+   no more input and stops reading the console. During a
+   [tofu command][plan], it kills that process group. If QEMU
+   started, it must still be running, stop when asked and exit
+   cleanly.
    The worker reaps it, then releases the TAP and namespace
    handles. It sends no RouterOS shutdown command.
 3. For normal or interrupted runs, the [supervisor checks][cleanup]
@@ -325,14 +438,22 @@ that nothing launched, even if the test failed. The scheduler
 still waits for the test worker’s results and confirmed exit
 before removing guest disks and clearing markers.
 Account for the test worker, relay, supervisor, sandbox worker,
-QEMU guest, TAP handles, network namespaces and any remaining
-disks. A stopped runner alone cannot confirm disposal.
+QEMU guest, OpenTofu, provider, TAP handles, network namespaces
+and any remaining disks. A stopped runner alone cannot confirm
+disposal.
 
 The simulated failure test first confirms real disposal. It
 then adds `cleanup_error` to a copy of the result and checks
 that the runner rejects the altered evidence.
 
 ## After a workstation update
+
+For upgrades or damage, [prepare the replacement][tools] with
+no active run. Recheck the mount. Use `rm -f` only on the file
+being replaced. Copy and set permissions on its replacement
+alone. Match provider versions in [versions.tf][versions],
+[the lockfile][lockfile] and `PROVIDER_ARCHIVE` in
+[chr_image.py][adapter].
 
 If startup fails, check the [sandbox] and its [allowlist][runtime].
 The sandbox mounts individual runtime files read-only. A missing
@@ -354,6 +475,28 @@ scenarios to check the actual runtime.
   ../../tests/scenarios/infrastructure/network/router-os/manifest.json
 [console-suite]:
   ../../tests/scenarios/infrastructure/network/router-os-console/
+[plan-suite]:
+  ../../tests/scenarios/infrastructure/network/router-os-open-tofu/manifest.json
+[tools]: #prepare-opentofu
+[mise]: ../../.config/mise.toml
+[mise-lock]: ../../.config/mise.lock
+[zip-provider]:
+  https://github.com/terraform-routeros/terraform-provider-routeros/releases/tag/v1.99.1
+[plan]: adapters/open_tofu.py
+[lost]: https://github.com/go-routeros/routeros/issues/33
+[matches]: models/first_plan.py
+[vlans]: ../../infrastructure/network/sites/home/vlans/
+[router]: ../../infrastructure/network/sites/home/open-tofu/router-os/
+[script]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc
+[imports]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/first-run/imports.tf
+[provider]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/providers.tf
+[versions]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/versions.tf
+[lockfile]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl
 [boot]:
   ../../tests/scenarios/infrastructure/network/router-os/test_boot.py
 [prepare]: #prepare-the-chr-image
