@@ -115,11 +115,15 @@ a static pod there. The VM's own provisioning is separate work.
    credentials, key handling, chain checks and safe replacement
    before implementation.
 4. Verify the name `router.home.filip-gajdusek.com` against the
-   certificate for WebFig and API-SSL. The firewall matches
-   `10.10.99.1`. Make [certificate selection][certificates] on both
-   services part of renewal. Keep the working certificate available
+   certificate on `www-ssl`, [shared by WebFig and REST][https].
+   The firewall matches `10.10.99.1`. Make
+   [certificate selection][certificates] part of renewal.
+   Keep the working certificate available
    until the replacement passes a fresh connection test. The
    renewal path must work while the workstation is off.
+   With the public certificate, OpenTofu must connect by this
+   name and trust the public root in `router_ca_file` instead
+   of the router’s own certificate.
 
 Each service keeps its certificate locally. Issuance needs internet
 access, but an outage must leave existing valid certificates usable
@@ -176,9 +180,9 @@ failure cases.
    to the permitted devices. Check a listed domain, an ordinary
    public site and the local router name before, during and after
    pausing the adlist.
-4. Renew a test certificate. Check which certificate both management
-   services present and that the issuing VM cannot log in to the
-   router. Interrupt delivery and try an invalid replacement.
+4. Renew a test certificate. Check that `www-ssl` presents it
+   and that the issuing VM cannot log in to the router.
+   Interrupt delivery and try an invalid replacement.
    Verify the last good certificate and local access survive.
 5. Boot with no external time, then restore it. Check certificate
    validation, RADIUS, DoH and NTP. Confirm the router never
@@ -197,6 +201,7 @@ downloads. Repeat from Work. Measure latency and throughput,
 check packet classification and ensure local transfers stay
 unshaped. Record the result before proposing any bandwidth cap.
 
+[https]: access.md#protect-the-router
 [manifests]: ../../../../../../infrastructure/network/sites/home/vlans/
 [dns-file]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/services/dns.tf
 [dhcp]: https://manual.mikrotik.com/docs/cli-reference/ip/dhcp-server/

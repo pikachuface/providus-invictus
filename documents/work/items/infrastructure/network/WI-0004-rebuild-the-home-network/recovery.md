@@ -184,9 +184,10 @@ OpenTofu state with the restored configuration.
 
 Test the scheduled check with and without an available stable
 release. Verify local time, reboot only when required, new SSH and
-WinBox sessions, RADIUS, DHCP, local and upstream DNS, firewall
-order and a failed-update notification. Repeat the local recovery
-checks after a cold start without the servers.
+WinBox sessions, a fresh OpenTofu plan, RADIUS, DHCP, local and
+upstream DNS, firewall order and a failed-update notification.
+Repeat the local recovery checks after a cold start without the
+servers.
 
 [reset]: https://manual.mikrotik.com/docs/cli-reference/system/reset-configuration/
 [factory]: https://manual.mikrotik.com/hardware/quick-guide-rb5009ug-plus-s-plus-in/
