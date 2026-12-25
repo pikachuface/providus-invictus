@@ -91,13 +91,12 @@ class PlanTests(TestCase):
             ),
             call(
                 env, "plan", "-input=false", "-json",
-                "-out=first.tfplan", seconds=5,
+                "-out=first.tfplan",
             ),
             call(env, "show", "-json", "first.tfplan"),
             call(
                 env, "plan", "-input=false", "-json",
                 f"-var=router_ca_file={self.root}/unrelated.crt",
-                seconds=5,
             ),
         ]
         self.assertEqual(self.command.call_args_list, expected)
@@ -117,22 +116,6 @@ class PlanTests(TestCase):
         self.assertEqual(trusted, "public")
         saved = (self.root / "unrelated.crt").read_text()
         self.assertEqual(saved, open_tofu.UNRELATED_CERTIFICATE)
-
-    def test_both_plans_repeat_after_a_standstill(self):
-        stalled = (None, b"")
-        success = (0, b"{}")
-
-        reason = self.result(
-            success,
-            stalled, success,
-            (0, show(IMPORT, CREATE)),
-            stalled, (1, REFUSAL),
-        )
-        self.assertIsNone(reason)
-        calls = self.command.call_args_list
-        self.assertEqual(len(calls), 6)
-        self.assertEqual(calls[1], calls[2])
-        self.assertEqual(calls[4], calls[5])
 
     def test_failed_command_cannot_prove_a_plan(self):
         for index, command in enumerate(("init", "plan", "show")):
@@ -201,9 +184,7 @@ class PlanTests(TestCase):
 
 
 class CommandTests(TestCase):
-    def run_command(
-        self, script, *, provider=False, cancel=False, seconds=None
-    ):
+    def run_command(self, script, *, provider=False, cancel=False):
         start = subprocess.Popen
         reader, writer = os.pipe()
         if not cancel:
@@ -218,8 +199,7 @@ class CommandTests(TestCase):
             ready, notify = os.pipe()
             self.addCleanup(os.close, ready)
             self.addCleanup(os.close, notify)
-            wait = cancel or seconds is not None
-            mode = "wait" if wait else "exit"
+            mode = "wait" if cancel else "exit"
             command.extend([str(notify), mode])
             self.leader = start(
                 command, pass_fds=(notify,), **options
@@ -237,48 +217,27 @@ class CommandTests(TestCase):
             patch.object(open_tofu, "ROOT_MODULE", "/"),
             patch.object(subprocess, "Popen", stand_in),
         ):
-            return open_tofu._run(
-                {}, "plan", "-json", seconds=seconds
-            )
+            return open_tofu._run({}, "plan", "-json")
 
-    def test_warning_on_stderr_leaves_json_intact(self):
-        script = 'import sys\nprint("warning", file=sys.stderr)'
-        script += '\nprint("{}")'
+    def test_killed_command_preserves_signal_and_json(self):
+        script = """
+import signal
+import sys
+print("warning", file=sys.stderr)
+print("{}", flush=True)
+signal.raise_signal(signal.SIGKILL)
+"""
 
-        # A limit that doesn't expire changes nothing.
-        status, output = self.run_command(script, seconds=2)
-        self.assertEqual(status, 0)
+        status, output = self.run_command(script)
+        self.assertEqual(status, -signal.SIGKILL)
         self.assertEqual(json.loads(output), {})
 
-    def test_exit_between_timeout_and_kill_keeps_the_result(self):
-        kill_group = os.killpg
+    def test_provider_stops_after_exit_or_cancellation(self):
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel):
+                self.check_provider_exit(cancel)
 
-        def wait_then_kill(pid, sig):
-            # Leave the exit status for the worker to collect.
-            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
-            kill_group(pid, sig)
-
-        with (
-            patch.object(select, "select", return_value=([], [], [])),
-            patch.object(os, "killpg", wait_then_kill),
-        ):
-            for status in (1, 0):
-                with self.subTest(status=status):
-                    script = "print('done')\n"
-                    script += f"raise SystemExit({status})"
-                    result = self.run_command(script, seconds=0)
-                    self.assertEqual(result, (status, b"done\n"))
-
-    def test_provider_stops_after_exit_cancellation_or_timeout(self):
-        for cancel, seconds in (
-            (False, None),
-            (True, None),
-            (False, 0.05),
-        ):
-            with self.subTest(cancel=cancel, seconds=seconds):
-                self.check_provider_exit(cancel, seconds)
-
-    def check_provider_exit(self, cancel, seconds):
+    def check_provider_exit(self, cancel):
         # The stand-in reports its child's PID before it is stopped.
         script = """
 import os
@@ -295,13 +254,10 @@ if sys.argv[2] == "wait":
         if cancel:
             with self.assertRaises(chr_console.Cancelled):
                 self.run_command(script, provider=True, cancel=True)
-            self.assertLess(self.leader.returncode, 0)
+            self.assertEqual(self.leader.returncode, -signal.SIGKILL)
         else:
-            result = self.run_command(
-                script, provider=True, seconds=seconds
-            )
-            expected_status = 0 if seconds is None else None
-            self.assertEqual(result, (expected_status, b""))
+            result = self.run_command(script, provider=True)
+            self.assertEqual(result, (0, b""))
 
         if not select.select([self.provider], [], [], 1)[0]:
             signal.pidfd_send_signal(self.provider, signal.SIGKILL)
