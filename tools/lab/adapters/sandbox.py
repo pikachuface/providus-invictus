@@ -27,6 +27,16 @@ VLAN_SETTING = re.compile(
     r"|dhcp_range:|  (start|end): [\w./]+"
 )
 
+# Use made-up addresses for devices the firewall needs. They can
+# stay the same when the real devices move.
+LAB_DEVICES = {
+    "servers.yaml": """devices:
+  vm-home-assistant:
+    ip_address: 10.10.40.254
+    address_assignment: static
+""",
+}
+
 
 def runtime_file(name):
     """Keep the original loader name but mount its checked target."""
@@ -98,6 +108,7 @@ def open_plan_mounts(pins, directory, identity):
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".yaml":
             text = _network_settings(text)
+            text += LAB_DEVICES.get(path.name, "")
         copy = pins.enter_context(TemporaryFile())
         copy.write(text.encode())
         copy.seek(0)

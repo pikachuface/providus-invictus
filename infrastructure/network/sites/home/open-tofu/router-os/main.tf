@@ -12,3 +12,22 @@ module "routing" {
   wan_interface_name   = module.switching.wan_interface_name
   wan_ip_configuration = var.wan_ip_configuration
 }
+
+module "firewall" {
+  source = "./firewall"
+
+  vlans = {
+    for name, manifest in local.vlan_manifests : name => {
+      interface = module.routing.vlan_interface_names[name]
+      subnet    = manifest.subnet
+      gateway   = manifest.gateway
+
+      devices = {
+        for device in try(keys(manifest.devices), []) :
+        device => try(manifest.devices[device].ip_address, null)
+      }
+    }
+  }
+
+  wan_interface_name = module.switching.wan_interface_name
+}
