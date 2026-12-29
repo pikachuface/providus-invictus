@@ -6,6 +6,7 @@ RouterOS configuration managed with OpenTofu.
 <summary><strong>Contents</strong></summary>
 
 - [Access point on port 2](#access-point-on-port-2)
+- [Firewall rules](#firewall-rules)
 - [Choose the router hardware](#choose-the-router-hardware)
 - [Why REST?](#why-rest)
 - [First run on CHR](#first-run-on-chr)
@@ -35,6 +36,58 @@ mismatch before rollout.
 
 Temporary untagged access for [factory adoption][adoption] is
 a separate proposal. The normal configuration has no such mode.
+
+## Firewall rules
+
+**The [current rules][policy] haven’t been applied to the RB5009.**
+Doing so needs separate owner approval.
+
+To allow a connection, add one entry to
+[`input.tf`](firewall/input.tf) for traffic **to** the router
+or [`forward.tf`](firewall/forward.tf) for traffic **through** it.
+For a device rule, copy `home-assistant-to-home-automation`
+from the forward list and give it a unique `name`.
+
+- **From.** Set `in_interface` and `src_address` from the same VLAN.
+  Name a device as in `var.vlans.servers.devices.vm-home-assistant`,
+  or `devices["3d-printer"]` if its name starts with a digit.
+  Its [VLAN file](../../vlans/) must give it an `ip_address`.
+  The router doesn’t assign that address yet.
+- **To.** Set `out_interface` and `dst_address`. The copy still
+  points at all of Home Automation. If you omit both, a forwarding
+  rule allows **every destination**.
+- **Service.** Limit TCP or UDP with `protocol` and `dst_port`.
+  For ICMP use `protocol = "icmp"` and `icmp_options`.
+- **Format.** Write values as RouterOS stores them, like `"8:0"` for
+  ping, ports without spaces and one host without `/32`. Other
+  formats only fail during apply.
+- **Lab.** Every device a rule names needs a stand-in in
+  `LAB_DEVICES` in [sandbox.py][sandbox].
+
+To see your rule before it reaches a router, set up the [offline
+checks][mocked] and run this command.
+
+```sh
+offline_tofu test -verbose -filter=tests/topology.tftest.hcl
+```
+
+Misspelled, empty or unused fields and duplicate names stop it.
+Neither these checks nor the [lab][apply] show that the right
+connections pass. No committed check sends traffic yet.
+
+On the router, `/ip/firewall/filter/print` shows each rule with its
+chain and entry name as the comment, for example
+`forward-guests-to-internet`. OpenTofu detects when someone moves,
+removes or disables a managed rule. It misses rules added by hand.
+
+**Rename `administration-from-trusted` only with a
+[`moved` block][moved]** so OpenTofu updates it in place.
+Otherwise it deletes the rule and creates its replacement below
+the final drop. An interruption before reordering locked everyone
+out on CHR.
+
+Rules took about a second to take effect on CHR, so wait a few
+seconds after apply before [testing a fresh login][recovery].
 
 ## Choose the router hardware
 
@@ -120,6 +173,9 @@ The [manifest tests](tests/manifests.tftest.hcl) reuse
 [input validation](switching/variables.tf#L22-L62) to reject
 `var.hardware`. The topology tests mock RouterOS and inspect
 the root, bridge ports, VLANs and gateway addresses.
+The [firewall test](tests/firewall.tftest.hcl) checks the mocked
+plan for the final drops, Guests, Work, router administration,
+WAN ingress, enabled filter and NAT rules and disabled IPv6.
 
 These checks cannot verify the AP’s settings or live connectivity.
 The six `XX:XX:XX:XX:XX:XX` placeholders pass offline validation.
@@ -169,7 +225,17 @@ Under `module.routing`, match each `vlan-<name>` to its manifest
 ID and check each `vlan_gateway` binds `10.10.<ID>.1/24` to
 that interface.
 
+In `module.firewall`, check that NAT and internet rules use
+`port_1_wan` and each rule pairs interfaces and subnets from
+the same VLAN.
+
 [spare roles]: switching/ports.tf
+[sandbox]: ../../../../../../tools/lab/adapters/sandbox.py
+[policy]:
+  ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/access.md
+[moved]: https://opentofu.org/docs/language/modules/develop/refactoring/
+[recovery]:
+  ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/recovery.md#protect-administrative-access
 [rights]: https://manual.mikrotik.com/docs/cli-reference/user/group/
 [decision]:
   ../../../../../../documents/work/items/infrastructure/provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/router-os.md#why-rest

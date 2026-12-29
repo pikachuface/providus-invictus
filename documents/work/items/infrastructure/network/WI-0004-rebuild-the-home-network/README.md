@@ -8,16 +8,18 @@ Recover the MikroTik RB5009UG+S+IN from factory defaults with one
 command on the Linux workstation. Keep local networking, DNS and
 administration available when the internet or the servers are down.
 
-**VLAN validation and the port 2 checks passed offline.** The
-recovery command does not exist yet. Keep one Ethernet cable on
-**port 3** throughout recovery. Prove a fresh login there before
-enabling default-deny rules. There is no separate recovery port.
+**Firewall rules and NAT are in the code. We haven’t applied
+them to the RB5009.** The recovery command does not exist yet.
+Keep one Ethernet cable on **port 3** throughout recovery.
+Prove a fresh login there before enabling default-deny rules.
+There is no separate recovery port.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [Resume the work](#resume-the-work)
 - [Repository baseline](#repository-baseline)
+- [Firewall rules and NAT](#firewall-rules-and-nat)
 - [Owner decisions](#owner-decisions)
 - [Open questions](#open-questions)
 - [Deferred work](#deferred-work)
@@ -27,15 +29,15 @@ enabling default-deny rules. There is no separate recovery port.
 
 ## Resume the work
 
-**Next, check for gaps in essential switching and routing.**
-Compare the [RouterOS root][root] and [mocked root plan][wiring]
-with the [network design](access.md). Report any gaps before
-moving on to firewall rules and NAT. Owner approval covered the
-tagged-only access point (AP) link in normal operation and its
-offline checks. Further implementation needs separate approval.
-[Factory adoption][adoption] remains a proposal.
+**Next PR.** [Check real traffic in the lab][next].
+On 2026-12-29 the coordinator compared the [RouterOS root][root]
+and [mocked plan][wiring] with the [network design](access.md).
+The review found no gaps in essential switching or routing.
+[Factory adoption of the access point (AP)][adoption] remains
+a proposal.
 
-DHCP and DNS follow firewall rules and NAT. Rehearse [recovery][lab]
+DHCP and DNS follow the traffic check. Each needs separate
+approval. Rehearse [recovery][lab]
 on an isolated RouterOS CHR VM on KVM before moving on to Proxmox,
 Talos Linux and Kubernetes.
 
@@ -92,13 +94,13 @@ untagged traffic to Personal. At `8b9436b` the configuration
 admits only VLAN-tagged frames on port 2, omits its Personal
 PVID and adds it to the tagged members of VLAN 10.
 
-No CHR or live tests ran. The live router and AP settings,
-advertised routes and recovery procedure remain unverified.
+No CHR or live tests ran at `8b9436b`. The live router and AP
+settings, advertised routes and recovery procedure remain unverified.
 
-- [The RouterOS root][root] wires switching and routing. The
-  [VLAN loader][loader] reads seven [manifests][vlans]. Firewall
-  rules, NAT, DHCP, operational DNS and system policies still
-  need implementation and wiring.
+- [The RouterOS root][root] wires switching, routing, firewall
+  rules and NAT. The [VLAN loader][loader] reads seven
+  [manifests][vlans]. DHCP, operational DNS and system policies
+  still need implementation and wiring.
 - The [bridge][bridge] assigns port 3 to Trusted 90 and port 4
   to untagged Management 99. Port 4 also carries [tagged VLANs
   30 and 40][tags] for Proxmox VMs. [Port 7 is disabled][ports].
@@ -114,6 +116,41 @@ advertised routes and recovery procedure remain unverified.
   Review what to reuse before duplicating or restoring either
   change. Retain the current module boundaries unless a concrete
   problem warrants changing them.
+
+## Firewall rules and NAT
+
+On 2026-12-29 the owner approved the [firewall change](access.md)
+for offline checks and disposable CHR guests only.
+
+**Connections, tried outside the repository at `608a1b0`.**
+On two CHR 7.24.8 guests all 697 connections matched the approved
+rules, also after OpenTofu had repaired six manual changes.
+We used ten stand-ins across seven VLANs and one on the internet
+side, which saw only the WAN address as the source. No committed
+test sends this traffic.
+
+**Why the lab waits.** RouterOS marks new rules `invalid` until
+they take effect, about 0.9 seconds after apply in the trial.
+With a wrong administration rule the next plan finished in
+0.6 seconds with no changes, then OpenTofu lost access. The
+[lab][apply] now waits for that flag to clear on every filter
+rule.
+
+**Results at `608a1b0`.** We used clean or disposable copies.
+Nothing was skipped. Offline, 20 manifests, 305 component tests
+(195 lab), 378 runner self-tests and 38 OpenTofu tests passed.
+All 13 lab scenarios passed in 99 seconds. The first plan showed
+exactly 6 unchanged imports and 55 additions.
+
+Each planted mistake below used its own guest.
+
+| Mistake | The lab reports |
+| --- | --- |
+| Administration rule for the wrong address | `reason=deadline` |
+| Drop rule before the accept rules | `reason=deadline` |
+| Rule that RouterOS never uses | `reason=deadline` |
+| Misspelled field or a device without a stand-in | `reason=plan failed` |
+| NAT on an interface that doesn’t exist | `reason=apply failed` |
 
 ## Owner decisions
 
@@ -192,6 +229,9 @@ revision and any unverified behaviour with this work item.
       unresolved findings and obtain owner approval before rollout.
 
 [home]: ../../../../../../infrastructure/network/sites/home/
+[next]:
+  ../../provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/README.md#next-decision
+[apply]: ../../../../../../tools/lab/README.md#apply-the-saved-plan
 [validation]: https://github.com/pikachuface/magnum-opus/pull/29
 [fixtures]: https://github.com/pikachuface/magnum-opus/pull/43
 [ap]: access.md#connect-the-ports
