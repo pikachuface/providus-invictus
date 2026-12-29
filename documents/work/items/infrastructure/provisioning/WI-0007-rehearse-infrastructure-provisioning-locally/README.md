@@ -7,11 +7,11 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**All 10 KVM scenarios passed again at `e34c494` with zero skips.**
-Both MikroTik Cloud Hosted Router (CHR) guests reached the
-login prompt. The lab [stopped and reaped][results] both
-QEMU processes. Console provisioning and traffic checks
-still need approval.
+**All 13 KVM scenarios passed at `0c04510` without skips.**
+On MikroTik Cloud Hosted Router (CHR), OpenTofu [planned][plan]
+only unchanged imports and additions over port 3 and refused
+a wrong certificate. The committed checks cover no apply,
+interrupted write, reboot, inter-VLAN traffic or RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -19,6 +19,10 @@ still need approval.
 - [What we checked](#what-we-checked)
 - [Guest disk storage](#guest-disk-storage)
 - [RouterOS first boot](#routeros-first-boot)
+- [Console login and interface identification][console]
+- [Open the path on port 3][plan]
+  - [Found while testing](#found-while-testing)
+  - [Separate failure checks](#separate-failure-checks)
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
@@ -78,9 +82,10 @@ all 98 [lab component tests][offline lab tests]. All eight
 [diskless cases][vm] and both CHR boots passed with zero skips.
 
 **After review.** From clean archives of `e34c494`, we verified
-17 manifests. All 213 component tests (including 103 lab tests)
-and 376 separate runner checks passed with zero skips. The KVM
-rerun reproduced the observations below for both CHR boots.
+17 manifests. All 213 component tests (including 103 lab tests),
+376 separate runner checks and 10 KVM scenarios passed with
+zero skips. The lab stopped and reaped both QEMU processes.
+The rerun reproduced the observations below for both CHR boots.
 
 **Isolation.** Both runs used extra user, PID, mount and
 disconnected network namespaces. `MAGNUM_OPUS_LAB_SSD` pointed
@@ -112,29 +117,159 @@ succeeded and cleanup removed both disks.
 Replacing the granted directory before handoff prevented writes
 to either directory. The runner kept the cleanup marker.
 
-No check went beyond the login prompt. Factory interface mapping,
-provisioning, forwarding and physical recovery remain unverified.
+## Console login and interface identification
+
+These checks build on [PR #57][first-boot] at `357c702`.
+The owner agreed to console login and interface identification
+as the next step. We kept the [checks][lab-console] read-only
+and used disposable guests. Both first boot tests still check
+the prompt without sending input.
+
+**Offline.** From a clean archive of `e9a77d1`, we verified
+19 manifests. All 279 component tests (including 169 lab tests)
+and 378 separate runner checks passed with zero skips. Each
+commit after `357c702` passed the same manifest and component
+checks on its own.
+
+**KVM.** All 12 scenarios passed with zero skips in 60 seconds.
+The run used the same namespaces and temporary bind mount as
+[first boot](#routeros-first-boot). The console steps took 25.6
+and 18.5 seconds. The first included about 7 seconds waiting for
+first boot. Each console guest used under 19 of its 40 seconds.
+
+- **Login.** CHR joined the two halves of this run’s marker.
+  Killing the relay after that confirmed disposal.
+- **[Identity][identity].** A fresh guest matched all nine roles
+  by MAC address. Its sole DHCP client used the interface found for
+  `port_1_wan`. A normal stop confirmed disposal.
+
+An observer sampled all four CHR guests. Each had its own
+loopback-only network namespace, an empty environment, no
+effective capabilities and a distinct private disk. Both console
+guests had nine `e1000` adapters with unique addresses from that
+run, TAPs on ports 2, 3 and 4 only and a private pipe for serial
+input. Both first boot guests still used `/dev/null` for input.
+
+**Cleanup.** No CHR processes, run directories or pending markers
+remained after exit. The [source image][image] SHA-256 was
+unchanged. The logs contained no console text or MAC addresses.
+
+**Separate checks.** Each ran on its own disposable copy of
+`e9a77d1`.
+
+| Change | Result |
+| --- | --- |
+| Kill the relay 3 s after QEMU starts | `last=verified`, `reason=launcher lost`, `disposal=confirmed`. The next case passed. |
+| Press Ctrl+C 3 s after QEMU starts | The active case reached its goal and confirmed disposal. No further guest started. |
+| Attach the adapters in another order | Both cases passed. |
+| Swap the WAN and port 5 addresses in QEMU | `reason=console failed`, `disposal=confirmed`. |
+| Kill QEMU during login | `disposal='unconfirmed'`. One disk and two [markers][pending] remained. The second case never started. |
+| Remove the image | `FileNotFoundError` and `disposal='not started'`. No guest started. |
+
+Roles follow the MAC address, not the order. The address swap
+kept the same nine addresses, so only the WAN check could reject
+it.
+
+After the QEMU kill, no process still held the disk. We removed
+the disk and both markers. Both console cases then passed again.
+
+These checks didn’t cover a DHCP lease, packets, configuration
+writes or graceful RouterOS shutdown.
+
+## Open the path on port 3
+
+On 2026-12-24 the owner approved a throwaway trial. The
+coordinator then proposed a first PR to [plan over port 3][handoff]
+on disposable CHR guests only. The owner asked the coordinator
+to implement it with Codex.
+
+**Trial outside the repository.** Before the certificate retry,
+two fresh guests used the same [commands and imports][first-run].
+Apply succeeded and the next plan showed no changes.
+
+**Offline.** Clean copies of `0c04510` passed 20 manifests,
+305 component tests (195 lab), 378 runner self-tests and
+[37 OpenTofu tests][offline] without skips. Each code commit
+after `9c0250a` passed manifests and components independently.
+
+**KVM.** With [first boot’s isolation](#routeros-first-boot),
+all 13 scenarios took 82.5 seconds. The [new case][check]
+alone took 23.5 of 40 seconds.
+
+The [check][matches] records no plan counts. A separate
+disposable copy requiring exactly 6 unchanged imports and
+32 additions passed. Requiring 33 additions failed.
+
+**Isolation.** An observer saw OpenTofu and the provider
+sharing QEMU’s port 3 namespace without capabilities. No
+[device list][inputs] entered the sandbox. [worker.py][worker]
+names the workstation and its reserved address. Router code
+retains port names and the RB5009’s fixed bridge MAC.
+
+### Found while testing
+
+**39 of 1,148 plans over API-SSL hung** on disposable CHR under
+load, about 1 in 70 alongside one busy suite and 1 in 20 alongside
+several. The provider’s [API library][lost] drops a reply that
+arrives before it has registered the request, then waits forever.
+The bug is open, and the newest provider, 1.99.1, has it. Over
+REST, the same plan and imports ran 287 times under that load
+without hanging. The lab restarts a plan after five seconds. With
+that, all 138 repeated checks passed under load although 7 plans
+hung.
+
+**Intermittent `console failed`.** CHR temporarily refused 12 of
+815 fresh certificates for up to 0.12 seconds after signing.
+With retries, all 346 succeeded, five on attempt two. Across
+1,636 repeats of account, port, bridge, VLAN and address commands,
+no other intermittent failure appeared.
+
+### Separate failure checks
+
+Each check used a disposable copy of `0c04510`. All cases in
+the table confirmed disposal. One-off interruptions came
+0.1 seconds into the first plan.
+
+| Change | Result |
+| --- | --- |
+| Port 3 admits all frames | `reason=plan differs` |
+| Port 3 PVID 91 | `reason=deadline`. Path closed. |
+| Misspelled command | `reason=console failed` |
+| Missing VLAN ID | `reason=deadline`. CHR waited for input. |
+| Wrong import name, API password or one altered ZIP bit | `reason=plan failed` |
+| Kill `tofu` | `reason=plan failed` |
+| Suspend `tofu` | Restarted. The case passed. |
+| Cut off every plan | `reason=deadline` |
+| Give the second plan CHR’s own certificate | `reason=wrong certificate accepted` |
+| Kill relay | `reason=launcher lost` |
+| Ctrl+C without a hang | Case reached `planned`. Run interrupted. No further guest started. |
+
+- **Missing `open-tofu/` or non-executable `tofu`.**
+  `disposal='not started'`. No guest launched.
+- **Undeclared inputs.** The router and VLAN directories held
+  extra files, including state, plans, variables, secrets and
+  a link outside the repository. None reached the sandbox.
+  The case passed.
+- **Kill QEMU.** At deadline, `disposal='unconfirmed'`.
+  One disk and one [marker][pending] remained.
 
 ## Next decision
 
-**The two follow-up PRs await owner approval.** The next decision
-covers the [CHR console handoff][handoff], target checks, imports
-and cleanup after interrupting the provider during apply.
+**Should we switch to REST over HTTPS before adding apply on
+disposable CHR?** The coordinator [recommends REST first][proposals].
+REST had no hang in 287 plans but has never run an apply. The
+trial applied over API-SSL. Staying on API-SSL risks a hang
+during apply that leaves a new object missing from state.
+Each later step, including [packet checks][packets], needs
+owner approval.
 
-The operator would open a fresh login through port 3 after
-closing the console and again after OpenTofu takes over.
-This would leave [recovery from factory settings on the
-physical router][recovery] untested.
-
-A separate, later PR would check [packet behaviour][packets]
-after a second plan shows no changes to managed resources.
 Keep hardware settings in HCL unless CHR reveals a reason to
 reconsider YAML. Live changes and production tests each need
 explicit approval.
 
 The [port 4 policy decision][observation] awaits a tagged
 Management 99 observation. [WI-0004][network] still owns
-network policy and physical recovery.
+network policy and [physical recovery][recovery].
 
 ## Beyond RouterOS
 
@@ -157,12 +292,29 @@ Docker images locally for tasks like this and hasn’t decided
 whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
-[results]: #routeros-first-boot
+[first-boot]: https://github.com/pikachuface/magnum-opus/pull/57
+[console]: #console-login-and-interface-identification
+[identity]: router-os.md#identify-the-interfaces
+[lost]: https://github.com/go-routeros/routeros/issues/33
+[inputs]: router-os.md#prepare-the-same-configuration
+[worker]: ../../../../../../tools/lab/adapters/worker.py
+[plan]: #open-the-path-on-port-3
+[check]: ../../../../../../tools/lab/README.md#check-the-first-plan
+[matches]: ../../../../../../tools/lab/models/first_plan.py
+[first-run]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/first-run/
+[offline]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
+[proposals]: router-os.md#proposed-pull-requests
+[lab-console]:
+  ../../../../../../tools/lab/README.md#check-the-chr-console
 [boot]: router-os.md#first-boot-only
 [image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
 [disks]: https://github.com/pikachuface/magnum-opus/pull/56
 [storage]:
 ../../../../../knowledge/guides/development/test-runner.md#guest-disks
+[pending]:
+  ../../../../../knowledge/guides/development/test-runner.md#check-a-pending-launch
 [handoff]: router-os.md#hand-over-to-opentofu
 [packets]: router-os.md#acceptance-checks
 [recovery]:

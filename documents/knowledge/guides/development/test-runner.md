@@ -10,6 +10,7 @@ Choose a suite and check which tests ran in your checkout.
   - [Check scenario resources](#check-scenario-resources)
   - [Guest disks](#guest-disks)
   - [Which scenarios can overlap?](#which-scenarios-can-overlap)
+  - [Ctrl+C](#ctrlc)
 - [Verify manifests](#verify-manifests)
 - [Write a manifest](#write-a-manifest)
   - [Components and runner self-tests][component-example]
@@ -38,9 +39,9 @@ current shell with the runner.
 | [All manifests](#verify-manifests) | `./bin/run-tests --verify` |
 | Component tests | `./bin/run-tests` |
 | Lab components | `./bin/run-tests tests/components/tools/lab` |
-| All scenarios with [CHR][image] | `./bin/run-tests --scenarios` |
+| All 13 scenarios with [CHR][image] and [OpenTofu][tofu] | `./bin/run-tests --scenarios` |
 | Diskless | `./bin/run-tests --scenarios tests/scenarios/tools/lab` |
-| CHR only | [Run first boot](#select-scenario-directories) |
+| CHR only | [First boot, console or OpenTofu plan][select] |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
 | Options and exit codes | `./bin/run-tests --help` or `-h` |
@@ -72,26 +73,55 @@ keeps its original setting even if a test fails.
 
 ### Select scenario directories
 
-Put **`--scenarios` first**. A scenario run replaces the project
-report and can start [KVM guests][lab]. **Without a directory**
-it selects all scenarios, including RouterOS CHR. You’ll need
-the [dedicated SSD mount](#guest-disks) and a [verified CHR
-image][image] already on it. The runner downloads nothing.
+Put **`--scenarios` first**. A scenario run can start [KVM
+guests][lab] and replace the project report. **Without a directory**
+it selects all four directories. For CHR, [prepare the image][image]
+on the [lab SSD](#guest-disks). For the plan, [prepare OpenTofu][tofu]
+too. Check [resource limits][limits]. The runner downloads nothing.
 
 To narrow the selection, pass one or more directories under
 [`tests/scenarios/`][scenarios]. Overlapping paths run each
-test once. For **diskless KVM only**, use this command.
+test once.
+
+**Diskless KVM only** runs eight isolation and cleanup cases
+without a guest disk or image.
 
 ```sh
 ./bin/run-tests --scenarios tests/scenarios/tools/lab
 ```
 
-For **RouterOS first boot only**, run this after preparing the
-image.
+**CHR first boot only** runs two cases that stop at the
+[login prompt][boot] without sending input.
 
 ```sh
 ./bin/run-tests --scenarios \
   tests/scenarios/infrastructure/network/router-os
+```
+
+**CHR console only** runs two [read-only checks][console].
+One proves login. The other matches nine roles to Ethernet
+interfaces and checks which one the initial DHCP client uses.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os-console
+```
+
+For **first boot and console together**, select both directories.
+This runs four cases without the diskless suite or OpenTofu.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os \
+  tests/scenarios/infrastructure/network/router-os-console
+```
+
+**OpenTofu plan only** configures CHR by console and [plans][plan]
+over port 3 without applying changes.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os-open-tofu
 ```
 
 Missing prerequisites and skips during scenario execution
@@ -190,9 +220,9 @@ Recomputing the pair from the path could silently accept a
 replacement directory. Diskless launches and `self.disposed()`
 clear the identity.
 
-Leave `images/` beside `runs/` for verified, read-only images.
-The runner doesn’t fetch or verify them. The [CHR lab][image]
-checks its own image before boot.
+Keep read-only [images][image] and [OpenTofu files][tofu] in
+`images/` and `open-tofu/` beside `runs/`. The runner neither
+fetches nor verifies them. The lab checks its image before boot.
 
 Call `self.disposed()` only after confirming [lab cleanup][cleanup].
 Later disk launches in the same file reuse the directory. Include
@@ -204,7 +234,9 @@ files left by earlier launches in your peak estimate. The runner
 Within one `--scenarios` run, the [scheduler] can run up to
 **four independent files** at once, each in its own worker
 process. Cases in one file run in sequence and share fixtures.
-All eight [diskless lab cases][lab-manifest] share one file.
+The lab has four files, one per directory. They cover eight
+[diskless cases][lab-manifest], two [first boots][boot], two
+[console checks][console] and one [OpenTofu plan][plan].
 
 For each file, the scheduler takes the largest RAM, scratch and
 guest disk estimates separately across cases that passed preflight.
@@ -232,9 +264,20 @@ confirms cleanup, results and worker exit.
 
 Other files can continue after a failed assertion. The scheduler
 stops with an error if a worker disappears, capacity is unknown
-or no waiting file fits even when idle. On **Ctrl+C** it refuses
-new launches and gives workers time to clean up. Check
-[pending markers](#check-a-pending-launch) before retrying.
+or no waiting file fits even when idle.
+
+### Ctrl+C
+
+**Ctrl+C** blocks new launches without cancelling an active
+guest. Its check can still finish. The [scheduler] gives running
+workers up to **25 seconds** to clean up before terminating any
+stuck workers. It waits up to **60 seconds** instead if an
+**active case holds a granted guest disk**. A disk request from
+another case in the same file doesn’t extend the wait.
+
+**Read the terminal output.** Interrupting the scheduler saves
+no report. Any cached report belongs to an earlier run.
+Check [pending markers](#check-a-pending-launch) before retrying.
 
 ## Verify manifests
 
@@ -278,9 +321,13 @@ The runner checks the selected manifests before importing tests.
 The manifest and test source are automatic inputs. Use `inputs`
 for additional files, one path per file from the repository root.
 Use regular files without links. Avoid duplicates, directories,
-globs, `./`, `..` and private files. The only allowed hidden paths
-are `.config/ai-rulez/config.toml`, `.config/mise.toml` and
-`.config/mise.lock`.
+globs, `./`, `..` and private files. Only these hidden paths
+are allowed.
+
+- `.config/ai-rulez/config.toml`
+- `.config/mise.toml`
+- `.config/mise.lock`
+- `infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl`
 
 ### For example
 
@@ -520,8 +567,15 @@ A single `.pending` marker blocks all further scenario runs,
 including those from other worktrees sharing that home. The
 runner never clears a marker based on its age or a missing PID.
 
-1. Keep the marker. Match its run ID and case to the original
-   run. Check whether that run is still active.
+If CHR dies during the first of two console cases, expect one
+disk and **two markers** even though the second case never ran.
+The error names one marker at a time.
+
+**If anything is uncertain, leave everything in place.**
+Never switch `HOME` to bypass the check.
+
+1. Match the named marker’s run ID and case to the original
+   run. Confirm that run has stopped.
 2. Account for the worker and its children. Confirm that nothing
    launched or verify [lab cleanup][cleanup] for that run.
    For [guest disks](#guest-disks), check `runs/<run-id>/` on
@@ -529,11 +583,14 @@ runner never clears a marker based on its age or a missing PID.
    you the run ID but no mount path. If you used an override,
    use the path you saved before launch. Never infer the mount
    from a new shell.
-3. Once the run has stopped and you have that evidence, remove
-   **only the unchanged marker named in the error**.
-   If ownership or cleanup is uncertain, leave the marker and
-   any remaining files in place for investigation.
-   Never switch `HOME` to bypass the check.
+3. If the run directory remains, verify that you own it and it
+   contains only this run’s disposable disks. On the host, run
+   `lsof -t` on each disk. It must print nothing. Don’t use
+   `fuser` here. It misses a guest inside the lab’s sandbox.
+   Then remove only those disks and that run’s empty directory.
+4. Remove **only the unchanged marker named in the error**.
+   Retry the command. If it names another marker, repeat these
+   checks for that marker.
 
 This protects against **runner process failure**. The operating
 system releases the process locks when the runner dies. An
@@ -671,8 +728,14 @@ match the command definitions.
 [component-example]: #components-and-runner-self-tests
 [update]: #update-the-manual-and-completions
 [launcher]: ../../../../bin/run-tests
+[select]: #select-scenario-directories
 [lab]: ../../../../tools/lab/README.md
+[limits]: ../../../../tools/lab/README.md#choose-a-check
+[boot]: ../../../../tools/lab/README.md#read-the-evidence
+[console]: ../../../../tools/lab/README.md#check-the-chr-console
 [image]: ../../../../tools/lab/README.md#prepare-the-chr-image
+[tofu]: ../../../../tools/lab/README.md#prepare-opentofu
+[plan]: ../../../../tools/lab/README.md#check-the-first-plan
 [lab-manifest]: ../../../../tests/scenarios/tools/lab/manifest.json
 [capacity]: ../../../../tools/test-runner/execution/linux_capacity.py
 [mount]: ../../../../tools/test-runner/execution/guest_storage.py

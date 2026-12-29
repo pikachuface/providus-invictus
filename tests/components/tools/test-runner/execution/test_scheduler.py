@@ -187,6 +187,37 @@ self.disposed()
         self.assertFalse(self.directory.exists())
         self.assertFalse(self.lease.pending)
 
+    def test_interrupt_allows_disk_disposal_but_no_relaunch(self):
+        target = self.disk_case("""\
+(self.before_boot() / "disk").touch()
+self.disposed()
+with self.assertRaisesRegex(RuntimeError, "Scenario launch refused"):
+    self.before_boot()
+""")
+        grant = scheduler.Worker.grant
+        clock = patch.object(
+            scheduler, "monotonic", wraps=scheduler.monotonic
+        )
+
+        def interrupt(worker, directory):
+            grant(worker, directory)
+            # Disposal arrives 50 seconds after grants close.
+            pipe = worker.process.stdin
+            now.side_effect = lambda: 50 if pipe.closed else 0
+            raise KeyboardInterrupt
+
+        with clock as now, patch.object(
+            scheduler.Worker, "grant", interrupt
+        ):
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                self.launch(target)
+        case, = caught.exception.results[target.path].children
+        self.assertEqual(
+            "PASS", case.summary(), self.display.getvalue()
+        )
+        self.assertFalse(self.directory.exists())
+        self.assertFalse(self.lease.pending)
+
     def test_interrupt_after_disk_cleanup_releases_marker_once(self):
         target = self.disk_case("""\
 (self.before_boot() / "disk").touch()
@@ -326,6 +357,36 @@ folder = self.before_boot()
 
 
 class SchedulerTests(ScenarioProject):
+    def test_only_a_granted_disk_launch_extends_the_drain(self):
+        single = self.scenario("diskless", "pass")
+        diskless = self.scenario("mixed", "pass")
+        disk = replace(
+            diskless, case="Check.test_disk", guest_disk_mib=20
+        )
+        targets = [single, diskless, disk]
+        running = list(scheduler.groups(
+            targets, targets, self.root, self.root, "synthetic"
+        ))
+        standalone, mixed = running
+
+        standalone.active = single.case
+        standalone.launch = "granted"
+        mixed.active = disk.case
+        mixed.launch = "requested"
+        self.assertEqual(25, scheduler.drain_seconds(running))
+
+        standalone.launch = None
+        mixed.launch = "granted"
+        mixed.owns_lab = True
+        self.assertEqual(60, scheduler.drain_seconds(running))
+
+        mixed.launch = None
+        self.assertEqual(25, scheduler.drain_seconds(running))
+
+        mixed.active = diskless.case
+        mixed.launch = "granted"
+        self.assertEqual(25, scheduler.drain_seconds(running))
+
     def test_notice_precedes_completion_once_per_case(self):
         """A paused case can see its own start notice."""
         first = self.scenario("paused", "pass")

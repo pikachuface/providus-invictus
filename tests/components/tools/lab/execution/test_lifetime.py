@@ -49,6 +49,66 @@ class LifetimeTests(unittest.TestCase):
         )
         return self.supervisor
 
+    def test_console_budget_reaches_driver_and_final_wait(self):
+        for goal, options, seconds in (
+            ("ready", {}, 20),
+            ("identified", {"run_seconds": 40}, 50),
+        ):
+            result = Result(
+                last=goal,
+                reason="stop",
+                exit_code=0,
+                disposal="confirmed",
+            )
+            supervisor = Mock(returncode=0)
+            data = json.dumps(asdict(result))
+            supervisor.communicate.return_value = None, data
+            drive = Mock()
+            relay = Mock()
+
+            with (
+                self.subTest(goal=goal),
+                patch.object(lifetime, "monotonic", return_value=0),
+            ):
+                actual = lifetime.run(
+                    lambda: relay, lambda pipe: supervisor, drive,
+                    **options,
+                )
+                self.assertEqual(actual, result)
+                drive.assert_called_once_with(
+                    relay, supervisor, seconds
+                )
+                supervisor.communicate.assert_called_once_with(
+                    timeout=seconds
+                )
+
+    def test_console_failure_requires_verification_and_cleanup(self):
+        result = Result(
+            last="verified",
+            reason="console failed",
+            exit_code=0,
+            disposal="confirmed",
+        )
+        self.evidence = json.dumps(asdict(result))
+
+        actual = lifetime.run(self.launch, self.monitor, Mock())
+        self.assertEqual(actual, result)
+        lifetime.require_available()
+
+        for changes in (
+            dict(last="creating"),
+            dict(last="identified"),
+            dict(exit_code=1),
+            dict(disposal="unconfirmed"),
+            dict(cleanup_error="Worker reap timeout"),
+            dict(last="unknown", reason="stop"),
+        ):
+            with self.subTest(changes=changes):
+                evidence = json.dumps({**asdict(result), **changes})
+
+                with self.assertRaises(RuntimeError):
+                    lifetime.read_result(evidence)
+
     def interrupt(self, original, **changes):
         result = Result(
             last="creating",
@@ -123,9 +183,14 @@ class LifetimeTests(unittest.TestCase):
             RuntimeError("Expected verified"),
             cleanup_error="worker still running",
         )
-
-        self.assertIn("Expected verified", str(failure))
-        self.assertIn("worker still running", str(failure))
+        self.assertEqual(
+            str(failure),
+            "Expected verified\n"
+            "Lab shutdown failed. Result(last='creating', "
+            "reason='launcher lost', exit_code=0, error='', "
+            "cleanup_error='worker still running', "
+            "disposal='unconfirmed')",
+        )
         self.assert_blocked()
 
     def test_bad_evidence_and_checkpoint_both_reach_the_report(self):
@@ -171,13 +236,15 @@ class LifetimeTests(unittest.TestCase):
     def test_supervisor_timeout_blocks_retries(self):
         self.evidence = ""
         stall = "import time\ntime.sleep(5)"
+
         with (
             patch(__name__ + ".OBSERVE", stall),
-            patch.object(lifetime, "TOTAL_SECONDS", 0.2),
+            patch.object(lifetime, "OVERHEAD_SECONDS", 0),
             self.assertRaisesRegex(RuntimeError, "timeout"),
         ):
-            lifetime.run(self.launch, self.monitor, Mock())
-
+            lifetime.run(
+                self.launch, self.monitor, Mock(), run_seconds=0.2
+            )
         self.assertIsNotNone(self.supervisor.returncode)
         self.assert_blocked()
 

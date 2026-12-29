@@ -205,11 +205,13 @@ class ManifestTests(unittest.TestCase):
                 self.declare(self.component, settings)
                 self.assertIn(self.manifest, self.components().errors)
 
-    def test_only_public_brief_configs_can_be_hidden_inputs(self):
+    def test_only_public_configs_can_be_hidden_inputs(self):
         names = [
             ".config/ai-rulez/config.toml",
             ".config/mise.toml",
             ".config/mise.lock",
+            "infrastructure/network/sites/home/open-tofu/"
+            "router-os/.terraform.lock.hcl",
         ]
         for name in names:
             self.write(Path(name))
@@ -227,6 +229,10 @@ class ManifestTests(unittest.TestCase):
             ".config/ai-rulez/other.toml",
             "tools/.config/mise.toml",
             ".other/mise.lock",
+            "infrastructure/network/sites/home/open-tofu/"
+            "other/.terraform.lock.hcl",
+            "infrastructure/network/sites/home/open-tofu/"
+            "router-os/.terraform.lock.hcl.bak",
         ):
             with self.subTest(name=name):
                 self.write(Path(name))

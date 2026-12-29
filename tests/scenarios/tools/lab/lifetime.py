@@ -12,8 +12,10 @@ from time import monotonic
 
 from tools.lab.execution import lifetime
 from tools.lab.execution.supervisor import (
+    CONSOLE_SECONDS,
     RUN_SECONDS,
     require_chr_grant,
+    require_goal,
 )
 
 
@@ -34,7 +36,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-_, root, fault, *grant = sys.argv
+_, root, fault, console, *grant = sys.argv
 sys.path.insert(0, root)
 from tools.lab.execution import supervisor
 
@@ -43,11 +45,12 @@ if grant:
     directory, device, inode = grant
     result = supervisor.supervise(
         0, 1, fault,
+        console=console,
         chr_directory=Path(directory),
         chr_identity=(int(device), int(inode)),
     )
 else:
-    result = supervisor.supervise(0, 1, fault)
+    result = supervisor.supervise(0, 1, fault, console=console)
 print(json.dumps(asdict(result)), file=sys.stderr)
 """
 
@@ -89,8 +92,16 @@ class Child:
 
 def rehearse(
     scenario, *, fault="", interrupt="", stall=False, chr_boot=False,
+    console="",
 ):
     scenario.require_scenarios()
+    require_goal(console)
+    if console and (
+        chr_boot or stall or interrupt not in ("", console)
+    ):
+        raise ValueError("Expected a single CHR console goal")
+    if (console or chr_boot) and fault:
+        raise ValueError("Unexpected CHR wiring fault")
     killed_relay = None
     with ExitStack() as stack:
         reader, writer = os.pipe()
@@ -105,6 +116,7 @@ def rehearse(
                 SUPERVISOR,
                 str(ROOT),
                 fault,
+                console,
                 *grant,
                 stdin=requests,
                 stdout=writer,
@@ -121,6 +133,8 @@ def rehearse(
                 ready, _, _ = select(readers, [], [], remaining())
                 if reader not in ready:
                     # Read the startup error from the completion pipe.
+                    # The same pipe tells us if the run ended before
+                    # reaching this checkpoint.
                     return False
                 expected = name.encode() + b"\n"
                 if os.read(reader, PIPE_BUF) != expected:
@@ -131,7 +145,10 @@ def rehearse(
                     return False
                 return True
 
-            exchange(checkpoint, relay.stdin, writer, fault, stall)
+            exchange(
+                checkpoint, relay.stdin, writer, fault, stall,
+                console or "ready",
+            )
 
             # Keep the relay alive while the runner waits separately.
             select([supervisor.stderr], [], [], remaining())
@@ -141,8 +158,17 @@ def rehearse(
         started = monotonic()
         result = run_guarded(
             scenario, start_relay, start_supervisor, drive,
-            chr_boot=chr_boot,
+            requires_disk=chr_boot or bool(console),
+            run_seconds=CONSOLE_SECONDS if console else RUN_SECONDS,
         )
+        if console:
+            reason = "launcher lost" if interrupt else "stop"
+            if result.last != console or result.reason != reason:
+                raise RuntimeError(
+                    f"Expected {console} and {reason}. "
+                    f"last={result.last}, reason={result.reason}, "
+                    f"disposal={result.disposal}"
+                )
         if chr_boot and result.last != "ready":
             raise RuntimeError(
                 "CHR readiness failed. Login prompt unconfirmed. "
@@ -161,20 +187,24 @@ def rehearse(
 
 
 def run_guarded(
-    scenario, start_relay, start_supervisor, drive, *, chr_boot=False,
+    scenario, start_relay, start_supervisor, drive, *,
+    requires_disk=False, run_seconds=RUN_SECONDS,
 ):
     lifetime.require_available()
     directory = scenario.before_boot()
     try:
         identity = scenario.guest_directory_identity
-        if chr_boot:
+        if requires_disk:
             require_chr_grant(directory, identity)
             device, inode = identity
             grant = (str(directory), str(device), str(inode))
             start_supervisor = partial(start_supervisor, grant=grant)
         elif directory is not None or identity is not None:
             raise RuntimeError("Disk grant for a diskless launch")
-        result = lifetime.run(start_relay, start_supervisor, drive)
+        result = lifetime.run(
+            start_relay, start_supervisor, drive,
+            run_seconds=run_seconds,
+        )
     except BaseException:
         # A failed check can still have confirmed disposal. Preserve
         # the original error or interruption if confirmation fails.
@@ -188,7 +218,7 @@ def run_guarded(
     return result
 
 
-def exchange(checkpoint, requests, progress, fault, stall):
+def exchange(checkpoint, requests, progress, fault, stall, goal):
     if not checkpoint("creating"):
         return
     requests.write(b"continue\n")
@@ -199,7 +229,7 @@ def exchange(checkpoint, requests, progress, fault, stall):
         fill_pipe(progress)
     requests.write(b"boot\n")
 
-    if not stall and checkpoint("ready"):
+    if not stall and checkpoint(goal):
         requests.write(b"stop\n")
 
 

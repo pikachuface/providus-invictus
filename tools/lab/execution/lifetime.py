@@ -8,6 +8,8 @@ from time import monotonic
 from .supervisor import (
     CANCELLATIONS,
     CLOSE_SECONDS,
+    CONSOLE_FAILURES,
+    CONSOLE_GOALS,
     REAP_SECONDS,
     REFUSALS,
     REFUSAL_EXIT_CODE,
@@ -17,9 +19,7 @@ from .supervisor import (
 
 
 START_SECONDS = 3
-TOTAL_SECONDS = (
-    START_SECONDS + RUN_SECONDS + CLOSE_SECONDS + REAP_SECONDS
-)
+OVERHEAD_SECONDS = START_SECONDS + CLOSE_SECONDS + REAP_SECONDS
 _guard = Lock()
 
 
@@ -28,12 +28,14 @@ def require_available():
         raise RuntimeError("Previous lab disposal unconfirmed")
 
 
-def run(start_relay, start_supervisor, drive):
+def run(
+    start_relay, start_supervisor, drive, *, run_seconds=RUN_SECONDS
+):
     """Only the launcher relay sends requests to the supervisor."""
     if not _guard.acquire(blocking=False):
         raise RuntimeError("Previous lab disposal unconfirmed")
 
-    deadline = monotonic() + TOTAL_SECONDS
+    deadline = monotonic() + run_seconds + OVERHEAD_SECONDS
     relay = start_relay()
     supervisor = None
     try:
@@ -131,20 +133,27 @@ def read_result(evidence):
             raise RuntimeError(f"Malformed supervisor field {key}")
 
     result = Result(**fields)
+    if _consistent_disposal(result):
+        return result
+
+    # Contradictory evidence cannot confirm disposal.
+    result.disposal = "unconfirmed"
     if result.cleanup_error:
         raise RuntimeError(str(result))
+    raise RuntimeError(f"Disposal unconfirmed: {result}")
+
+
+def _consistent_disposal(result):
+    if result.cleanup_error:
+        return False
     if result.disposal == "not started":
-        if (
+        return (
             result.last == "starting"
             and not result.reason
             and result.exit_code is None
-            and result.error
-        ):
-            return result
-    if result.disposal == "confirmed" and _consistent_exit(result):
-        return result
-
-    raise RuntimeError(f"Disposal unconfirmed: {result}")
+            and bool(result.error)
+        )
+    return result.disposal == "confirmed" and _consistent_exit(result)
 
 
 def _consistent_exit(result):
@@ -158,8 +167,12 @@ def _consistent_exit(result):
         )
     if result.exit_code != 0:
         return False
+    # Results omit the goal. The planned reasons cover every goal.
+    if result.reason in CONSOLE_FAILURES["planned"]:
+        return result.last == "verified"
+    goals = ("ready", *CONSOLE_GOALS)
     if result.reason == "stop":
-        return result.last == "ready"
+        return result.last in goals
     if cancelled:
-        return result.last in ("creating", "verified", "ready")
+        return result.last in ("creating", "verified", *goals)
     return False

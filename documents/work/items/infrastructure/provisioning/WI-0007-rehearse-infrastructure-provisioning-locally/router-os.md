@@ -1,21 +1,21 @@
 # RouterOS rehearsal
 
-Check that a fresh MikroTik Cloud Hosted Router (CHR) reaches
-its login prompt and the isolated lab stops and reaps QEMU.
+Check the first OpenTofu plan over port 3 on a disposable
+MikroTik Cloud Hosted Router (CHR).
 
-**The agreed scope ends at first boot and disposal.** See
-[WI-0007](README.md) for progress. The console handoff to
-OpenTofu and packet checks below are proposals. Starting at a
-virtual console cannot prove recovery from factory settings on
-an RB5009.
+The [lab][progress] stops after the plan and certificate check.
+[Later steps](#proposed-pull-requests) need owner approval.
+A virtual console cannot prove RB5009 recovery.
 
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [First boot only](#first-boot-only)
+- [Identify the interfaces](#identify-the-interfaces)
 - [Connect three virtual cables](#connect-three-virtual-cables)
 - [Prepare the same configuration](#prepare-the-same-configuration)
 - [Hand over to OpenTofu](#hand-over-to-opentofu)
+  - [Why these choices?](#why-these-choices)
 - [Acceptance checks](#acceptance-checks)
   - [Tagged VLAN 99 entering port 4](#tagged-vlan-99-entering-port-4)
   - [Failure and cleanup](#failure-and-cleanup)
@@ -54,23 +54,56 @@ Send no input and save no console transcript. First boot
 uses no credentials, makes no configuration changes and runs
 neither OpenTofu nor traffic checks.
 
+## Identify the interfaces
+
+Run the [console cases][console]. In the results, look for *Prove
+login with a fresh console command* and *Match nine roles and the
+WAN DHCP client*. These check [first login][chr] and interface
+identity independently of the prompt-only tests.
+
+Give each of the [nine hardware roles][hardware] one `e1000`
+adapter with a unique, locally administered MAC address generated
+for this run. Attach the three verified TAPs to ports 2, 3 and 4.
+Give WAN, ports 5–8 and the spare SFP+ stand-in **no network
+backend**. The stand-in represents a role only.
+
+1. On a fresh guest, require a read-only command to succeed
+   before reporting `authenticated`. Kill the launcher relay
+   here and require [confirmed disposal][cleanup].
+2. Log in to another fresh guest. [Match each assigned MAC][map]
+   to exactly one Ethernet interface. Require its original and
+   current MACs to match the assignment and its current name to
+   match its factory name. Expect `ether1` through `ether9`,
+   each exactly once. Reject extra Ethernet interfaces.
+3. Require the sole [initial DHCP client][chr] to use the name
+   found for `port_1_wan`. Only then report `identified`,
+   request a stop through the relay and confirm disposal.
+
+The [inventory command][inventory] reads only `/interface/ethernet`.
+It excludes bridges, VLANs and other non-Ethernet interfaces.
+The worker checks the names internally. The report doesn’t list
+them. Neither TAP order nor an `ether1` label alone proves which
+adapter represents WAN. The check needs no lease, packet exchange
+or configuration writes.
+
 ## Connect three virtual cables
 
 The [lab] gives each endpoint its own Linux
 [network namespace][namespaces] and temporary virtual Ethernet
 link (TAP). First boot uses just the three existing TAPs in
 port order 2, 3, 4. This says nothing about RouterOS factory
-interface names. The endpoint roles below are proposed.
+interface names. Only port 3 is in use for the plan. Packet
+checks on all three ports remain proposals.
 
 | Port | Endpoint | Purpose |
 | --- | --- | --- |
 | 2 | Access point stand-in | Send and observe tagged traffic. |
-| 3 | Operator | Provision the router and prove fresh access. |
+| 3 | Operator | Reach the RouterOS API from Trusted 90. |
 | 4 | Server stand-in | Check management and VM traffic. |
 
-QEMU runs in a fourth, disconnected namespace. It receives
-[open TAP handles] so the clients need neither VMs nor a shared
-host network. Leave port 1 (WAN) and unused CHR ports disconnected.
+QEMU receives [open TAP handles] so the clients need neither
+VMs nor a shared host network. Leave port 1 (WAN) and unused
+CHR ports disconnected.
 An [earlier lab][shim] let guests reach the host through the
 same link the host used to reach them.
 
@@ -78,95 +111,86 @@ same link the host used to reach them.
 with this run’s allowlist. Reject physical links, host IP paths,
 NAT, default libvirt networking and any other IPv4 or IPv6 exit.
 Check file access separately. Allow only essential files and
-devices and restricted result pipes. A private bootstrap
-console would be needed only for the proposed handoff.
+devices and restricted result pipes. Keep the serial console
+private to the worker in the console cases.
 Exclude inherited credentials and unrelated sockets.
 
 Limit privileges to setup. Run provisioning unprivileged.
 The [wiring checks][cases] cover an extra TAP and swapped
 handles before boot. Whether traffic stays confined when CHR
 permits forwarding remains untested. Never probe live systems.
-Namespaces share the workstation kernel. Use only trusted code
-and synthetic data.
+Namespaces share the workstation kernel. Use trusted code only.
+Keep secrets, private data and live networks out.
 
 ## Prepare the same configuration
 
-The rest of the rehearsal needs owner approval.
+The supervisor copies only [declared][manifest] home site files.
+From tracked VLANs the [sandbox] accepts only the ID, subnet,
+gateway, dynamic DHCP switch and range. Put `devices` last.
+The filter omits that list and whole comment lines. An unexpected
+setting stops the launch.
 
-Use the [home OpenTofu root][root] and keep its resource keys.
-The [RB5009 hardware defaults][hardware] supply the factory port
-names, including SFP+, and the fixed bridge MAC. Give CHR unique
-MAC addresses for this run.
-
-Build a disposable copy with the [same relative paths][loader].
-From the seven reviewed manifests, copy only network fields,
-including required DHCP ranges. Set each `devices` map to
-`{}`. Supply synthetic WAN settings and fresh identifiers.
-Exclude home inventory, secrets, credentials and state.
-
-Keep the [native checks][offline] on their original inputs.
-At `a80553e` the coordinator ran an isolated offline comparison
-with OpenTofu 1.13.11, a read-only lockfile and a mocked
-RouterOS provider 1.99.1. All 21 original tests passed.
-The seven copies passed validation. All 38 mocked root resources
-retained the same configured attributes. With empty device maps
-the original [named-device check][devices] gave `Invalid index`
-at lines 63–64. The runner skipped the bridge and routing checks.
+OpenTofu reads the [router code][root] in a temporary workspace
+with the same [relative paths][loader] and resource keys.
+The [lab adapter][tofu] supplies synthetic WAN settings and
+overrides [RB5009 defaults][hardware] with [CHR names][identity]
+and a fresh bridge MAC. Keep [native checks][offline] on their
+original inputs.
 
 ## Hand over to OpenTofu
 
-**Before console writes**, verify the expected fresh CHR state.
-Match assigned MACs to observed factory names. Stop on missing
-or ambiguous matches. Adapter count and order remain unproven.
-A disconnected adapter might represent the spare SFP+.
+The [first plan][check] shows whether OpenTofu proposes
+changes to the access path.
 
-Derive the minimum Trusted 90 and Management 99 gateway setup
-from the same declarations as OpenTofu. Set the clock and
-temporary credentials. Create a certificate authority (CA)
-per run. Issue only this guest’s certificate, with `10.10.99.1`
-as an IP subject alternative name. From the console, configure
-the API-SSL service to use that certificate. Record it with the
-verified adapter inventory. Give the operator the public CA
-certificate independently of the connection under test.
+1. The [worker] logs in and [identifies interfaces][inventory]
+   on fresh CHR. It fills in [console.rsc][script] for this run,
+   sets temporary credentials, enables API-SSL, opens the path
+   through Trusted 90 to Management 99 and waits for port 3 to
+   forward.
+2. OpenTofu starts offline with fresh state, a restricted
+   environment, a read-only lockfile and a [local mirror][tools].
+   The [provider] trusts the certificate read from the console.
+   It reaches `10.10.99.1:8729` through `10.10.90.1` on port 3
+   without DHCP or DNS.
+3. [imports.tf][imports] declares [imports][Import] for the
+   bridge, port 3 membership, two VLAN interfaces and their
+   gateways. The [check][matches] requires unchanged imports
+   and additions. OpenTofu doesn’t manage the accounts,
+   certificate or API service.
+4. Trusting another certificate for the same address must yield
+   just one error, an unknown issuer on the router connection.
 
-**Use port 3 only.** Give the operator a static address and
-route through `10.10.90.1` without DHCP or DNS. Close the console
-and prove a fresh login. Run every provider operation in the
-verified operator namespace with an allowlisted environment,
-the fixed [API endpoint][provider] `10.10.99.1:8729` and
-certificate verification against this run’s CA. Initialise
-OpenTofu 1.13.11 offline with fresh state, a read-only lockfile
-and a local mirror of provider 1.99.1 before any import.
+### Why these choices?
 
-**Record who owns each object** created through the console.
+The coordinator chose this design after the [trial][progress].
 
-- [Import] each managed static object once. Verify its unique
-  binding to the expected resource address. Check the [initial
-  DHCP client][chr] on `ether1` against the WAN mapping before
-  adopting it as the [disabled client][wan].
-- Retain lab accounts, certificates and API access until disposal.
-- Observe dynamic entries separately. Never import them.
-
-Compare all observed static objects with the expected inventory
-before and after provisioning. Reject an unexpected address even
-if OpenTofu reports no changes.
-
-**Review the saved plan.** Stop on unexpected changes or any
-replacement of the access path. Recheck the guest certificate
-and adapters against the recorded identity. Stop on a mismatch.
-Apply only the reviewed plan. Verify a fresh login on port 3.
-Plan again with the same state and inputs. Expect no changes.
-This shows only that managed resources have converged.
-
-Test two failures separately. Require the real provider to
-reject an unrelated CA. In another run, substitute a different
-guest at the same endpoint after planning. Verify the run stops
-and the substitute receives zero configuration writes.
+- **Stalled plans.** The [adapter][tofu] stops a plan after
+  five seconds and restarts it until the deadline. The longest
+  successful plan under load took one second. Failed plans
+  aren’t retried. Plans only read. **Never retry apply blindly.**
+  A [lost reply][retry] can leave a new object on CHR missing
+  from OpenTofu state.
+- **Certificate.** CHR signs its own certificate for `10.10.99.1`.
+  The private key stays on CHR. No workstation CA is needed.
+  Each guest has its own certificate, so trusting a different
+  one for the same address tests identity without a second guest.
+- **Certificate retry.** CHR can [briefly refuse][retry] its
+  new certificate. The console tries the API-SSL assignment
+  up to five times, one second apart.
+- **Clock.** The trial needed no adjustment, so the console
+  leaves the clock alone.
+- **Console values.** The plan detects differences on import,
+  so we don’t generate console commands from OpenTofu.
+- **Bridge VLANs.** RouterOS adds entries for VLAN interfaces.
+  The console leaves the bridge VLAN table to OpenTofu because
+  importing static entries requires internal numbers.
+- **WAN.** The console removes the initial DHCP client after
+  checking it. OpenTofu plans a [disabled client][wan].
 
 ## Acceptance checks
 
-The later PR would check traffic after apply and repeat the
-checks after a clean second plan. Set expectations from
+Later packet checks would run after apply and again after
+a clean second plan. Set expectations from
 [WI-0004][policy] independently of the code under test.
 Record the revision. From each endpoint, send tagged and
 untagged requests to the relevant VLAN gateways.
@@ -220,10 +244,12 @@ tagged VLANs 30 and 40 independently.
 
 ### Failure and cleanup
 
-The [lab supervisor][cleanup] enforces a deadline and handles
+The [supervisor][cleanup] enforces the deadline and handles
 launcher loss. The diskless checks cover interruption during
-setup and after guest startup. For CHR, stop provisioning on
-failure and report the last completed step.
+setup and after guest startup. On cancellation the [adapter][tofu]
+stops the active OpenTofu process group. The guest must still
+stop cleanly. Check the [failure report][failure] for the last
+confirmed goal, reason and disposal status.
 
 Stop only this run’s processes. Close their handles and remove
 its links, namespaces, guest disks, plans, credentials and
@@ -231,36 +257,44 @@ state. Never run `tofu destroy` against the router. Stop and
 report uncertain ownership or leftovers. An [earlier run][lock]
 needed manual cleanup when QEMU inherited a lock.
 
-Repeat the interruption checks with CHR and separately interrupt
-provider apply. Check that unrelated resources survive, owned
-resources disappear and cleanup failures are reported. Start
-fresh. [WI-0004][recovery] covers resuming interrupted recovery.
-
 ## Where the code lives
+
+Keep [native checks][offline] and [first-run files][first-run]
+with the router. No separate `tools/provisioning/` is needed.
 
 The [lab] owns isolation, guest lifetime and cleanup. Its
 [offline tests][lab-tests] run separately from the [diskless
-scenarios][cases] and [CHR first boot][boot].
-The [test runner][runner] requires [explicit opt-in][guide] to
-discover scenarios. Keep CI to general offline checks with
-synthetic data.
-
-Keep native checks with the router. The proposed
-`tools/provisioning/` would let deployment prepare, plan and
-apply changes independently of the lab. Packet checks would
-belong in `tests/scenarios/infrastructure/network/sites/home/`.
+scenarios][cases], [first boot][boot], [console cases][console]
+and [first plan][scenario]. The [test runner][runner] requires
+[explicit opt-in][guide] to discover scenarios. Keep CI to
+offline checks with synthetic data. Packet checks would belong
+in `tests/scenarios/infrastructure/network/sites/home/`.
 
 ## Proposed pull requests
 
-See [the work item][progress] for the hardware and diskless
-lab results. Both proposals follow [first boot](#first-boot-only)
-and need owner approval.
+Step 1 is [implemented][progress]. The owner decides separately
+on each later step.
 
-1. **Next decision.** Prove the CHR console handoff, target
-   checks and imports. Interrupt the provider during apply
-   and verify cleanup.
-2. **Later packet checks.** Repeat the observations after the
-   second plan shows no changes. Report port 4 separately.
+1. **Open the path on port 3.** Plan against disposable CHR
+   and reject a wrong certificate.
+2. **Switch OpenTofu to REST over HTTPS.** This avoids the
+   [affected library][retry]. Replace `api-ssl` with `www-ssl`,
+   grant `rest-api`, change [`hosturl`][provider], remove plan
+   restarts and repeat the check. [WI-0004][access] leaves the
+   transport open and already proposes HTTPS for WebFig.
+3. **Apply the plan.** Apply exactly the checked plan on the
+   same guest. Plan again with the same state and inputs.
+   Require no changes. Compare static objects from the console
+   with the expected inventory. An empty plan covers only
+   managed objects.
+4. **Finish an interrupted apply.** Stop OpenTofu during writes.
+   Resume on the same guest and repeat the checks in step 3.
+   Unrelated resources must survive. Report cleanup failures,
+   require complete disposal and verify a fresh start.
+   [WI-0004][recovery] covers physical recovery.
+
+[Packet checks](#acceptance-checks) would follow later. Record
+tagged Management traffic on port 4 separately.
 
 [open TAP handles]:
   https://www.qemu.org/docs/master/system/invocation.html
@@ -278,8 +312,8 @@ and need owner approval.
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/vlans.tf
 [offline]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
-[devices]:
-  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/tests/topology.tftest.hcl
+[access]:
+  ../../network/WI-0004-rebuild-the-home-network/access.md#protect-the-router
 [provider]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/providers.tf
 [Import]: https://opentofu.org/docs/language/import/
@@ -309,4 +343,26 @@ and need owner approval.
 [lab-tests]: ../../../../../../tests/components/tools/lab/
 [cases]: ../../../../../../tests/scenarios/tools/lab/test_isolation.py
 [boot]: ../../../../../../tools/lab/README.md#read-the-evidence
-[progress]: README.md#what-we-checked
+[console]: ../../../../../../tools/lab/README.md#check-the-chr-console
+[map]: ../../../../../../tools/lab/models/chr_interfaces.py
+[inventory]: ../../../../../../tools/lab/adapters/chr_console.py
+[identity]: #identify-the-interfaces
+[progress]: README.md#open-the-path-on-port-3
+[retry]: README.md#found-while-testing
+[worker]: ../../../../../../tools/lab/adapters/worker.py
+[sandbox]: ../../../../../../tools/lab/adapters/sandbox.py
+[tofu]: ../../../../../../tools/lab/adapters/open_tofu.py
+[matches]: ../../../../../../tools/lab/models/first_plan.py
+[check]: ../../../../../../tools/lab/README.md#check-the-first-plan
+[tools]: ../../../../../../tools/lab/README.md#prepare-opentofu
+[failure]: ../../../../../../tools/lab/README.md#read-a-failure-report
+[first-run]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#first-run-on-chr
+[script]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc
+[imports]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/first-run/imports.tf
+[scenario]:
+  ../../../../../../tests/scenarios/infrastructure/network/router-os-open-tofu/test_plan.py
+[manifest]:
+  ../../../../../../tests/scenarios/infrastructure/network/router-os-open-tofu/manifest.json

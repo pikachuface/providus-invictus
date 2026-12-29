@@ -1,7 +1,30 @@
 {
   "files": {
+    "test_chr_console.py": {
+      "inputs": [
+        "infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc"
+      ]
+    },
     "test_chr_image.py": {},
-    "test_sandbox.py": {},
+    "test_first_run.py": {
+      "inputs": [
+        "infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc",
+        "infrastructure/network/sites/home/open-tofu/router-os/first-run/imports.tf"
+      ]
+    },
+    "test_open_tofu.py": {},
+    "test_sandbox.py": {
+      "inputs": [
+        "tests/scenarios/infrastructure/network/router-os-open-tofu/manifest.json",
+        "infrastructure/network/sites/home/vlans/guests.yaml",
+        "infrastructure/network/sites/home/vlans/home-automation.yaml",
+        "infrastructure/network/sites/home/vlans/management.yaml",
+        "infrastructure/network/sites/home/vlans/personal.yaml",
+        "infrastructure/network/sites/home/vlans/servers.yaml",
+        "infrastructure/network/sites/home/vlans/trusted.yaml",
+        "infrastructure/network/sites/home/vlans/work.yaml"
+      ]
+    },
     "test_worker.py": {}
   }
 }

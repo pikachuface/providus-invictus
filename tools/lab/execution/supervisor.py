@@ -12,6 +12,18 @@ from time import monotonic
 
 
 RUN_SECONDS = 10
+CONSOLE_SECONDS = 40
+CONSOLE_FAILURES = {
+    "authenticated": ("console failed",),
+    "identified": ("console failed",),
+    "planned": (
+        "console failed",
+        "plan failed",
+        "plan differs",
+        "wrong certificate accepted",
+    ),
+}
+CONSOLE_GOALS = tuple(CONSOLE_FAILURES)
 # Allow the worker both guest waits (terminate, then kill) and exit.
 CLOSE_SECONDS = 5
 REAP_SECONDS = 2
@@ -36,17 +48,17 @@ class Result:
 class Pending:
     event: str | None = "creating"
     line: bytearray = field(default_factory=bytearray)
-    chr_boot: bool = False
+    is_chr_guest: bool = False
+    goal: str = "ready"
 
 
-def _command(fault, *, disk_fd=None):
+def _command(fault, *, disk_fd, console, mounts):
     from tools.lab.adapters.sandbox import command
 
     marker = secrets.token_hex(8)
-    if disk_fd is None:
-        argv = command(marker, fault)
-    else:
-        argv = command(marker, fault, disk_fd=disk_fd)
+    argv = command(
+        marker, fault, disk_fd=disk_fd, console=console, mounts=mounts
+    )
     if not argv or argv[0] != "/usr/bin/bwrap":
         raise ValueError("Expected the lab sandbox")
     return argv
@@ -75,36 +87,64 @@ def require_chr_grant(directory, identity):
         raise RuntimeError("Invalid CHR disk grant inode")
 
 
+def require_goal(console):
+    allowed = ("", *CONSOLE_GOALS)
+    if type(console) is not str or console not in allowed:
+        raise ValueError("Invalid CHR console goal")
+
+
 def supervise(
     launcher: int, progress: int, fault="", *,
     chr_directory: Path | None = None,
     chr_identity: tuple[int, int] | None = None,
+    console: str = "",
 ) -> Result:
     """Run in a dedicated process. Return evidence to its caller."""
     result = Result()
-    deadline = monotonic() + RUN_SECONDS
+    seconds = CONSOLE_SECONDS if console else RUN_SECONDS
+    deadline = monotonic() + seconds
     os.set_blocking(progress, False)
-    chr_boot = chr_directory is not None or chr_identity is not None
-    pending = Pending(chr_boot=chr_boot)
+    is_chr_guest = (
+        chr_directory is not None or chr_identity is not None
+    )
+    pending = Pending(
+        is_chr_guest=is_chr_guest, goal=console or "ready"
+    )
     worker = None
     launch_attempted = False
 
     try:
-        with ExitStack() as disks:
+        require_goal(console)
+        if console and not is_chr_guest:
+            raise ValueError("Missing CHR disk grant")
+        if is_chr_guest and fault:
+            raise ValueError("Unexpected CHR wiring fault")
+        with ExitStack() as pins:
+            descriptor = None
             descriptors = ()
-            if chr_boot:
+            if is_chr_guest:
                 require_chr_grant(chr_directory, chr_identity)
                 from tools.lab.adapters.chr_image import open_disk
 
-                disk = disks.enter_context(
+                disk = pins.enter_context(
                     open_disk(chr_directory, chr_identity)
                 )
                 descriptor = disk.fileno()
-                command = _command(fault, disk_fd=descriptor)
                 descriptors = (descriptor,)
-            else:
-                command = _command(fault)
 
+            mounts = ()
+            if console == "planned":
+                from tools.lab.adapters import sandbox
+
+                mounts = sandbox.open_plan_mounts(
+                    pins, chr_directory, chr_identity
+                )
+                descriptors += tuple(fd for _, fd, _ in mounts)
+
+            command = _command(
+                fault, disk_fd=descriptor, console=console,
+                mounts=mounts,
+            )
             launch_attempted = True
             worker = _launch(command, descriptors)
 
@@ -158,7 +198,7 @@ def _monitor(
                 return "launcher lost"
             if pending.event is not None:
                 raise ValueError("Unexpected launcher request")
-            if request == b"stop\n" and result.last == "ready":
+            if request == b"stop\n" and result.last == pending.goal:
                 return "stop"
             if request == b"continue\n" and result.last == "creating":
                 pending.event = "verified"
@@ -173,7 +213,7 @@ def _monitor(
                     return "launcher lost"
                 if monotonic() >= deadline:
                     return "deadline"
-                pending.event = "ready"
+                pending.event = pending.goal
             else:
                 raise ValueError("Unexpected launcher request")
             worker.stdin.write(request)
@@ -199,8 +239,13 @@ def _monitor(
             continue
 
         event = pending.event
+        reason = line.decode("ascii", "replace")
+        if reason in CONSOLE_FAILURES.get(event, ()):
+            line.clear()
+            pending.event = None
+            return reason
         if line != event.encode("ascii"):
-            if pending.chr_boot:
+            if pending.is_chr_guest:
                 raise ValueError(f"Expected worker event {event}")
             actual = line.decode("ascii")
             raise ValueError(f"Unexpected worker event {actual!r}")
@@ -229,14 +274,17 @@ def _dispose(worker, result, pending):
         result.exit_code = worker.returncode
 
         diagnostic = _read_to_eof(worker.stderr)
-        if diagnostic and pending.chr_boot:
+        if diagnostic and pending.is_chr_guest:
             result.error = f"{result.error} CHR worker failed".strip()
         elif diagnostic:
             detail = diagnostic.decode("ascii", "replace").strip()
             result.error = f"{result.error} {detail}".strip()
         output = pending.line + _read_to_eof(worker.stdout)
         _verify_cleanup(result, output, pending)
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        # TimeoutExpired includes the command and its private marker.
+        result.cleanup_error = "Worker reap timeout"
+    except (OSError, ValueError) as error:
         result.cleanup_error = (
             f"{result.cleanup_error} {error}".strip()
         )
@@ -272,20 +320,31 @@ def _verify_cleanup(result, output, state):
             return
     elif result.exit_code != 0:
         raise ValueError("Expected closed and exit zero")
-    elif state.chr_boot and pending and not cancelled:
+    elif state.is_chr_guest and pending and not cancelled:
         raise ValueError(f"Missing CHR worker event {pending}")
     elif cancelled and pending:
         # CHR may see control EOF while waiting for the login prompt.
-        if state.chr_boot and pending == "ready":
-            if output not in (b"closed\n", b"ready\nclosed\n"):
-                raise ValueError(
-                    "Expected closed or ready then closed"
-                )
-        elif output != f"{pending}\nclosed\n".encode("ascii"):
-            raise ValueError(f"Expected {pending} then closed")
+        # The same can happen during the dialogue, before the worker
+        # reports either the requested goal or a refused proof.
+        endings = [(pending, "closed")]
+        if state.is_chr_guest and pending == state.goal:
+            endings.insert(0, ("closed",))
+            for reason in CONSOLE_FAILURES.get(pending, ()):
+                endings.append((reason, "closed"))
+
+        allowed = [
+            ("\n".join(events) + "\n").encode("ascii")
+            for events in endings
+        ]
+        if output not in allowed:
+            choices = [" then ".join(events) for events in endings]
+            raise ValueError("Expected " + " or ".join(choices))
+
         # A late ready confirms shutdown but cannot prove the guest
         # was live before cancellation.
-        if pending != "ready":
+        # A late console goal or refusal also proves only shutdown.
+        # Keep the last timely checkpoint and the cancellation reason.
+        if pending != state.goal:
             result.last = pending
     elif output != b"closed\n":
         raise ValueError("Expected closed and exit zero")

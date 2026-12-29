@@ -2,19 +2,28 @@ import io
 import signal
 import subprocess
 import sys
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from tools.lab.adapters import worker
+from tests.components.tools.lab.adapters import test_chr_console
+from tools.lab.adapters import chr_console, worker
+from tools.lab.models import chr_interfaces
 
 
 MARKER = "0123456789abcdef"
+SPARE_BYTES = 1024
 CHR_PROMPT = b"MikroTik 7.24.8 (long-term)\r\r\nCHR Login: "
 
 
 class WorkerTests(TestCase):
+    def test_network_requires_one_tap_per_wired_port(self):
+        for taps in ([11, 12], [11, 12, 13, 14]):
+            with self.subTest(count=len(taps)):
+                with self.assertRaisesRegex(ValueError, "TAP count"):
+                    worker.network_arguments(taps)
+
     def test_direct_invocation_fails_before_setup(self):
         result = subprocess.run(
             [
@@ -226,11 +235,17 @@ class WiringTests(WorkerFixture):
         replace(patch.object(worker, "tap_namespace", owners.get))
 
         self.inspected = []
+        self.changes = []
 
         def query(*args):
+            network = system.setns.call_args.args[0]
+            if "add" in args or "set" in args:
+                self.assertEqual(self.inspected, [11, 13, 15, 10])
+                self.drop.assert_not_called()
+                self.changes.append((network, args))
+                return
             if args != ("address", "show"):
                 return []
-            network = system.setns.call_args.args[0]
             self.inspected.append(network)
             links = [{"ifname": "lo", "flags": ["LOOPBACK"]}]
             if network != 10:
@@ -238,6 +253,35 @@ class WiringTests(WorkerFixture):
             return links
 
         replace(patch.object(worker, "ip", query))
+
+    def test_only_planning_configures_the_verified_port_three(self):
+        self.source.buffer = io.BytesIO(b"continue\nboot\n")
+
+        def launch(*args, **options):
+            self.assertEqual(worker.os.setns.call_args.args[0], 13)
+            self.drop.assert_called_once()
+            return self.launch.return_value
+
+        self.launch.side_effect = launch
+        with patch.object(worker, "wait_for_chr"):
+            worker.run(MARKER, "", "planned")
+
+        self.launch.assert_called_once()
+        self.assertEqual(self.changes, [
+            (13, ("address", "add", "10.10.90.10/24", "dev", "tap0")),
+            (13, ("link", "set", "tap0", "up")),
+            (13, (
+                "route", "add", "10.10.99.0/24", "via", "10.10.90.1",
+            )),
+        ])
+
+    def test_identification_keeps_the_disconnected_network(self):
+        self.source.buffer = io.BytesIO(b"continue\n")
+
+        worker.run(MARKER, "", "identified")
+
+        self.assertFalse(self.changes)
+        self.assertEqual(worker.os.setns.call_args.args[0], 10)
 
     def test_creation_eof_releases_handles_without_booting(self):
         self.source.buffer = io.BytesIO()
@@ -349,6 +393,9 @@ class ProtocolTests(WorkerFixture):
         for fault, mode in (
             ("swap", "chr"),
             ("extra-link", "chr"),
+            ("swap", "authenticated"),
+            ("extra-link", "identified"),
+            ("", "console failed"),
             ("", "/other.img"),
         ):
             with self.assertRaises(ValueError):
@@ -401,7 +448,7 @@ class ProtocolTests(WorkerFixture):
     def test_bad_exit_after_ready_never_reports_closed(self):
         release = Mock()
 
-        def wire(stack, fault):
+        def wire(stack, fault, mode):
             stack.callback(release)
             return [11, 12, 13]
 
@@ -426,7 +473,7 @@ class ProtocolTests(WorkerFixture):
                 release.assert_called_once()
 
 
-class ChrTests(WorkerFixture):
+class ChrFixture(WorkerFixture):
     def setUp(self):
         super().setUp()
         replace = self.stack.enter_context
@@ -456,6 +503,56 @@ class ChrTests(WorkerFixture):
 
         self.select.side_effect = available
 
+
+class WorkerDialogueTests(ChrFixture):
+    BANNER = b"private\x1bc" + CHR_PROMPT
+    SERIAL_EOF = "CHR serial output closed."
+
+    def check_serial_failure(self, script, expected):
+        script.control = self.source
+        script.pending = self.BANNER
+        self.select.side_effect = script.select
+        guest = script.guest
+        guest.wait.return_value = 0
+        self.launch.return_value = guest
+
+        with redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(ValueError) as error:
+                worker.run(MARKER, "", "authenticated")
+        self.assertEqual(str(error.exception), expected)
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.assertEqual(errors.getvalue(), "")
+        self.assertEqual(len(script.steps), 0)
+        guest.stdin.close.assert_called_once()
+        guest.stdout.close.assert_called_once()
+        guest.terminate.assert_called_once()
+        guest.wait.assert_called_once()
+
+    def test_serial_eof_after_wrong_marker_blocks_confirmation(self):
+        steps = test_chr_console.login(b"fedcba9876543210")
+        script = test_chr_console.Dialogue(steps, trailing_read=b"")
+
+        self.check_serial_failure(script, self.SERIAL_EOF)
+
+    def test_wrong_marker_then_overflow_blocks_confirmation(self):
+        steps = test_chr_console.login(b"fedcba9876543210")
+        script = test_chr_console.Dialogue(steps, trailing_read=b"x")
+        reply_bytes = sum(len(reply) for _, reply in steps)
+        limit_bytes = len(self.BANNER) + reply_bytes
+
+        with patch.object(worker, "SERIAL_LIMIT_BYTES", limit_bytes):
+            self.check_serial_failure(
+                script, "CHR serial output limit exceeded."
+            )
+
+    def test_serial_eof_during_login_reaps_without_confirmation(self):
+        request, _ = test_chr_console.login()[0]
+        script = test_chr_console.Dialogue([(request, b"")])
+
+        self.check_serial_failure(script, self.SERIAL_EOF)
+
+
+class ChrTests(ChrFixture):
     def test_exact_split_prompt_without_newline_then_shutdown(self):
         chunks = [b"booting\r\n"]
         chunks.extend(bytes([byte]) for byte in CHR_PROMPT)
@@ -570,6 +667,207 @@ class ChrTests(WorkerFixture):
             worker.wait_for_chr(self.guest)
         self.assertNotIn("xxxx", str(error.exception))
         self.assertEqual(self.output.getvalue(), "")
+
+
+class ConsoleTests(ChrFixture):
+    EXPECTED_LIMIT_BYTES = 64 * 1024
+
+    def setUp(self):
+        super().setUp()
+        self.addresses = chr_interfaces.addresses(MARKER)
+        self.verify = self.stack.enter_context(
+            patch.object(chr_console, "verify")
+        )
+        self.verify.return_value = ("identified", SPARE_BYTES)
+
+    def assert_disposed(self):
+        self.guest.stdin.close.assert_called_once()
+        self.serial.close.assert_called_once()
+        self.guest.terminate.assert_called_once()
+        self.guest.wait.assert_called_once()
+        self.pipes.assert_called_once()
+
+    def test_authentication_gets_remaining_bytes_after_prompt(self):
+        banner = b"private\x1bc" + CHR_PROMPT
+        self.console([banner[:-1], banner[-1:]])
+        self.verify.return_value = ("authenticated", SPARE_BYTES)
+
+        code = worker.run(MARKER, "", "authenticated")
+        self.assertEqual(code, 0)
+        expected = "verified\nauthenticated\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.verify.assert_called_once_with(
+            self.guest, MARKER, self.addresses, "authenticated",
+            self.EXPECTED_LIMIT_BYTES - len(banner),
+        )
+        self.assertEqual(
+            self.launch.call_args.kwargs["stdin"], subprocess.PIPE
+        )
+        self.assert_disposed()
+
+    def test_only_three_of_nine_devices_have_verified_backends(self):
+        self.console([CHR_PROMPT])
+
+        code = worker.run(MARKER, "", "identified")
+        self.assertEqual(code, 0)
+        expected = "verified\nidentified\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.verify.assert_called_once_with(
+            self.guest, MARKER, self.addresses, "identified",
+            self.EXPECTED_LIMIT_BYTES - len(CHR_PROMPT),
+        )
+
+        def device(role, port=None):
+            mac = self.addresses[role]
+            backend = "" if port is None else f",netdev=port{port}"
+            return f"e1000{backend},mac={mac},romfile=,rombar=0"
+
+        args = worker.qemu_arguments("/bios.bin", "stdio")
+        args.extend([
+            "-m", "512",
+            "-drive", "format=raw,if=ide,file=/disk.raw",
+            "-device", device("port_1_wan"),
+            "-netdev", "tap,id=port2,fd=4,vhost=off",
+            "-device", device("port_2_access_point", 2),
+            "-netdev", "tap,id=port3,fd=5,vhost=off",
+            "-device", device("port_3_personal_workstation", 3),
+            "-netdev", "tap,id=port4,fd=6,vhost=off",
+            "-device", device("port_4_proxmox_server", 4),
+            "-device", device("port_5_unused"),
+            "-device", device("port_6_unused"),
+            "-device", device("port_7_unused"),
+            "-device", device("port_8_work_laptop"),
+            "-device", device("sfp_1_unused"),
+        ])
+        self.launch.assert_called_once_with(
+            args,
+            env={},
+            close_fds=True,
+            pass_fds=(4, 5, 6),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            bufsize=0,
+        )
+        self.assert_disposed()
+
+    def test_stale_prompt_never_starts_dialogue(self):
+        self.console([CHR_PROMPT, b"extra"])
+
+        worker.run(MARKER, "", "identified")
+        self.verify.assert_not_called()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_missing_tap_role_stops_before_launch(self):
+        self.console([])
+        del self.addresses["port_3_personal_workstation"]
+
+        with patch.object(
+            chr_interfaces, "addresses", return_value=self.addresses
+        ):
+            with self.assertRaisesRegex(ValueError, "TAP role"):
+                worker.run(MARKER, "", "identified")
+        self.launch.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_control_eof_during_dialogue_stops_guest(self):
+        self.console([CHR_PROMPT])
+        self.verify.return_value = None
+
+        worker.run(MARKER, "", "authenticated")
+        self.verify.assert_called_once()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_control_eof_wins_over_completed_proof(self):
+        self.console([CHR_PROMPT], [], [self.source, self.serial])
+
+        worker.run(MARKER, "", "identified")
+        self.verify.assert_called_once()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_rejection_reports_only_failure_then_disposal(self):
+        self.console([CHR_PROMPT], [], [self.serial])
+        self.serial.read.side_effect = [CHR_PROMPT, b"private"]
+        self.verify.return_value = ("console failed", SPARE_BYTES)
+
+        code = worker.run(MARKER, "", "identified")
+        self.assertEqual(code, 0)
+        expected = "verified\nconsole failed\nclosed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.assertEqual(self.serial.read.call_count, 2)
+        self.assert_disposed()
+
+    def test_control_eof_wins_over_rejection(self):
+        self.console([CHR_PROMPT], [], [self.source])
+        self.verify.return_value = ("console failed", SPARE_BYTES)
+
+        worker.run(MARKER, "", "identified")
+        self.verify.assert_called_once()
+        self.assertEqual(self.output.getvalue(), "verified\nclosed\n")
+        self.assert_disposed()
+
+    def test_rejection_with_bad_exit_never_confirms_disposal(self):
+        self.console([CHR_PROMPT])
+        self.verify.return_value = ("console failed", SPARE_BYTES)
+        self.guest.wait.return_value = 7
+
+        with self.assertRaisesRegex(ValueError, "exit status"):
+            worker.run(MARKER, "", "identified")
+        expected = "verified\nconsole failed\n"
+        self.assertEqual(self.output.getvalue(), expected)
+
+    def test_unexpected_error_is_never_a_rejected_proof(self):
+        self.console([CHR_PROMPT])
+        self.verify.side_effect = BrokenPipeError
+
+        with self.assertRaises(BrokenPipeError):
+            worker.run(MARKER, "", "authenticated")
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.guest.stdin.close.assert_called_once()
+        self.guest.wait.assert_called_once()
+
+    def test_input_close_error_reaps_without_confirmation(self):
+        self.console([CHR_PROMPT])
+        self.guest.stdin.close.side_effect = OSError
+
+        with self.assertRaises(OSError):
+            worker.run(MARKER, "", "identified")
+        expected = "verified\nidentified\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.serial.close.assert_called_once()
+        self.guest.wait.assert_called_once()
+
+    def test_guest_must_still_be_alive_after_dialogue(self):
+        self.console([CHR_PROMPT])
+
+        def proof(*args):
+            self.guest.poll.return_value = 0
+            return "authenticated", SPARE_BYTES
+
+        self.verify.side_effect = proof
+
+        with self.assertRaisesRegex(ValueError, "before shutdown"):
+            worker.run(MARKER, "", "authenticated")
+        self.assertEqual(self.output.getvalue(), "verified\n")
+        self.guest.stdin.close.assert_called_once()
+
+    def test_drain_keeps_dialogue_budget_and_never_repeats_goal(self):
+        self.console(
+            [CHR_PROMPT], [], [], [self.serial], [self.serial]
+        )
+        self.serial.read.side_effect = [CHR_PROMPT, CHR_PROMPT, b"x"]
+        self.verify.return_value = ("identified", len(CHR_PROMPT))
+
+        with self.assertRaisesRegex(ValueError, "limit"):
+            worker.run(MARKER, "", "identified")
+        expected = "verified\nidentified\n"
+        self.assertEqual(self.output.getvalue(), expected)
+        self.verify.assert_called_once()
+        self.guest.stdin.close.assert_called_once()
+        self.guest.wait.assert_called_once()
 
 
 class ShutdownTests(TestCase):

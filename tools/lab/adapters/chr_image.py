@@ -1,4 +1,4 @@
-"""Prepare a private RouterOS CHR disk for one boot."""
+"""Open the CHR image and OpenTofu tools for one private boot."""
 
 import hashlib
 import os
@@ -10,6 +10,10 @@ from pathlib import Path
 
 
 IMAGE = Path("images/router-os/chr-7.24.8.img")
+TOFU = Path("open-tofu/tofu")
+PROVIDER_ARCHIVE = TOFU.parent / (
+    "terraform-provider-routeros_1.99.1_linux_amd64.zip"
+)
 IMAGE_BYTES = 128 * 1024 * 1024
 IMAGE_SHA256 = (
     "8ecc9b23309e1f8c2324b49912bdb0f45911322a778da4b589abda4291b37633"
@@ -27,11 +31,11 @@ def _directory(pins, path, parent=None):
     return parent
 
 
-def _source(pins, root):
-    folder = _directory(pins, IMAGE.parent, root)
+def _source(pins, root, path):
+    folder = _directory(pins, path.parent, root)
     # Inspect the inode without opening a device or waiting on a FIFO.
     flags = os.O_PATH | os.O_NOFOLLOW
-    handle = os.open(IMAGE.name, flags, dir_fd=folder)
+    handle = os.open(path.name, flags, dir_fd=folder)
     pins.callback(os.close, handle)
     info = os.fstat(handle)
     if (
@@ -39,10 +43,7 @@ def _source(pins, root):
         or info.st_nlink != 1
         or info.st_mode & 0o222
     ):
-        raise ValueError(f"Expected a single read-only file: {IMAGE}")
-    if info.st_size != IMAGE_BYTES:
-        raise ValueError(f"Expected {IMAGE_BYTES} bytes in {IMAGE}")
-
+        raise ValueError(f"Expected a single read-only file: {path}")
     return pins.enter_context(open(f"/proc/self/fd/{handle}", "rb"))
 
 
@@ -87,9 +88,7 @@ def _verify(disk):
     disk.seek(0)
 
 
-@contextmanager
-def open_disk(directory: Path, identity: tuple[int, int]):
-    """Leave every copy in the granted directory for the scheduler."""
+def _grant(pins, directory, identity):
     if (
         not directory.is_absolute()
         or ".." in directory.parts
@@ -99,18 +98,37 @@ def open_disk(directory: Path, identity: tuple[int, int]):
     ):
         raise ValueError("Expected a private runs/<run-id> directory")
 
-    with ExitStack() as pins:
-        root = _directory(pins, directory.parent.parent)
-        run = _directory(pins, Path("runs") / directory.name, root)
-        info = os.fstat(run)
-        if (
-            (info.st_dev, info.st_ino) != identity
-            or info.st_uid != os.geteuid()
-            or stat.S_IMODE(info.st_mode) != 0o700
-        ):
-            raise ValueError(f"Unsafe guest directory at {directory}")
+    root = _directory(pins, directory.parent.parent)
+    run = _directory(pins, Path("runs") / directory.name, root)
+    info = os.fstat(run)
+    if (
+        (info.st_dev, info.st_ino) != identity
+        or info.st_uid != os.geteuid()
+        or stat.S_IMODE(info.st_mode) != 0o700
+    ):
+        raise ValueError(f"Unsafe guest directory at {directory}")
 
-        source = _source(pins, root)
+    return root, run
+
+
+def open_tools(pins, directory, identity):
+    root, _ = _grant(pins, directory, identity)
+    tofu = _source(pins, root, TOFU).fileno()
+    if not os.access(f"/proc/self/fd/{tofu}", os.X_OK):
+        raise ValueError(f"Expected an executable at {TOFU}")
+    return tofu, _source(pins, root, PROVIDER_ARCHIVE).fileno()
+
+
+@contextmanager
+def open_disk(directory: Path, identity: tuple[int, int]):
+    """Leave every copy in the granted directory for the scheduler."""
+    with ExitStack() as pins:
+        root, run = _grant(pins, directory, identity)
+        source = _source(pins, root, IMAGE)
+        if os.fstat(source.fileno()).st_size != IMAGE_BYTES:
+            message = f"Expected {IMAGE_BYTES} bytes in {IMAGE}"
+            raise ValueError(message)
+
         name = f"chr-{secrets.token_hex()}.img"
         flags = os.O_RDWR | os.O_CREAT | os.O_EXCL
         descriptor = os.open(name, flags, 0o600, dir_fd=run)
