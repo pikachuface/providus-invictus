@@ -223,8 +223,8 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
             failure = open_tofu.plan(
                 hardware, router_password, router_certificate
             )
-            # RouterOS logs refused API logins here. A quiet check
-            # would replace the plan's reason with a console failure.
+            # Keep the plan's reason. A quiet check could replace it
+            # with a console failure.
             if failure:
                 return failure, console.remaining_bytes
         console.require_quiet()

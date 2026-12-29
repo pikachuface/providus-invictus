@@ -15,13 +15,13 @@ WORK = "/work"
 ROOT_MODULE = f"{WORK}/open-tofu/router-os"
 TOFU = "/tofu"
 MIRROR = "/mirror"
-# For the whole plan. The longest good one took a second under
-# heavy load.
-PLAN_SECONDS = 5
 PLAN_FAILURE = "plan failed"
+ROUTER_ADDRESS = "10.10.99.1"
+# The provider first asks for the RouterOS version.
 UNKNOWN_AUTHORITY_ERROR = (
-    "Error: could not connect to router os: tls: failed to verify "
-    "certificate: x509: certificate signed by unknown authority"
+    f'Error: Get "https://{ROUTER_ADDRESS}/rest/system/resource": '
+    "tls: failed to verify certificate: x509: "
+    "certificate signed by unknown authority"
 )
 
 # Same subject and IP as the guest. The signing key was discarded.
@@ -48,7 +48,7 @@ sV3jYK2/4Ema0DF6bidM8pn01Dt5M2y+HBbUef4kjwiV5g==
 """
 
 
-def _run(env, *args, seconds=None):
+def _run(env, *args):
     # Unlike a pipe, a memory file never fills up and stalls tofu.
     fd = os.memfd_create("tofu")
     with os.fdopen(fd, "w+b") as output, subprocess.Popen(
@@ -58,9 +58,9 @@ def _run(env, *args, seconds=None):
     ) as process:
         pidfd = os.pidfd_open(process.pid)
         try:
-            ready, _, _ = select.select(
-                [sys.stdin, pidfd], [], [], seconds
-            )
+            # No time limit here. At its deadline the supervisor
+            # closes the control pipe.
+            ready, _, _ = select.select([sys.stdin, pidfd], [], [])
             if sys.stdin in ready:
                 if sys.stdin.buffer.read(1):
                     raise ValueError("Expected control pipe closure.")
@@ -70,26 +70,7 @@ def _run(env, *args, seconds=None):
             os.killpg(process.pid, signal.SIGKILL)
             os.close(pidfd)
         output.seek(0)
-        status = process.wait()
-        # A command that ended just before the kill keeps its result.
-        if not ready and status == -signal.SIGKILL:
-            status = None
-        return status, output.read()
-
-
-def _run_plan(env, *args):
-    # The provider can lose a reply and wait forever. A plan only
-    # reads, so start a stuck one again. At the supervisor's
-    # deadline, _run raises Cancelled and ends the loop.
-    # https://github.com/go-routeros/routeros/issues/33
-    status = None
-    while status is None:
-        # With -json, OpenTofu writes diagnostics to standard output.
-        status, output = _run(
-            env, "plan", "-input=false", "-json", *args,
-            seconds=PLAN_SECONDS,
-        )
-    return status, output
+        return process.wait(), output.read()
 
 
 def _write(name, text):
@@ -101,7 +82,7 @@ def plan(hardware, router_password, router_certificate):
     _write("api.crt", router_certificate)
     _write("unrelated.crt", UNRELATED_CERTIFICATE)
     _write("lab.auto.tfvars.json", json.dumps({
-        "router_address": "10.10.99.1",
+        "router_address": ROUTER_ADDRESS,
         "router_ca_file": f"{ROOT_MODULE}/api.crt",
         "router_username": "opentofu",
         "hardware": hardware,
@@ -125,7 +106,9 @@ def plan(hardware, router_password, router_certificate):
     if status:
         return PLAN_FAILURE
 
-    status, _ = _run_plan(env, "-out=first.tfplan")
+    # With -json, OpenTofu writes diagnostics to standard output.
+    plan_args = ("plan", "-input=false", "-json")
+    status, _ = _run(env, *plan_args, "-out=first.tfplan")
     if status:
         return PLAN_FAILURE
 
@@ -139,7 +122,7 @@ def plan(hardware, router_password, router_certificate):
 
     unrelated_ca = f"{ROOT_MODULE}/unrelated.crt"
     unrelated_ca_option = f"-var=router_ca_file={unrelated_ca}"
-    status, output = _run_plan(env, unrelated_ca_option)
+    status, output = _run(env, *plan_args, unrelated_ca_option)
     if status == 0:
         return "wrong certificate accepted"
     if status != 1:

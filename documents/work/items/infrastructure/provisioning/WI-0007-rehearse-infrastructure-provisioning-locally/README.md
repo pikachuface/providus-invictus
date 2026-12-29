@@ -7,11 +7,12 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**All 13 KVM scenarios passed at `0c04510` without skips.**
-On MikroTik Cloud Hosted Router (CHR), OpenTofu [planned][plan]
-only unchanged imports and additions over port 3 and refused
-a wrong certificate. The committed checks cover no apply,
-interrupted write, reboot, inter-VLAN traffic or RB5009.
+**All 13 KVM scenarios passed at `11ca158` without skips.**
+On MikroTik Cloud Hosted Router (CHR), OpenTofu [planned over
+REST][rest] through port 3 and rejected a wrong certificate.
+REST avoids a [provider bug][decision] that can make plans hang
+forever. The committed checks cover no apply, interrupted write,
+reboot, inter-VLAN traffic or RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -23,6 +24,7 @@ interrupted write, reboot, inter-VLAN traffic or RB5009.
 - [Open the path on port 3][plan]
   - [Found while testing](#found-while-testing)
   - [Separate failure checks](#separate-failure-checks)
+- [Switch OpenTofu to REST over HTTPS][rest]
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
@@ -184,7 +186,8 @@ on disposable CHR guests only. The owner asked the coordinator
 to implement it with Codex.
 
 **Trial outside the repository.** Before the certificate retry,
-two fresh guests used the same [commands and imports][first-run].
+two fresh guests used the commands and imports of the time over
+API-SSL. The [version at `0c04510`][first-run] includes the retry.
 Apply succeeded and the next plan showed no changes.
 
 **Offline.** Clean copies of `0c04510` passed 20 manifests,
@@ -210,13 +213,11 @@ retains port names and the RB5009’s fixed bridge MAC.
 
 **39 of 1,148 plans over API-SSL hung** on disposable CHR under
 load, about 1 in 70 alongside one busy suite and 1 in 20 alongside
-several. The provider’s [API library][lost] drops a reply that
-arrives before it has registered the request, then waits forever.
-The bug is open, and the newest provider, 1.99.1, has it. Over
-REST, the same plan and imports ran 287 times under that load
-without hanging. The lab restarts a plan after five seconds. With
-that, all 138 repeated checks passed under load although 7 plans
-hung.
+several. In provider 1.99.1 the [API library][lost] could lose
+a reply arriving before it registered the request. Over REST,
+the same plan and imports ran 287 times under that load without
+hanging. At `0c04510` the lab restarted plans after five seconds.
+All 138 repeated checks passed under load although 7 plans hung.
 
 **Intermittent `console failed`.** CHR temporarily refused 12 of
 815 fresh certificates for up to 0.12 seconds after signing.
@@ -253,15 +254,57 @@ the table confirmed disposal. One-off interruptions came
 - **Kill QEMU.** At deadline, `disposal='unconfirmed'`.
   One disk and one [marker][pending] remained.
 
+## Switch OpenTofu to REST over HTTPS
+
+On 2026-12-25 the owner [chose REST][decision] because the
+provider on the workstation can lose a reply over the binary API
+and wait forever.
+
+**Trial outside the repository.** That day, six or seven CHR
+guests ran side by side. Those counted here repeated the first
+plan for 40 seconds. On 7.25.3 the binary API hung in 4 of 148
+plans. On 7.24.8 REST completed 95 more plans without hanging. With
+the [earlier 287](#found-while-testing) and 331 full plans from
+the repeated check below, that’s **713 REST plans without a hang**.
+
+We ran the following checks on clean or disposable copies of
+the code at `11ca158` with the [same isolation](#routeros-first-boot).
+
+**Offline.** All 20 manifests, 303 component tests (193 lab),
+378 runner self-tests and [37 OpenTofu tests][offline] passed
+without skips. Each code commit since `6fea64b` also passed
+manifest and component checks independently.
+
+**KVM.** All 13 scenarios passed in 88 seconds without skips.
+The plan still showed exactly 6 unchanged imports and 32 additions.
+
+**Repeated check.** Four guests ran side by side. All 331
+[checks][check] finished without a hang or restart. Each ran
+one full plan and a second plan that rejected the wrong
+certificate. Only the full plans count towards 713.
+
+**Separate failure checks.** Each case below used its own
+disposable copy and confirmed disposal.
+
+| Change | Result |
+| --- | --- |
+| Restore `apis://…:8729` in `providers.tf` | `reason=plan failed` |
+| Use `http://` in `providers.tf` | `reason=plan failed` |
+| Remove `api` or `rest-api` | `reason=plan failed` in both cases |
+| Configure `www-ssl` but leave it disabled | `reason=plan failed` |
+| Suspend `tofu` | `reason=deadline`. No restart. |
+
+All other [earlier checks](#separate-failure-checks) behaved as
+before. *Cut off every plan* only tested the restart, so we
+dropped it.
+
 ## Next decision
 
-**Should we switch to REST over HTTPS before adding apply on
-disposable CHR?** The coordinator [recommends REST first][proposals].
-REST had no hang in 287 plans but has never run an apply. The
-trial applied over API-SSL. Staying on API-SSL risks a hang
-during apply that leaves a new object missing from state.
-Each later step, including [packet checks][packets], needs
-owner approval.
+**Should the lab [apply the checked plan][proposals] on
+disposable CHR?** In a [separate trial][decision], apply over
+REST succeeded and the next plan was empty. Committed checks
+stop before apply. Later steps, including [packet checks][packets],
+need separate approval.
 
 Keep hardware settings in HCL unless CHR reveals a reason to
 reconsider YAML. Live changes and production tests each need
@@ -299,10 +342,12 @@ guest for tools.
 [inputs]: router-os.md#prepare-the-same-configuration
 [worker]: ../../../../../../tools/lab/adapters/worker.py
 [plan]: #open-the-path-on-port-3
+[rest]: #switch-opentofu-to-rest-over-https
+[decision]: router-os.md#why-rest
 [check]: ../../../../../../tools/lab/README.md#check-the-first-plan
 [matches]: ../../../../../../tools/lab/models/first_plan.py
 [first-run]:
-  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/first-run/
+  https://github.com/pikachuface/magnum-opus/tree/0c045107492e8f3c4f1ebce1c638ec4482a0ce69/infrastructure/network/sites/home/open-tofu/router-os/first-run
 [offline]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
 [proposals]: router-os.md#proposed-pull-requests

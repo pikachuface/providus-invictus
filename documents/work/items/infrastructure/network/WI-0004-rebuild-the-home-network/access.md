@@ -98,15 +98,18 @@ For IP administration require **all three** conditions.
 | Service | TCP port | Access |
 | --- | --- | --- |
 | SSH | 22 | Public key authentication only |
-| WebFig | 443 | HTTPS with a verified certificate |
+| WebFig and REST | 443 | HTTPS with a verified certificate |
 | WinBox | 8291 | Local administrator login |
-| API-SSL | 8729 | TLS with a verified certificate |
 
-Require TLS 1.2 or newer for HTTPS and API-SSL. Disable Telnet,
-FTP, plain HTTP and the unencrypted API. Use distinct local accounts
-for the administrator and OpenTofu. Give automation only the
-permissions its actual API transport requires. Check whether it
-uses REST over HTTPS or the native API before assigning permissions.
+Require TLS 1.2 or newer on `www-ssl`. Disable Telnet, FTP, plain
+HTTP and both binary API services (`api` and `api-ssl`).
+
+Use distinct local accounts for the administrator and OpenTofu.
+Give OpenTofu only the rights it needs. Planning requires read
+access. Applying also requires write access. [REST requires both
+API rights][rest]. Leave `web` off so the account can’t use WebFig.
+See [console.rsc][script] for the current rights.
+
 Verify the replacement administrator and recovery login before
 disabling the default `admin` account. Keep logins independent of
 RADIUS and leave credential values out of the repository.
@@ -218,6 +221,10 @@ and fresh connections for the following checks.
   DNS resolver or echo responder is exposed. Verify the same
   boundaries cannot be crossed using IPv6.
 
+[rest]:
+  ../../provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/router-os.md#why-rest
+[script]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc
 [ports]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/variables.tf
 [bridge]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf

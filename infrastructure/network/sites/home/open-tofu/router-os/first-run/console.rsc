@@ -1,5 +1,6 @@
-# Open the path from port 3 to the RouterOS API for the first
-# OpenTofu run. Use a fresh router without a default configuration.
+# Open the path from port 3 to the RouterOS REST API over HTTPS
+# for the first OpenTofu run. Use a fresh router without a default
+# configuration.
 
 # Tested only on a disposable CHR guest, never on an RB5009.
 # Rebuilding port 3 can disconnect a session over that port.
@@ -13,20 +14,25 @@
 #   <admin password>       new password for admin
 #   <opentofu password>    password for the opentofu account
 
-# A fresh router accepts admin without a password, even over the API.
+# A fresh router accepts admin without a password, even over
+# the binary API.
 /user/set admin password=<admin password>
 
-# Turn off unencrypted logins and the unused reverse proxy.
-/ip/service/disable telnet,ftp,www,api,reverse-proxy
+# Turn off unencrypted logins, the binary API and the unused
+# reverse proxy.
+/ip/service/disable telnet,ftp,www,api,api-ssl,reverse-proxy
 
 # RouterOS signs its own certificate only if it may sign others.
 # The private key stays on the router. One day covers a rehearsal.
 /certificate/add name=api common-name=10.10.99.1 subject-alt-name=IP:10.10.99.1 days-valid=1 key-usage=key-cert-sign,digital-signature,key-encipherment,tls-server
 /certificate/sign api as-value
 /certificate/export-certificate api file-name=api
+# www-ssl serves REST and also WebFig.
 # RouterOS can refuse a certificate for a moment after signing it.
-:retry command={/ip/service/set api-ssl certificate=api tls-version=only-1.2 disabled=no} delay=1 max=5
-/user/group/add name=opentofu policy=read,write,api
+:retry command={/ip/service/set www-ssl certificate=api tls-version=only-1.2 disabled=no} delay=1 max=5
+
+# REST needs both API rights, even with the binary API off.
+/user/group/add name=opentofu policy=read,write,api,rest-api
 /user/add name=opentofu group=opentofu password=<opentofu password>
 
 # OpenTofu creates its own disabled client on the WAN port.
