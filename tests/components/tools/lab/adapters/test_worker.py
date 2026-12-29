@@ -14,7 +14,7 @@ from tools.lab.models import chr_interfaces
 
 MARKER = "0123456789abcdef"
 SPARE_BYTES = 1024
-CHR_PROMPT = b"MikroTik 7.24.8 (long-term)\r\r\nCHR Login: "
+CHR_PROMPT = worker.CHR_PROMPT
 
 
 class WorkerTests(TestCase):
@@ -611,6 +611,11 @@ class ChrTests(ChrFixture):
         self.assertEqual(self.output.getvalue(), "")
 
     def test_wrong_or_stale_prompts_never_report_ready(self):
+        version = CHR_PROMPT.split()[1]
+        longer_version_prompt = CHR_PROMPT.replace(
+            version, version + b"0"
+        )
+
         for chunks in (
             [b"Login: "],
             [b"CHR Login: "],
@@ -618,7 +623,7 @@ class ChrTests(ChrFixture):
             [b"H\x1b[Jc" + CHR_PROMPT],
             [b"H\x1b[J\x1bC" + CHR_PROMPT],
             [b"\x1bcx" + CHR_PROMPT],
-            [CHR_PROMPT.replace(b"7.24.8", b"7.24.80")],
+            [longer_version_prompt],
             [CHR_PROMPT.replace(b"CHR", b"MikroTik")],
             [CHR_PROMPT.replace(b"\r\r", b"\r")],
             [CHR_PROMPT[:-1]],
@@ -733,12 +738,11 @@ class ConsoleTests(ChrFixture):
             "-device", device("port_3_personal_workstation", 3),
             "-netdev", "tap,id=port4,fd=6,vhost=off",
             "-device", device("port_4_proxmox_server", 4),
-            "-device", device("port_5_unused"),
-            "-device", device("port_6_unused"),
-            "-device", device("port_7_unused"),
-            "-device", device("port_8_work_laptop"),
-            "-device", device("sfp_1_unused"),
         ])
+        wan_and_wired_ports = 4
+        for role in chr_interfaces.ROLES[wan_and_wired_ports:]:
+            args.extend(["-device", device(role)])
+
         self.launch.assert_called_once_with(
             args,
             env={},

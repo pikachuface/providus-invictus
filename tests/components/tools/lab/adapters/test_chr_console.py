@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, mock_open, patch
 
 from tools.lab.adapters import chr_console, open_tofu
-from tools.lab.models.chr_interfaces import addresses
+from tools.lab.models.chr_interfaces import ROLES, addresses
 
 
 GUEST_CERTIFICATE = (
@@ -398,17 +398,18 @@ class ConsoleTests(TestCase):
     def test_planning_follows_observed_port_and_silent_setup(self):
         steps = identification()
         # The test inventory puts the workstation on ether4.
-        factory_names = {
-            "port_1_wan": "ether1",
-            "port_2_access_point": "ether3",
-            "port_3_personal_workstation": "ether4",
-            "port_4_proxmox_server": "ether2",
-            "port_5_unused": "ether6",
-            "port_6_unused": "ether8",
-            "port_7_unused": "ether5",
-            "port_8_work_laptop": "ether7",
-            "sfp_1_unused": "ether9",
-        }
+        shuffled_ports = (
+            "ether1",
+            "ether3",
+            "ether4",
+            "ether2",
+            "ether6",
+            "ether8",
+            "ether5",
+            "ether7",
+            "ether9",
+        )
+        factory_names = dict(zip(ROLES, shuffled_ports))
         bridge = "02:01:23:45:67:F0"
         hardware = {
             "factory_names": factory_names,

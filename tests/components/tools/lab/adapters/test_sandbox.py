@@ -175,8 +175,7 @@ class SandboxTests(TestCase):
 
             package = (
                 "/mirror/registry.opentofu.org/terraform-routeros/"
-                "routeros/terraform-provider-routeros_1.99.1_linux_"
-                "amd64.zip"
+                f"routeros/{chr_image.PROVIDER_ARCHIVE.name}"
             )
             self.assertEqual(mounts[:2], [
                 ("--ro-bind-fd", tools[0], "/tofu"),

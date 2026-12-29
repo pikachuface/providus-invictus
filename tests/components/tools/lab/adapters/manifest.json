@@ -5,7 +5,11 @@
         "infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc"
       ]
     },
-    "test_chr_image.py": {},
+    "test_chr_image.py": {
+      "inputs": [
+        "infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl"
+      ]
+    },
     "test_first_run.py": {
       "inputs": [
         "infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc",

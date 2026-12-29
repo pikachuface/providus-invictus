@@ -1,5 +1,6 @@
 import hashlib
 import os
+import re
 import stat
 from contextlib import ExitStack
 from pathlib import Path
@@ -7,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from tools.lab.adapters import chr_image
+from tools.lab.adapters import chr_image, worker
 from tools.lab.adapters.chr_image import open_disk
 
 
@@ -26,7 +27,8 @@ class ChrImageTests(TestCase):
         info = os.fstat(handle)
         self.identity = (info.st_dev, info.st_ino)
 
-        self.source = self.root / "images/router-os/chr-7.24.8.img"
+        images = self.root / "images/router-os"
+        self.source = images / chr_image.IMAGE.name
         self.source.parent.mkdir(parents=True)
         self.source.write_bytes(IMAGE)
         self.source.chmod(0o444)
@@ -39,6 +41,27 @@ class ChrImageTests(TestCase):
         )
         fixture.start()
         self.addCleanup(fixture.stop)
+
+    def test_versions_match_the_prompt_and_provider_lock(self):
+        chr_version = worker.CHR_PROMPT.split()[1].decode("ascii")
+        self.assertEqual(
+            chr_image.IMAGE.name, f"chr-{chr_version}.img"
+        )
+
+        lock = Path(
+            "infrastructure/network/sites/home/open-tofu/"
+            "router-os/.terraform.lock.hcl"
+        ).read_text()
+        provider, = re.findall(
+            r'provider "[^"]+/terraform-routeros/routeros"'
+            r'\s*\{([^}]*)\}',
+            lock,
+        )
+        locked_version, = re.findall(
+            r'^\s*version\s*=\s*"([^"]+)"', provider, re.MULTILINE
+        )
+        archive = chr_image.PROVIDER_ARCHIVE.name
+        self.assertEqual(archive.split("_")[1], locked_version)
 
     def test_fresh_private_disk_per_boot_until_cleanup(self):
         with open_disk(self.directory, self.identity) as first:
@@ -194,9 +217,7 @@ class ChrImageTests(TestCase):
         folder = self.root / "open-tofu"
         folder.mkdir()
         tofu = folder / "tofu"
-        archive = folder / (
-            "terraform-provider-routeros_1.99.1_linux_amd64.zip"
-        )
+        archive = folder / chr_image.PROVIDER_ARCHIVE.name
         tofu.write_bytes(b"tool")
         tofu.chmod(0o500)
         archive.write_bytes(b"archive")
