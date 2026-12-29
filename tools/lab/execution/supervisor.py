@@ -12,7 +12,7 @@ from time import monotonic
 
 
 RUN_SECONDS = 10
-CONSOLE_SECONDS = 40
+CONSOLE_SECONDS = 60
 CONSOLE_FAILURES = {
     "authenticated": ("console failed",),
     "identified": ("console failed",),

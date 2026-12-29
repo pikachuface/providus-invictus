@@ -201,9 +201,10 @@ with self.assertRaisesRegex(RuntimeError, "Scenario launch refused"):
 
         def interrupt(worker, directory):
             grant(worker, directory)
-            # Disposal arrives 50 seconds after grants close.
+            # Disposal arrives one second before the disk drain ends.
+            elapsed = scheduler.DISK_DRAIN_SECONDS - 1
             pipe = worker.process.stdin
-            now.side_effect = lambda: 50 if pipe.closed else 0
+            now.side_effect = lambda: elapsed if pipe.closed else 0
             raise KeyboardInterrupt
 
         with clock as now, patch.object(
@@ -373,19 +374,28 @@ class SchedulerTests(ScenarioProject):
         standalone.launch = "granted"
         mixed.active = disk.case
         mixed.launch = "requested"
-        self.assertEqual(25, scheduler.drain_seconds(running))
+        self.assertEqual(
+            scheduler.DRAIN_SECONDS, scheduler.drain_seconds(running)
+        )
 
         standalone.launch = None
         mixed.launch = "granted"
         mixed.owns_lab = True
-        self.assertEqual(60, scheduler.drain_seconds(running))
+        self.assertEqual(
+            scheduler.DISK_DRAIN_SECONDS,
+            scheduler.drain_seconds(running),
+        )
 
         mixed.launch = None
-        self.assertEqual(25, scheduler.drain_seconds(running))
+        self.assertEqual(
+            scheduler.DRAIN_SECONDS, scheduler.drain_seconds(running)
+        )
 
         mixed.active = diskless.case
         mixed.launch = "granted"
-        self.assertEqual(25, scheduler.drain_seconds(running))
+        self.assertEqual(
+            scheduler.DRAIN_SECONDS, scheduler.drain_seconds(running)
+        )
 
     def test_notice_precedes_completion_once_per_case(self):
         """A paused case can see its own start notice."""

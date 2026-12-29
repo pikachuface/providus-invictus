@@ -18,8 +18,9 @@ from execution.worker_process import EXIT_SECONDS, Worker
 MAX_WORKERS = 4
 # Allow an in-flight lab invocation to finish its disposal deadline.
 DRAIN_SECONDS = 25
-# Closing grants cannot cancel a 40s console run plus 10s overhead.
-DISK_DRAIN_SECONDS = 60
+# Closing grants cannot cancel a console run. Wait longer than
+# the lab's console limit plus its startup and cleanup overhead.
+DISK_DRAIN_SECONDS = 80
 
 
 def groups(targets, ready, directory, guest_root, run_id):

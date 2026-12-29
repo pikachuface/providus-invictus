@@ -11,12 +11,18 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from unittest.mock import Mock, call, patch
 
+from execution import scheduler
 from tests.components.tools.lab.execution.test_supervisor import (
     replace_once,
 )
 from tests.scenarios.tools.lab import lifetime as controller
 from tools.lab.adapters import chr_image
-from tools.lab.execution.supervisor import Result
+from tools.lab.execution import lifetime
+from tools.lab.execution.supervisor import (
+    CONSOLE_SECONDS,
+    RUN_SECONDS,
+    Result,
+)
 
 
 REPOSITORY = Path(__file__).resolve().parents[5]
@@ -112,7 +118,19 @@ class GrantTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, reason),
             ):
                 controller.rehearse(Mock(), console="identified")
-            self.assertEqual(run.call_args.kwargs["run_seconds"], 40)
+            self.assertEqual(
+                run.call_args.kwargs["run_seconds"], CONSOLE_SECONDS
+            )
+
+    def test_both_drains_outlast_their_run_and_cleanup(self):
+        self.assertGreater(
+            scheduler.DISK_DRAIN_SECONDS,
+            CONSOLE_SECONDS + lifetime.OVERHEAD_SECONDS,
+        )
+        self.assertGreater(
+            scheduler.DRAIN_SECONDS,
+            RUN_SECONDS + lifetime.OVERHEAD_SECONDS,
+        )
 
     def test_require_opt_in_before_reserving_or_starting(self):
         scenario = Mock()
