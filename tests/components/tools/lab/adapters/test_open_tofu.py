@@ -43,7 +43,7 @@ def show(*changes):
     return json.dumps({"resource_changes": resources}).encode()
 
 
-class PlanTests(TestCase):
+class ApplyTests(TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -63,13 +63,13 @@ class PlanTests(TestCase):
     def result(self, *replies):
         self.command.side_effect = replies
         hardware = {"factory_names": {"port": "ether4"}}
-        reason = open_tofu.plan(hardware, "private", "public")
+        reason = open_tofu.apply(hardware, "private", "public")
         self.assertEqual(self.output.getvalue(), "")
         if reason is not None:
-            self.assertIn(reason, CONSOLE_FAILURES["planned"])
+            self.assertIn(reason, CONSOLE_FAILURES["applied"])
         return reason
 
-    def test_first_plan_then_reject_an_unrelated_issuer(self):
+    def test_apply_checked_plan_then_require_no_changes(self):
         env = {
             "HOME": "/work",
             "PATH": "/usr/bin",
@@ -81,7 +81,12 @@ class PlanTests(TestCase):
         output = b'{"@level":"info","type":"version"}\n' + REFUSAL
 
         reason = self.result(
-            success, success, (0, show(IMPORT, CREATE)), (1, output)
+            success,
+            success,
+            (0, show(IMPORT, CREATE)),
+            (1, output),
+            success,
+            success,
         )
         self.assertIsNone(reason)
         expected = [
@@ -91,12 +96,17 @@ class PlanTests(TestCase):
             ),
             call(
                 env, "plan", "-input=false", "-json",
-                "-out=first.tfplan",
+                f"-out={open_tofu.FIRST_PLAN}",
             ),
-            call(env, "show", "-json", "first.tfplan"),
+            call(env, "show", "-json", open_tofu.FIRST_PLAN),
             call(
                 env, "plan", "-input=false", "-json",
                 f"-var=router_ca_file={self.root}/unrelated.crt",
+            ),
+            call(env, "apply", "-input=false", open_tofu.FIRST_PLAN),
+            call(
+                env, "plan", "-input=false", "-json",
+                "-detailed-exitcode",
             ),
         ]
         self.assertEqual(self.command.call_args_list, expected)
@@ -117,27 +127,39 @@ class PlanTests(TestCase):
         saved = (self.root / "unrelated.crt").read_text()
         self.assertEqual(saved, open_tofu.UNRELATED_CERTIFICATE)
 
-    def test_failed_command_cannot_prove_a_plan(self):
-        for index, command in enumerate(("init", "plan", "show")):
-            with self.subTest(command=command):
-                replies = [
-                    (0, b""),
-                    (0, b""),
-                    (0, show(IMPORT, CREATE)),
-                    (1, REFUSAL),
-                ]
-                replies[index] = (1, replies[index][1])
+    def test_stop_at_the_first_failed_command(self):
+        success = (0, b"")
+        error = (1, b"")
+        killed = (-9, b"")
+        changes = show(IMPORT, CREATE)
+        saved = [success, success]
+        checked = [*saved, (0, changes), (1, REFUSAL)]
+        applied = [*checked, success]
 
+        for command, previous, failure, expected in (
+            ("init", [], error, "plan failed"),
+            ("plan", [success], error, "plan failed"),
+            ("show", saved, (1, changes), "plan failed"),
+            ("apply", checked, error, "apply failed"),
+            ("apply", checked, killed, "apply failed"),
+            ("final plan", applied, (2, b""), "changes remain"),
+            ("final plan", applied, error, "plan failed"),
+            ("final plan", applied, killed, "plan failed"),
+        ):
+            with self.subTest(command=command, status=failure[0]):
+                replies = [*previous, failure]
                 self.command.reset_mock()
-                self.assertEqual(self.result(*replies), "plan failed")
-                self.assertEqual(self.command.call_count, index + 1)
+
+                reason = self.result(*replies)
+                self.assertEqual(reason, expected)
+                self.assertEqual(
+                    self.command.call_count, len(replies)
+                )
 
     def test_unexpected_changes_refuse_the_plan(self):
         result = show(IMPORT, CREATE, {"actions": ["update"]})
 
-        event = self.result(
-            (0, b""), (0, b""), (0, result), (1, REFUSAL)
-        )
+        event = self.result((0, b""), (0, b""), (0, result))
         self.assertEqual(event, "plan differs")
 
     def test_wrong_trust_requires_the_specific_refusal(self):

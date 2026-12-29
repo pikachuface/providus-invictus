@@ -254,7 +254,7 @@ class WiringTests(WorkerFixture):
 
         replace(patch.object(worker, "ip", query))
 
-    def test_only_planning_configures_the_verified_port_three(self):
+    def test_applied_goal_gets_a_workstation_on_port_three(self):
         self.source.buffer = io.BytesIO(b"continue\nboot\n")
 
         def launch(*args, **options):
@@ -264,7 +264,7 @@ class WiringTests(WorkerFixture):
 
         self.launch.side_effect = launch
         with patch.object(worker, "wait_for_chr"):
-            worker.run(MARKER, "", "planned")
+            worker.run(MARKER, "", "applied")
 
         self.launch.assert_called_once()
         self.assertEqual(self.changes, [

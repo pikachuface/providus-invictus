@@ -84,7 +84,7 @@ class SupervisorTests(unittest.TestCase):
 
     @patch.object(supervisor, "RUN_SECONDS", 0)
     def test_console_requires_exact_goal_and_stop(self):
-        for goal in ("authenticated", "identified", "planned"):
+        for goal in ("authenticated", "identified", "applied"):
             with self.subTest(goal=goal):
                 result = self.console_run(
                     replace_once(READY, "ready", goal) + CLOSED,
@@ -199,10 +199,12 @@ class SupervisorTests(unittest.TestCase):
             "plan failed",
             "plan differs",
             "wrong certificate accepted",
+            "apply failed",
+            "changes remain",
         ):
             with self.subTest(reason=reason):
                 source = replace_once(READY, "ready", reason) + CLOSED
-                result = self.console_run(source, "planned")
+                result = self.console_run(source, "applied")
                 self.assertEqual(result.reason, reason)
                 self.assertEqual(result.last, "verified")
                 self.assertEqual(result.disposal, "confirmed")
@@ -213,7 +215,7 @@ class SupervisorTests(unittest.TestCase):
                 result.reason = "deadline"
                 result.disposal = "unconfirmed"
                 pending = supervisor.Pending(
-                    event="planned", goal="planned", is_chr_guest=True
+                    event="applied", goal="applied", is_chr_guest=True
                 )
                 supervisor._verify_cleanup(
                     result, f"{reason}\nclosed\n".encode(), pending
@@ -456,7 +458,7 @@ print('ready', flush=True)
         self.addCleanup(os.close, reader)
         self.addCleanup(os.close, writer)
 
-        for goal in ("", "authenticated", "identified", "planned"):
+        for goal in ("", "authenticated", "identified", "applied"):
             with (
                 self.subTest(goal=goal),
                 TemporaryFile() as disk,
@@ -472,7 +474,7 @@ print('ready', flush=True)
                 descriptor = disk.fileno()
                 mounts = ()
                 expected = (descriptor,)
-                if goal == "planned":
+                if goal == "applied":
                     mounts = [
                         ("--ro-bind-fd", tofu.fileno(), "/tofu"),
                         ("--ro-bind-data", source.fileno(), "/input"),
@@ -565,7 +567,7 @@ print('ready', flush=True)
         self.assertEqual(read_result(evidence), result)
 
     def test_cancelled_goal_lists_only_allowed_endings(self):
-        goals = ("ready", "authenticated", "identified", "planned")
+        goals = ("ready", *supervisor.CONSOLE_FAILURES)
         for goal in goals:
             with self.subTest(goal=goal):
                 result = supervisor.Result(
@@ -575,14 +577,9 @@ print('ready', flush=True)
                     event=goal, is_chr_guest=True, goal=goal
                 )
                 expected = f"Expected closed or {goal} then closed"
-                if goal != "ready":
-                    expected += " or console failed then closed"
-                if goal == "planned":
-                    expected += (
-                        " or plan failed then closed"
-                        " or plan differs then closed"
-                        " or wrong certificate accepted then closed"
-                    )
+                reasons = supervisor.CONSOLE_FAILURES.get(goal, ())
+                for reason in reasons:
+                    expected += f" or {reason} then closed"
 
                 with self.assertRaises(ValueError) as error:
                     supervisor._verify_cleanup(

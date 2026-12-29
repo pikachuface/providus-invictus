@@ -167,9 +167,10 @@ def _consistent_exit(result):
         )
     if result.exit_code != 0:
         return False
-    # Results omit the goal. The planned reasons cover every goal.
-    if result.reason in CONSOLE_FAILURES["planned"]:
-        return result.last == "verified"
+    # Results omit the goal. Check the reasons for every console goal.
+    for reasons in CONSOLE_FAILURES.values():
+        if result.reason in reasons:
+            return result.last == "verified"
     goals = ("ready", *CONSOLE_GOALS)
     if result.reason == "stop":
         return result.last in goals

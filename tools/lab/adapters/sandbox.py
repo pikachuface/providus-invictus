@@ -43,9 +43,10 @@ def plan_inputs():
 
     # The runner checks exactly these files for links and changes.
     files = json.loads(SCENARIO_MANIFEST.read_text())["files"]
+    scenario, = files.values()
     first_run = HOME_SITE / "open-tofu/router-os/first-run"
     inputs = {}
-    for name in files["test_plan.py"]["inputs"]:
+    for name in scenario["inputs"]:
         path = REPOSITORY / name
         if not path.is_relative_to(HOME_SITE):
             continue
@@ -82,7 +83,7 @@ def _network_settings(vlan_manifest):
 
 
 def open_plan_mounts(pins, directory, identity):
-    """Open the tools and copy the router files for one plan."""
+    """Open the tools and copy the router files for one guest."""
     from . import chr_image, open_tofu
 
     tofu, archive = chr_image.open_tools(pins, directory, identity)
@@ -179,7 +180,7 @@ def command(
             "models/chr_interfaces.py",
             "adapters/chr_console.py",
         ]
-        if console == "planned":
+        if console == "applied":
             from .open_tofu import WORK
 
             modules.extend([

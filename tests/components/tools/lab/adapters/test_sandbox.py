@@ -1,4 +1,3 @@
-import json
 import os
 from contextlib import ExitStack
 from pathlib import Path
@@ -135,10 +134,9 @@ class SandboxTests(TestCase):
 
     def test_existing_files_need_a_declaration(self):
         with patch.object(sandbox, "SCENARIO_MANIFEST") as manifest:
-            manifest.read_text.return_value = json.dumps({
-                "files": {"test_plan.py": {"inputs": []}},
-            })
-
+            manifest.read_text.return_value = (
+                '{"files": {"renamed.py": {"inputs": []}}}'
+            )
             self.assertEqual(sandbox.plan_inputs(), {})
 
     def test_plan_mounts_tools_and_filtered_copies(self):
@@ -196,7 +194,7 @@ class SandboxTests(TestCase):
                 MARKER, disk_fd=fd, console="identified"
             )
             actual = sandbox.command(
-                MARKER, disk_fd=fd, console="planned", mounts=mounts
+                MARKER, disk_fd=fd, console="applied", mounts=mounts
             )
         lab = Path(sandbox.__file__).parent.parent
         bindings = ["--tmpfs", "/tmp", "--tmpfs", "/work"]
@@ -214,7 +212,7 @@ class SandboxTests(TestCase):
 
         before = expected.index("--remount-ro")
         expected[before:before] = modules
-        expected[-1] = "planned"
+        expected[-1] = "applied"
         self.assertEqual(actual, expected)
 
     def test_unrecognised_vlan_layouts_are_refused(self):

@@ -2,14 +2,14 @@ from execution.steps import Scenario
 from tests.scenarios.tools.lab.lifetime import rehearse
 
 
-class PlanTests(Scenario):
+class ApplyTests(Scenario):
     def test_first_run(self):
-        """RouterOS CHR - Plan, then refuse a wrong certificate"""
+        """RouterOS CHR - Refuse a wrong certificate, then apply"""
         self.require_scenarios()
 
-        with self.step("Check the plan and a wrong certificate"):
-            result = rehearse(self, console="planned")
-            self.assertEqual(result.last, "planned")
+        with self.step("Apply the saved plan, then find no changes"):
+            result = rehearse(self, console="applied")
+            self.assertEqual(result.last, "applied")
             self.assertEqual(result.reason, "stop")
             self.assertEqual(result.exit_code, 0)
             self.assertEqual(result.disposal, "confirmed")
