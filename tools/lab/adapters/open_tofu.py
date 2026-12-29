@@ -80,7 +80,9 @@ def _write(name, text):
         target.write(text)
 
 
-def apply(hardware, router_password, router_certificate):
+def apply(
+    hardware, router_password, router_certificate, wait_for_rules,
+):
     _write("api.crt", router_certificate)
     _write("unrelated.crt", UNRELATED_CERTIFICATE)
     _write("lab.auto.tfvars.json", json.dumps({
@@ -144,6 +146,7 @@ def apply(hardware, router_password, router_certificate):
     if status:
         return "apply failed"
 
+    wait_for_rules()
     status, _ = _run(env, *plan_args, "-detailed-exitcode")
     if status == CHANGES_EXIT_CODE:
         return "changes remain"
