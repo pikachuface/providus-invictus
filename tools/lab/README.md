@@ -2,10 +2,10 @@
 
 Check virtual cables and cleanup with a diskless VM, or boot
 MikroTik Cloud Hosted Router (CHR) to check login, identify
-interfaces or plan the home configuration against CHR.
+interfaces or apply the home configuration to a disposable guest.
 
 **Use trusted code only.** The sandbox shares the workstation
-kernel. The plan reads tracked router code and VLAN settings
+kernel. OpenTofu reads tracked router code and VLAN settings
 without device lists. Keep secrets, private data and live
 networks out.
 
@@ -19,9 +19,10 @@ networks out.
 - [Prepare OpenTofu](#prepare-opentofu)
 - [Read the evidence](#read-the-evidence)
   - [Check the CHR console](#check-the-chr-console)
-  - [Check the first plan](#check-the-first-plan)
+  - [Apply the saved plan](#apply-the-saved-plan)
   - [Read a failure report](#read-a-failure-report)
 - [Trace cleanup](#trace-cleanup)
+- [Upgrade RouterOS or the provider][upgrade]
 - [After a workstation update](#after-a-workstation-update)
 
 </details>
@@ -58,7 +59,7 @@ the cached report.
     tests/scenarios/infrastructure/network/router-os-console
   ```
 
-- **OpenTofu plan only** — prepare the [CHR image][prepare] and
+- **OpenTofu on CHR** — prepare the [CHR image][prepare] and
   [both OpenTofu files][tools] on the dedicated SSD.
 
   ```sh
@@ -67,7 +68,7 @@ the cached report.
   ```
 
 - **All 13 scenarios** — `./bin/run-tests --scenarios` includes
-  the plan and needs the same three files.
+  the [apply check](#apply-the-saved-plan) and needs the same files.
 
 Keep component and scenario paths in [separate commands][scope].
 Without the flag, a scenario directory alone gives `ZERO TESTS`
@@ -82,7 +83,7 @@ run in sequence. Only one worker can use the lab at a time.
 - The [first boot][chr-manifest] and [console][console-suite]
   files each request 768 MiB of RAM for a 512 MiB guest,
   8 MiB of scratch space and 256 MiB for guest disks.
-- The [plan][plan-suite] needs 1,024 MiB RAM, 8 MiB scratch
+- The [apply case][apply-suite] needs 1,024 MiB RAM, 8 MiB scratch
   space and a 128 MiB guest disk.
 
 For first boot or the console pair on a separate filesystem,
@@ -93,8 +94,9 @@ before the second boot. If the filesystem also holds scratch
 files or reports, [include their space too][resources].
 
 The [supervisor] allows **10 seconds per diskless or first boot
-launch** and **40 seconds per console or plan launch**. Each
-diskless relay kill case gets a fresh limit for its second boot.
+launch** and **60 seconds per console or OpenTofu case**, including
+boot. Each diskless relay kill case gets a fresh limit for its
+second boot.
 
 The KVM checks expect this workstation’s x86-64 Linux setup.
 
@@ -236,7 +238,7 @@ A blocked step leaves its behaviour unverified.
   The [worker] checks TAP ownership and rejects extra links,
   IP addresses and routes in any IPv4 or IPv6 table before
   configuring a link. QEMU normally runs in a fourth namespace
-  with only loopback. For the [plan](#check-the-first-plan),
+  with only loopback. For the [apply check](#apply-the-saved-plan),
   QEMU and OpenTofu share port 3’s namespace. Its only external
   link leads to the guest.
   An extra link or swapped handles must trigger the matching
@@ -260,7 +262,7 @@ A blocked step leaves its behaviour unverified.
 
 ### Check the CHR console
 
-The two read-only cases and the first plan use a private serial
+The two read-only cases and the OpenTofu case use a private serial
 console on fresh, verified copies of the image.
 
 **Only skip the password change on this isolated, disposable
@@ -285,32 +287,35 @@ Both read-only cases require confirmed disposal. They make no
 RouterOS configuration changes and cannot prove connectivity,
 provisioning or physical recovery.
 
-### Check the first plan
+### Apply the saved plan
 
-Only [declared router inputs][plan-suite] reach OpenTofu.
+Only [declared router inputs][apply-suite] reach OpenTofu.
 Add new files there or the [offline check][mounts] fails.
 
-For `planned`, the worker logs in, identifies interfaces and
-runs [console.rsc][script] on fresh CHR. Only the console
-changes RouterOS. [OpenTofu][plan] uses the real provider to
-connect through port 3 over [HTTPS][rest]. It trusts CHR’s
-public certificate.
+The worker logs in, identifies interfaces and runs
+[console.rsc][script] on a fresh CHR guest. [OpenTofu][tofu]
+uses the real provider over [HTTPS][rest] through port 3.
 
-The [check][matches] requires unchanged imports and additions,
-at least one each. With a different certificate trusted for
-the same address, the only error must be an unknown issuer
-on the router connection. Disposal must be confirmed.
+1. Trust CHR’s certificate and save the first plan. The
+   [check][matches] allows only unchanged imports and additions,
+   at least one of each.
+2. Trust a different certificate for the same address. The only
+   error must be an unknown issuer on the router connection.
+3. Apply **exactly the saved plan** to the same guest.
+4. Plan again with the original certificate. The worker reports
+   `applied` only if OpenTofu proposes **no changes**.
 
-A pass proves nothing about apply, a clean subsequent plan,
-VLAN forwarding or an RB5009.
+The [scenario][apply] also requires confirmed disposal. A pass
+doesn’t cover an interrupted apply, a reboot, unmanaged objects,
+an RB5009 or any traffic except OpenTofu’s on port 3.
+Code that RouterOS accepts can still be wrong.
 
 ### Read a failure report
 
 Check `disposal` first. It tells you whether the lab confirmed
 that the guest is gone. A failed check can still have confirmed
 disposal. Reports contain no console text, run marker or MAC
-addresses. The lab withholds plan output by design. There’s
-no supported way to view it.
+addresses. The lab withholds OpenTofu output by design.
 
 - **`disposal='not started'`** means this case launched no guest.
   Read `error` for the cause. A missing image can give
@@ -339,19 +344,24 @@ no supported way to view it.
   - Here `reason=launcher lost` matches, but the relay died too
     early. The test expects to lose it **after login**.
   - `reason=deadline` means the [launch time limit][limits] expired.
-    For `planned`, check `pvid=90` on port 3 in [console.rsc][script].
-    A wrong PVID cuts OpenTofu off. The plan waits until the deadline.
+    For `applied`, check `pvid=90` on port 3 in [console.rsc][script].
+    A wrong PVID cuts OpenTofu off until the deadline.
     A missing value or bracket can leave CHR waiting for input.
+    Router code that [tags Trusted][tags] on port 3 cuts OpenTofu
+    off during apply. After a RouterOS upgrade, check
+    [`CHR_PROMPT`][worker] first.
   - `reason=console failed` means CHR gave an [unexpected
-    reply][replies] during login, identification or setup.
-    The report can’t tell you which reply was wrong. For `planned`,
+    reply][replies] during login, identification or setup, or
+    printed something while OpenTofu ran.
+    The report can’t tell you which reply was wrong. For `applied`,
     check [console.rsc][script] for a mistyped command.
 
   The worker can report only `console failed` for `authenticated`
-  and `identified`. Only `planned` adds these reasons.
+  and `identified`. Only `applied` adds these reasons.
 
-  - `reason=plan failed` doesn’t distinguish installation,
-    connection, login, import, planning or certificate errors.
+  - `reason=plan failed` covers setup and all three plans. After a
+    provider upgrade, check `UNKNOWN_AUTHORITY_ERROR` in
+    [open_tofu.py][tofu].
 
     1. From the repository root, repeat the [grep][tools]
        with `archive` set to the ZIP in `open-tofu/` on the SSD.
@@ -359,14 +369,23 @@ no supported way to view it.
     3. Check that `www-ssl` uses the exported certificate and
        [the provider][provider] uses HTTPS.
     4. Match the `opentofu` account to `router_username` in
-       [open_tofu.py][plan]. Check its group has `api` and `rest-api`.
+       [open_tofu.py][tofu]. Check its group has `api` and `rest-api`.
 
-  - `reason=plan differs` means missing imports or additions,
-    or unexpected actions such as changes, replacements or
-    deletions. Compare [console.rsc][script] with [router code][router].
+  - `reason=plan differs` means the first plan lacks imports or
+    additions, or proposes changes, replacements or deletions.
+    Compare [console.rsc][script] with [router code][router].
   - `reason=wrong certificate accepted` is a **security problem**.
     OpenTofu connected despite trusting another certificate.
     Stop and check the provider and [its settings][provider].
+  - `reason=apply failed` means the apply ended with an error or
+    was killed. Start with your latest [router code][router] change.
+    RouterOS can refuse what the plan accepted, such as a duplicate
+    WAN address.
+    If you edited [console.rsc][script], check that the `opentofu`
+    group still has `write`.
+  - `reason=changes remain` means the plan after apply still wants
+    changes. Check the [router code][router] for values RouterOS
+    stores or reports differently.
 - **`disposal='unconfirmed'`** in `Result(...)` can mean CHR
   exited, closed its serial output or exceeded the output limit
   before the [worker saw the stop](#trace-cleanup). It can also
@@ -412,7 +431,7 @@ host directories.
 2. The worker drops setup privileges before boot. Once it sees
    the control pipe close, **stopping takes priority**. It sends
    no more input and stops reading the console. During a
-   [tofu command][plan], it kills that process group. If QEMU
+   [tofu command][tofu], it kills that process group. If QEMU
    started, it must still be running, stop when asked and exit
    cleanly.
    The worker reaps it, then releases the TAP and namespace
@@ -447,14 +466,32 @@ The simulated failure test first confirms real disposal. It
 then adds `cleanup_error` to a copy of the result and checks
 that the runner rejects the altered evidence.
 
-## After a workstation update
+## Upgrade RouterOS or the provider
 
-For upgrades or damage, [prepare the replacement][tools] with
-no active run. Recheck the mount. Use `rm -f` only on the file
-being replaced. Copy and set permissions on its replacement
-alone. Match provider versions in [versions.tf][versions],
-[the lockfile][lockfile] and `PROVIDER_ARCHIVE` in
-[chr_image.py][adapter].
+**No lab test needs editing for a version change alone.**
+
+- **RouterOS** — update `IMAGE` and the raw `IMAGE_SHA256` in
+  [chr_image.py][adapter] and `CHR_PROMPT` in [worker.py][worker].
+  CHR 7.25.3 printed no label, just `MikroTik 7.25.3`. If the image
+  size changes, update `IMAGE_BYTES` and `guest_disk_mib` in the
+  [boot][chr-manifest], [console][console-suite] and
+  [apply][apply-suite] manifests.
+- **Provider** — change `version` in [versions.tf][versions]. Run
+  `tofu init -backend=false -upgrade` in the [router folder][router]
+  to refresh [the lockfile][lockfile]. Then update `PROVIDER_ARCHIVE`
+  in [chr_image.py][adapter].
+
+Update versions, links and checksums in [Prepare the CHR
+image][prepare] and [Prepare OpenTofu][tools]. The [test][pins]
+compares versions offline (image with prompt, ZIP with lockfile).
+
+With no active run, recheck the mount and prepare the replacement
+[image][prepare] or [OpenTofu files][tools]. Use `rm -f` only on
+the file being replaced. Copy and set permissions on it alone.
+
+Only **`./bin/run-tests --scenarios`** shows if the upgrade works.
+
+## After a workstation update
 
 If startup fails, check the [sandbox] and its [allowlist][runtime].
 The sandbox mounts individual runtime files read-only. A missing
@@ -466,6 +503,10 @@ extensions recursively. Keep the names the loader requests.
 Check the [mount rules][mounts] offline, then repeat the opt-in
 scenarios to check the actual runtime.
 
+[upgrade]: #upgrade-routeros-or-the-provider
+[pins]: ../../tests/components/tools/lab/adapters/test_chr_image.py
+[tags]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/switching/vlans.tf
 [report]: ../../documents/knowledge/guides/development/test-runner.md
 [resources]:
   ../../documents/knowledge/guides/development/test-runner.md#check-scenario-resources
@@ -475,15 +516,17 @@ scenarios to check the actual runtime.
 [chr-manifest]:
   ../../tests/scenarios/infrastructure/network/router-os/manifest.json
 [console-suite]:
-  ../../tests/scenarios/infrastructure/network/router-os-console/
-[plan-suite]:
+  ../../tests/scenarios/infrastructure/network/router-os-console/manifest.json
+[apply]:
+  ../../tests/scenarios/infrastructure/network/router-os-open-tofu/test_apply.py
+[apply-suite]:
   ../../tests/scenarios/infrastructure/network/router-os-open-tofu/manifest.json
 [tools]: #prepare-opentofu
 [mise]: ../../.config/mise.toml
 [mise-lock]: ../../.config/mise.lock
 [zip-provider]:
   https://github.com/terraform-routeros/terraform-provider-routeros/releases/tag/v1.99.1
-[plan]: adapters/open_tofu.py
+[tofu]: adapters/open_tofu.py
 [rest]:
   ../../infrastructure/network/sites/home/open-tofu/router-os/README.md#why-rest
 [matches]: models/first_plan.py

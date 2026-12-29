@@ -1,4 +1,4 @@
-"""Plan inside the worker, then again with a wrong certificate."""
+"""Apply the checked plan and require the next plan to be empty."""
 
 import json
 import os
@@ -15,7 +15,9 @@ WORK = "/work"
 ROOT_MODULE = f"{WORK}/open-tofu/router-os"
 TOFU = "/tofu"
 MIRROR = "/mirror"
+FIRST_PLAN = "first.tfplan"
 PLAN_FAILURE = "plan failed"
+CHANGES_EXIT_CODE = 2
 ROUTER_ADDRESS = "10.10.99.1"
 # The provider first asks for the RouterOS version.
 UNKNOWN_AUTHORITY_ERROR = (
@@ -78,7 +80,7 @@ def _write(name, text):
         target.write(text)
 
 
-def plan(hardware, router_password, router_certificate):
+def apply(hardware, router_password, router_certificate):
     _write("api.crt", router_certificate)
     _write("unrelated.crt", UNRELATED_CERTIFICATE)
     _write("lab.auto.tfvars.json", json.dumps({
@@ -108,11 +110,11 @@ def plan(hardware, router_password, router_certificate):
 
     # With -json, OpenTofu writes diagnostics to standard output.
     plan_args = ("plan", "-input=false", "-json")
-    status, _ = _run(env, *plan_args, "-out=first.tfplan")
+    status, _ = _run(env, *plan_args, f"-out={FIRST_PLAN}")
     if status:
         return PLAN_FAILURE
 
-    status, output = _run(env, "show", "-json", "first.tfplan")
+    status, output = _run(env, "show", "-json", FIRST_PLAN)
     if status:
         return PLAN_FAILURE
 
@@ -120,6 +122,7 @@ def plan(hardware, router_password, router_certificate):
     if not first_plan.accepts(changes):
         return "plan differs"
 
+    # Show that the provider really checks the router's certificate.
     unrelated_ca = f"{ROOT_MODULE}/unrelated.crt"
     unrelated_ca_option = f"-var=router_ca_file={unrelated_ca}"
     status, output = _run(env, *plan_args, unrelated_ca_option)
@@ -132,8 +135,18 @@ def plan(hardware, router_password, router_certificate):
         event["@message"] for event in events
         if event["@level"] == "error"
     ]
-    if len(errors) == 1 and errors[0].startswith(
+    if len(errors) != 1 or not errors[0].startswith(
         UNKNOWN_AUTHORITY_ERROR
     ):
-        return None
-    return PLAN_FAILURE
+        return PLAN_FAILURE
+
+    status, _ = _run(env, "apply", "-input=false", FIRST_PLAN)
+    if status:
+        return "apply failed"
+
+    status, _ = _run(env, *plan_args, "-detailed-exitcode")
+    if status == CHANGES_EXIT_CODE:
+        return "changes remain"
+    if status:
+        return PLAN_FAILURE
+    return None

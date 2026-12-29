@@ -12,15 +12,17 @@ from time import monotonic
 
 
 RUN_SECONDS = 10
-CONSOLE_SECONDS = 40
+CONSOLE_SECONDS = 60
 CONSOLE_FAILURES = {
     "authenticated": ("console failed",),
     "identified": ("console failed",),
-    "planned": (
+    "applied": (
         "console failed",
         "plan failed",
         "plan differs",
         "wrong certificate accepted",
+        "apply failed",
+        "changes remain",
     ),
 }
 CONSOLE_GOALS = tuple(CONSOLE_FAILURES)
@@ -133,7 +135,7 @@ def supervise(
                 descriptors = (descriptor,)
 
             mounts = ()
-            if console == "planned":
+            if console == "applied":
                 from tools.lab.adapters import sandbox
 
                 mounts = sandbox.open_plan_mounts(

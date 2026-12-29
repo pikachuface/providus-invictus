@@ -1,20 +1,21 @@
 from unittest import TestCase
 
-from tools.lab.models.chr_interfaces import addresses, identify
+from tools.lab.models.chr_interfaces import ROLES, addresses, identify
 
 
 MARKER = "abcdef0123456789"
-FACTORY_NAMES = {
-    "port_1_wan":                  "ether4",
-    "port_2_access_point":         "ether9",
-    "port_3_personal_workstation": "ether2",
-    "port_4_proxmox_server":       "ether3",
-    "port_5_unused":               "ether6",
-    "port_6_unused":               "ether8",
-    "port_7_unused":               "ether5",
-    "port_8_work_laptop":          "ether1",
-    "sfp_1_unused":                "ether7",
-}
+SHUFFLED_PORTS = (
+    "ether4",
+    "ether9",
+    "ether2",
+    "ether3",
+    "ether6",
+    "ether8",
+    "ether5",
+    "ether1",
+    "ether7",
+)
+FACTORY_NAMES = dict(zip(ROLES, SHUFFLED_PORTS))
 
 
 class AddressTests(TestCase):
@@ -78,8 +79,8 @@ class IdentityTests(TestCase):
 
     def test_only_unmodified_unique_interfaces_from_this_run(self):
         last = self.rows[-1]
-        mac = self.assigned["sfp_1_unused"]
-        duplicate = self.assigned["port_2_access_point"]
+        mac = self.assigned[ROLES[-1]]
+        duplicate = self.assigned[ROLES[1]]
         other = "02:AA:BB:CC:DD:01"
         invalid = {
             "duplicate name": last.replace("ether7", "ether9"),

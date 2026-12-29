@@ -6,7 +6,7 @@ from unittest import TestCase
 from unittest.mock import Mock, mock_open, patch
 
 from tools.lab.adapters import chr_console, open_tofu
-from tools.lab.models.chr_interfaces import addresses
+from tools.lab.models.chr_interfaces import ROLES, addresses
 
 
 GUEST_CERTIFICATE = (
@@ -395,20 +395,21 @@ class ConsoleTests(TestCase):
             dialogue.verify()
         dialogue.guest.stdout.read.assert_not_called()
 
-    def test_planning_follows_observed_port_and_silent_setup(self):
+    def test_apply_follows_observed_port_and_silent_setup(self):
         steps = identification()
         # The test inventory puts the workstation on ether4.
-        factory_names = {
-            "port_1_wan": "ether1",
-            "port_2_access_point": "ether3",
-            "port_3_personal_workstation": "ether4",
-            "port_4_proxmox_server": "ether2",
-            "port_5_unused": "ether6",
-            "port_6_unused": "ether8",
-            "port_7_unused": "ether5",
-            "port_8_work_laptop": "ether7",
-            "sfp_1_unused": "ether9",
-        }
+        shuffled_ports = (
+            "ether1",
+            "ether3",
+            "ether4",
+            "ether2",
+            "ether6",
+            "ether8",
+            "ether5",
+            "ether7",
+            "ether9",
+        )
+        factory_names = dict(zip(ROLES, shuffled_ports))
         bridge = "02:01:23:45:67:F0"
         hardware = {
             "factory_names": factory_names,
@@ -448,24 +449,24 @@ class ConsoleTests(TestCase):
                 chr_console.os, "urandom",
                 side_effect=[router_password, admin_password],
             ),
-            patch.object(open_tofu, "plan") as plan,
+            patch.object(open_tofu, "apply") as apply,
         ):
-            plan.return_value = None
-            event, _ = dialogue.verify("planned")
+            apply.return_value = None
+            event, _ = dialogue.verify("applied")
 
-        self.assertEqual(event, "planned")
+        self.assertEqual(event, "applied")
         self.assertEqual(len(dialogue.steps), 0)
-        self.assertEqual(plan.call_count, 1)
+        self.assertEqual(apply.call_count, 1)
         expected = (hardware, router_password.hex(), pem)
-        self.assertEqual(plan.call_args.args, expected)
+        self.assertEqual(apply.call_args.args, expected)
 
-    def test_only_one_public_certificate_can_reach_the_plan(self):
+    def test_only_one_public_certificate_can_reach_open_tofu(self):
         read = b":put [/file/get api.crt contents]"
         pem = GUEST_CERTIFICATE.encode()
 
         with (
             patch("builtins.open", mock_open(read_data="")),
-            patch.object(open_tofu, "plan") as plan,
+            patch.object(open_tofu, "apply") as apply,
         ):
             for invalid in (
                 b"",
@@ -474,25 +475,25 @@ class ConsoleTests(TestCase):
                 b"extra" + pem,
             ):
                 steps = identification() + [command(read, invalid)]
-                self.assert_refused(steps, "planned")
-            plan.assert_not_called()
+                self.assert_refused(steps, "applied")
+            apply.assert_not_called()
 
-    def test_console_log_spoils_success_but_keeps_a_plan_reason(self):
+    def test_console_log_spoils_success_but_keeps_a_tofu_reason(self):
         read = b":put [/file/get api.crt contents]"
         pem = GUEST_CERTIFICATE.encode()
         steps = identification() + [command(read, pem)]
 
         with (
             patch("builtins.open", mock_open(read_data="")),
-            patch.object(open_tofu, "plan") as plan,
+            patch.object(open_tofu, "apply") as apply,
         ):
             for result, expected in (
                 ("plan failed", "plan failed"),
                 (None, "console failed"),
             ):
-                plan.return_value = result
+                apply.return_value = result
                 dialogue = Dialogue(steps, trailing_read=b"log")
-                event, _ = dialogue.verify("planned")
+                event, _ = dialogue.verify("applied")
                 self.assertEqual(event, expected)
 
     def test_setup_output_refuses_proof_before_planning(self):
@@ -501,7 +502,7 @@ class ConsoleTests(TestCase):
         reply = command(read, pem)
         with (
             patch("builtins.open", mock_open(read_data="setup")),
-            patch.object(open_tofu, "plan", return_value=None),
+            patch.object(open_tofu, "apply") as apply,
         ):
             # An empty output here prints a blank line.
             for output in (b"", b"unexpected"):
@@ -509,4 +510,5 @@ class ConsoleTests(TestCase):
                     command(b"setup", output),
                     reply,
                 ]
-                self.assert_refused(steps, "planned")
+                self.assert_refused(steps, "applied")
+            apply.assert_not_called()

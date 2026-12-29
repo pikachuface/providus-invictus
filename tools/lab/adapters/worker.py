@@ -23,7 +23,7 @@ PORTS = tuple(TAP_PORTS.values())
 WORKSTATION_CIDR = "10.10.90.10/24"
 WORKSTATION_GATEWAY = "10.10.90.1"
 MANAGEMENT_SUBNET = "10.10.99.0/24"
-CONSOLE_GOALS = ("authenticated", "identified", "planned")
+CONSOLE_GOALS = ("authenticated", "identified", "applied")
 NETWORK = "/proc/self/ns/net"
 STANDARD_FDS = {0, 1, 2}
 CHILD_TIMEOUT_SECONDS = 2
@@ -270,7 +270,7 @@ def wire(stack, fault, mode):
     )
     if fault:
         raise ValueError("Fault escaped validation.")
-    if mode == "planned":
+    if mode == "applied":
         networks = dict(zip(TAP_PORTS, endpoints))
         _become_workstation(networks["port_3_personal_workstation"])
     return taps

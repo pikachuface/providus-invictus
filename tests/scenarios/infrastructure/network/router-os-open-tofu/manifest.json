@@ -1,6 +1,6 @@
 {
   "files": {
-    "test_plan.py": {
+    "test_apply.py": {
       "inputs": [
         "tests/scenarios/tools/lab/lifetime.py",
         "tools/lab/execution/lifetime.py",
@@ -49,7 +49,7 @@
       "storage_mib": 8,
       "guest_disk_mib": 128,
       "cases": {
-        "PlanTests.test_first_run": {}
+        "ApplyTests.test_first_run": {}
       }
     }
   }

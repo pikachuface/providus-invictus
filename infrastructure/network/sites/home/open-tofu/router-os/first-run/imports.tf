@@ -1,4 +1,4 @@
-# For the first plan only, the lab copies this beside main.tf.
+# The lab copies this beside main.tf for the whole first run.
 # Import blocks in the root module break the mocked tofu test.
 # Each block adopts one object created by console.rsc.
 

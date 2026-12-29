@@ -1,4 +1,4 @@
-"""Verify the CHR console and open the path for the first plan."""
+"""Verify the CHR console and open the path for OpenTofu."""
 
 import os
 import re
@@ -203,7 +203,7 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
 
     Control pipe EOF cancels the proof. Serial EOF is an error.
     """
-    if goal not in ("authenticated", "identified", "planned"):
+    if goal not in ("authenticated", "identified", "applied"):
         raise ValueError("Invalid CHR console goal.")
     if addresses != chr_interfaces.addresses(marker):
         raise ValueError("Unexpected CHR address assignment.")
@@ -211,19 +211,19 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
     console = _Console(guest, remaining_bytes)
     try:
         _authenticate(console, marker)
-        if goal in ("identified", "planned"):
+        if goal in ("identified", "applied"):
             factory_names = _identify(console, addresses)
-        if goal == "planned":
+        if goal == "applied":
             # Only this goal mounts open_tofu.py.
             from tools.lab.adapters import open_tofu
 
             (
                 hardware, router_password, router_certificate
             ) = _open_path(console, factory_names, addresses)
-            failure = open_tofu.plan(
+            failure = open_tofu.apply(
                 hardware, router_password, router_certificate
             )
-            # Keep the plan's reason. A quiet check could replace it
+            # Keep OpenTofu's reason. A quiet check could replace it
             # with a console failure.
             if failure:
                 return failure, console.remaining_bytes

@@ -77,9 +77,10 @@ with two VLANs. It also enables `www-ssl` on port 443 with a
 one-day certificate, exposing WebFig as well as REST. It creates
 the `opentofu` account without the [`web` right][rights].
 
-The [lab][plan] adds [imports.tf][imports] to its temporary root.
-OpenTofu plans to adopt six objects from the console and
-[create the rest](main.tf). The lab stops before apply.
+The [lab][apply] adds [imports.tf][imports] to its temporary root.
+On disposable CHR, OpenTofu applies the saved plan to adopt six
+objects from the console and [create the rest](main.tf).
+The next plan must show no changes.
 
 Keep imports in [first-run/](first-run/).
 In the root module they break [mocked tests][mocked] with
@@ -174,6 +175,6 @@ that interface.
   ../../../../../../documents/work/items/infrastructure/provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/router-os.md#why-rest
 [imports]: first-run/imports.tf
 [mocked]: #check-the-home-vlans-offline
-[plan]: ../../../../../../tools/lab/README.md#check-the-first-plan
+[apply]: ../../../../../../tools/lab/README.md#apply-the-saved-plan
 [synthetic inputs]: tests/hardware.tftest.hcl
 [adoption]: ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/recovery.md#recover-the-access-point
