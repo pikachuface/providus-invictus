@@ -41,7 +41,7 @@ current shell with the runner.
 | Lab components | `./bin/run-tests tests/components/tools/lab` |
 | All 13 scenarios with [CHR][image] and [OpenTofu][tofu] | `./bin/run-tests --scenarios` |
 | Diskless | `./bin/run-tests --scenarios tests/scenarios/tools/lab` |
-| CHR only | [First boot, console or OpenTofu plan][select] |
+| CHR only | [First boot, console or OpenTofu apply][select] |
 | The runner itself | `./bin/run-tests --self-test` |
 | Simulated results | `./bin/run-tests --mock-test` |
 | Options and exit codes | `./bin/run-tests --help` or `-h` |
@@ -76,8 +76,9 @@ keeps its original setting even if a test fails.
 Put **`--scenarios` first**. A scenario run can start [KVM
 guests][lab] and replace the project report. **Without a directory**
 it selects all four directories. For CHR, [prepare the image][image]
-on the [lab SSD](#guest-disks). For the plan, [prepare OpenTofu][tofu]
-too. Check [resource limits][limits]. The runner downloads nothing.
+on the [lab SSD](#guest-disks). For the apply check, also
+[prepare OpenTofu][tofu]. Check [resource limits][limits].
+The runner downloads nothing.
 
 To narrow the selection, pass one or more directories under
 [`tests/scenarios/`][scenarios]. Overlapping paths run each
@@ -116,8 +117,7 @@ This runs four cases without the diskless suite or OpenTofu.
   tests/scenarios/infrastructure/network/router-os-console
 ```
 
-**OpenTofu plan only** configures CHR by console and [plans][plan]
-over port 3 without applying changes.
+**OpenTofu on CHR** [applies the saved plan][apply] over port 3.
 
 ```sh
 ./bin/run-tests --scenarios \
@@ -236,7 +236,7 @@ Within one `--scenarios` run, the [scheduler] can run up to
 process. Cases in one file run in sequence and share fixtures.
 The lab has four files, one per directory. They cover eight
 [diskless cases][lab-manifest], two [first boots][boot], two
-[console checks][console] and one [OpenTofu plan][plan].
+[console checks][console] and one [OpenTofu apply][apply].
 
 For each file, the scheduler takes the largest RAM, scratch and
 guest disk estimates separately across cases that passed preflight.
@@ -271,7 +271,7 @@ or no waiting file fits even when idle.
 **Ctrl+C** blocks new launches without cancelling an active
 guest. Its check can still finish. The [scheduler] gives running
 workers up to **25 seconds** to clean up before terminating any
-stuck workers. It waits up to **60 seconds** instead if an
+stuck workers. It waits up to **80 seconds** instead if an
 **active case holds a granted guest disk**. A disk request from
 another case in the same file doesn’t extend the wait.
 
@@ -735,7 +735,7 @@ match the command definitions.
 [console]: ../../../../tools/lab/README.md#check-the-chr-console
 [image]: ../../../../tools/lab/README.md#prepare-the-chr-image
 [tofu]: ../../../../tools/lab/README.md#prepare-opentofu
-[plan]: ../../../../tools/lab/README.md#check-the-first-plan
+[apply]: ../../../../tools/lab/README.md#apply-the-saved-plan
 [lab-manifest]: ../../../../tests/scenarios/tools/lab/manifest.json
 [capacity]: ../../../../tools/test-runner/execution/linux_capacity.py
 [mount]: ../../../../tools/test-runner/execution/guest_storage.py

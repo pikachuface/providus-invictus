@@ -1,11 +1,7 @@
 # RouterOS rehearsal
 
-Check the first OpenTofu plan over port 3 on a disposable
-MikroTik Cloud Hosted Router (CHR).
-
-The [lab][check] stops after the plan and certificate check.
-[Later steps](#proposed-pull-requests) need owner approval.
-A virtual console cannot prove RB5009 recovery.
+The [lab][check] rehearses the first OpenTofu apply on disposable
+MikroTik Cloud Hosted Router (CHR) guests. No RB5009 was tested.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -93,7 +89,7 @@ The [lab] gives each endpoint its own Linux
 [network namespace][namespaces] and temporary virtual Ethernet
 link (TAP). First boot uses just the three existing TAPs in
 port order 2, 3, 4. This says nothing about RouterOS factory
-interface names. Only port 3 is in use for the plan. Packet
+interface names. OpenTofu uses only port 3. Packet
 checks on all three ports remain proposals.
 
 | Port | Endpoint | Purpose |
@@ -140,8 +136,7 @@ original inputs.
 
 ## Hand over to OpenTofu
 
-The [first plan][check] shows whether OpenTofu proposes
-changes to the access path.
+OpenTofu takes over the path the console opened.
 
 1. The [worker] logs in and [identifies interfaces][inventory]
    on fresh CHR. It fills in [console.rsc][script] for this run,
@@ -160,6 +155,8 @@ changes to the access path.
    certificate or HTTPS service.
 4. Trusting another certificate for the same address must yield
    just one error, an unknown issuer on the router connection.
+5. Apply the saved first plan to the same guest. Plan again
+   with the same state and inputs. Require no changes.
 
 ### Why these choices?
 
@@ -180,7 +177,7 @@ The coordinator chose this design after the [trial][progress].
   The console leaves the bridge VLAN table to OpenTofu because
   importing static entries requires internal numbers.
 - **WAN.** The console removes the initial DHCP client after
-  checking it. OpenTofu plans a [disabled client][wan].
+  checking it. OpenTofu creates a [disabled client][wan].
 
 ## Why REST?
 
@@ -305,33 +302,31 @@ with the router. No separate `tools/provisioning/` is needed.
 The [lab] owns isolation, guest lifetime and cleanup. Its
 [offline tests][lab-tests] run separately from the [diskless
 scenarios][cases], [first boot][boot], [console cases][console]
-and [first plan][scenario]. The [test runner][runner] requires
+and [apply case][scenario]. The [test runner][runner] requires
 [explicit opt-in][guide] to discover scenarios. Keep CI to
 offline checks with synthetic data. Packet checks would belong
 in `tests/scenarios/infrastructure/network/sites/home/`.
 
 ## Proposed pull requests
 
-Steps [1][progress] and [2][rest] are implemented. Steps 3 and 4
-need separate owner approval.
+Steps [1][progress], [2][rest] and [3][apply] are complete.
+Step 4 needs separate owner approval.
 
 1. **Open the path on port 3.** Plan against disposable CHR
    and reject a wrong certificate.
 2. **[Switch OpenTofu to REST over HTTPS](#why-rest).** Run the
    same check without restarting stalled plans.
-3. **Apply the plan.** Apply exactly the checked plan on the
-   same guest. Plan again with the same state and inputs.
-   Require no changes. Compare static objects from the console
-   with the expected inventory. An empty plan covers only
-   managed objects.
+3. **[Apply exactly the saved plan][check]** and require the next
+   plan to show no changes. We dropped the console comparison
+   because that plan reads every managed object back from CHR.
 4. **Finish an interrupted apply.** Stop OpenTofu during writes.
    Resume on the same guest and repeat the checks in step 3.
    Unrelated resources must survive. Report cleanup failures,
    require complete disposal and verify a fresh start.
    [WI-0004][recovery] covers physical recovery.
 
-[Packet checks](#acceptance-checks) would follow later. Record
-tagged Management traffic on port 4 separately.
+Record [tagged Management on port 4](#tagged-vlan-99-entering-port-4)
+separately during [packet checks](#acceptance-checks).
 
 [open TAP handles]:
   https://www.qemu.org/docs/master/system/invocation.html
@@ -386,6 +381,7 @@ tagged Management traffic on port 4 separately.
 [identity]: #identify-the-interfaces
 [progress]: README.md#open-the-path-on-port-3
 [rest]: README.md#switch-opentofu-to-rest-over-https
+[apply]: README.md#apply-the-saved-plan-on-chr
 [bug]: https://github.com/go-routeros/routeros/issues/33
 [rights]: https://manual.mikrotik.com/docs/cli-reference/user/group/
 [toha]:
@@ -397,7 +393,7 @@ tagged Management traffic on port 4 separately.
 [sandbox]: ../../../../../../tools/lab/adapters/sandbox.py
 [tofu]: ../../../../../../tools/lab/adapters/open_tofu.py
 [matches]: ../../../../../../tools/lab/models/first_plan.py
-[check]: ../../../../../../tools/lab/README.md#check-the-first-plan
+[check]: ../../../../../../tools/lab/README.md#apply-the-saved-plan
 [tools]: ../../../../../../tools/lab/README.md#prepare-opentofu
 [failure]: ../../../../../../tools/lab/README.md#read-a-failure-report
 [first-run]:
@@ -407,6 +403,6 @@ tagged Management traffic on port 4 separately.
 [imports]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/first-run/imports.tf
 [scenario]:
-  ../../../../../../tests/scenarios/infrastructure/network/router-os-open-tofu/test_plan.py
+  ../../../../../../tests/scenarios/infrastructure/network/router-os-open-tofu/test_apply.py
 [manifest]:
   ../../../../../../tests/scenarios/infrastructure/network/router-os-open-tofu/manifest.json

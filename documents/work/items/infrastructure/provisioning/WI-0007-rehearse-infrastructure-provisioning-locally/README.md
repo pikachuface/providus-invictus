@@ -7,12 +7,13 @@ status: in-progress
 Catch provisioning mistakes on the workstation before using the
 same configuration and provisioning steps on real hardware.
 
-**All 13 KVM scenarios passed at `11ca158` without skips.**
-On MikroTik Cloud Hosted Router (CHR), OpenTofu [planned over
-REST][rest] through port 3 and rejected a wrong certificate.
-REST avoids a [provider bug][decision] that can make plans hang
-forever. The committed checks cover no apply, interrupted write,
-reboot, inter-VLAN traffic or RB5009.
+OpenTofu now [applies the saved plan][apply] on a disposable
+MikroTik Cloud Hosted Router (CHR) and checks that the next
+plan proposes no changes. It connects over [REST][rest] because
+the provider can [wait forever][decision] over the binary API.
+A pass shows that RouterOS accepts the code, not that the code
+does what you meant. Recovery from an interrupted apply, reboots,
+other traffic and the RB5009 remain untested.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -25,6 +26,7 @@ reboot, inter-VLAN traffic or RB5009.
   - [Found while testing](#found-while-testing)
   - [Separate failure checks](#separate-failure-checks)
 - [Switch OpenTofu to REST over HTTPS][rest]
+- [Apply the saved plan on CHR][apply]
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
@@ -196,7 +198,7 @@ Apply succeeded and the next plan showed no changes.
 after `9c0250a` passed manifests and components independently.
 
 **KVM.** With [first boot’s isolation](#routeros-first-boot),
-all 13 scenarios took 82.5 seconds. The [new case][check]
+all 13 scenarios took 82.5 seconds. The new case
 alone took 23.5 of 40 seconds.
 
 The [check][matches] records no plan counts. A separate
@@ -279,7 +281,7 @@ manifest and component checks independently.
 The plan still showed exactly 6 unchanged imports and 32 additions.
 
 **Repeated check.** Four guests ran side by side. All 331
-[checks][check] finished without a hang or restart. Each ran
+checks finished without a hang or restart. Each ran
 one full plan and a second plan that rejected the wrong
 certificate. Only the full plans count towards 713.
 
@@ -298,13 +300,53 @@ All other [earlier checks](#separate-failure-checks) behaved as
 before. *Cut off every plan* only tested the restart, so we
 dropped it.
 
+## Apply the saved plan on CHR
+
+On 2026-12-29 the owner approved [apply][handoff] on disposable
+CHR only. The owner asked whether the lab was overbuilt, then
+kept it to catch problems before deployment. The worry was that
+upgrades force test rewrites.
+
+**Maintenance.** At `e7207c1`, a RouterOS version change broke
+21 of 193 offline lab tests and a provider change broke 2.
+Renaming an unused port role broke 7. All three changes now pass.
+Tests read the [versions][updates] from the code. Each new router
+or VLAN file needs one line in the [scenario manifest][manifest].
+A lab test names missing files. Moving Trusted or Management also
+means editing the lab and a few tests that repeat their addresses.
+
+**Results at `c1f9a5a`.** We used clean or disposable copies with
+the [same isolation](#routeros-first-boot). Nothing was skipped.
+Offline, 20 manifests, 305 component tests (195 lab), 378 runner
+self-tests and [37 OpenTofu tests][offline] passed. All 13 scenarios
+passed in 98 seconds. The first plan still showed exactly
+6 unchanged imports and 32 additions.
+
+The [apply check][check] took 29 seconds alone and up to 32
+with four guests side by side. That left too little of the
+40-second limit. We raised it to 60 seconds and the runner’s
+Ctrl+C wait for active disk cases from 60 to 80 seconds.
+
+**Failure checks.** Each used its own disposable copy and confirmed
+disposal. The [earlier checks][rest] behaved as before.
+
+| Change | Result |
+| --- | --- |
+| Duplicate WAN address | First plan passed. `reason=apply failed` |
+| Tag Trusted on port 3 | `reason=deadline`. OpenTofu cut its link. |
+| Account without `write` | `reason=apply failed` |
+| Skip apply | `reason=changes remain` |
+| Kill `tofu` during apply | `reason=apply failed` |
+| Suspend `tofu` during apply | `reason=deadline` |
+| Kill the relay during apply | `reason=launcher lost` |
+| Ctrl+C during apply | Run interrupted. Nothing left behind. |
+
+A wrong change passed too: enabling the WAN DHCP client.
+
 ## Next decision
 
-**Should the lab [apply the checked plan][proposals] on
-disposable CHR?** In a [separate trial][decision], apply over
-REST succeeded and the next plan was empty. Committed checks
-stop before apply. Later steps, including [packet checks][packets],
-need separate approval.
+**Which comes first:** [recovery from an interrupted apply][proposals]
+or [packet checks][packets]? Neither has owner approval.
 
 Keep hardware settings in HCL unless CHR reveals a reason to
 reconsider YAML. Live changes and production tests each need
@@ -343,8 +385,13 @@ guest for tools.
 [worker]: ../../../../../../tools/lab/adapters/worker.py
 [plan]: #open-the-path-on-port-3
 [rest]: #switch-opentofu-to-rest-over-https
+[apply]: #apply-the-saved-plan-on-chr
+[updates]:
+  ../../../../../../tools/lab/README.md#upgrade-routeros-or-the-provider
+[manifest]:
+  ../../../../../../tests/scenarios/infrastructure/network/router-os-open-tofu/manifest.json
 [decision]: router-os.md#why-rest
-[check]: ../../../../../../tools/lab/README.md#check-the-first-plan
+[check]: ../../../../../../tools/lab/README.md#apply-the-saved-plan
 [matches]: ../../../../../../tools/lab/models/first_plan.py
 [first-run]:
   https://github.com/pikachuface/magnum-opus/tree/0c045107492e8f3c4f1ebce1c638ec4482a0ce69/infrastructure/network/sites/home/open-tofu/router-os/first-run
