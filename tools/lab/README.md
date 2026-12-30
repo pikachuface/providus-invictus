@@ -2,7 +2,7 @@
 
 Check virtual cables and cleanup with a diskless VM, or boot
 MikroTik Cloud Hosted Router (CHR) to check login, identify
-interfaces or apply the home configuration to a disposable guest.
+interfaces or apply the home configuration and check traffic.
 
 **Use trusted code only.** The sandbox shares the workstation
 kernel. OpenTofu reads tracked router code and VLAN settings
@@ -20,6 +20,7 @@ networks out.
 - [Read the evidence](#read-the-evidence)
   - [Check the CHR console](#check-the-chr-console)
   - [Apply the saved plan](#apply-the-saved-plan)
+  - [Check traffic](#check-traffic)
   - [Read a failure report](#read-a-failure-report)
 - [Trace cleanup](#trace-cleanup)
 - [Upgrade RouterOS or the provider][upgrade]
@@ -38,8 +39,8 @@ A [lock conflict][locks] stops the new run before it replaces
 the cached report.
 
 - **Offline lab only** — `./bin/run-tests tests/components/tools/lab`
-  runs the [lab component tests][offline] without starting a VM.
-  These tests use substitutes for the sandbox and guest.
+  checks the [access table][access] and runs the other [component
+  tests][offline] with substitutes for the sandbox and guest.
 - **Diskless KVM only** — run the [isolation checks][cases] with
   `./bin/run-tests --scenarios tests/scenarios/tools/lab`.
   You need neither an SSD mount nor a disk image.
@@ -59,8 +60,8 @@ the cached report.
     tests/scenarios/infrastructure/network/router-os-console
   ```
 
-- **OpenTofu on CHR** — prepare the [CHR image][prepare] and
-  [both OpenTofu files][tools] on the dedicated SSD.
+- **Apply and check traffic on CHR** — prepare the [image][prepare]
+  and [both OpenTofu files][tools] on the dedicated SSD.
 
   ```sh
   ./bin/run-tests --scenarios \
@@ -233,16 +234,20 @@ A skip during execution gives `ERROR`. Choosing to skip cases
 during preflight gives `INCOMPLETE`. Both exit with status `1`.
 A blocked step leaves its behaviour unverified.
 
-- **Wiring.** Each of ports 2, 3 and 4 gets one temporary
-  virtual Ethernet link (TAP) in its own network namespace.
+- **Wiring.** Diskless, first boot and console checks connect
+  ports 2, 3 and 4 to temporary virtual Ethernet links (TAPs),
+  each in its own network namespace.
   The [worker] checks TAP ownership and rejects extra links,
   IP addresses and routes in any IPv4 or IPv6 table before
   configuring a link. QEMU normally runs in a fourth namespace
-  with only loopback. For the [apply check](#apply-the-saved-plan),
-  QEMU and OpenTofu share port 3’s namespace. Its only external
-  link leads to the guest.
+  with only loopback.
   An extra link or swapped handles must trigger the matching
   refusal before boot. An unrelated startup error fails the test.
+- **[Apply wiring](#apply-the-saved-plan).** QEMU and OpenTofu
+  share port 3’s namespace. A hub inside QEMU connects port 3
+  to both OpenTofu’s TAP and a socket held by the worker.
+  Ports 1, 2, 4 and 8 connect directly to worker sockets.
+  The worker plays the internet side on port 1.
 - **Diskless boot.** After `verified`, the worker waits for an
   explicit `boot` request before starting QEMU. Firmware runs
   from memory, sends a unique marker and halts. The worker
@@ -292,7 +297,7 @@ provisioning or physical recovery.
 Only [declared router inputs][apply-suite] reach OpenTofu.
 Add new files there or the [offline check][mounts] fails.
 [sandbox.py][sandbox] replaces your device lists with the made-up
-stand-ins in `LAB_DEVICES`.
+stand-ins in [`DEVICES`][access].
 
 The worker logs in, identifies interfaces and runs
 [console.rsc][script] on a fresh CHR guest. [OpenTofu][tofu]
@@ -305,13 +310,47 @@ uses the real provider over [HTTPS][rest] through port 3.
    error must be an unknown issuer on the router connection.
 3. Apply **exactly the saved plan** to the same guest.
 4. [Wait][delay] until no filter rule is marked `invalid`.
-5. Plan again with the original certificate. The worker reports
-   `applied` only if OpenTofu proposes **no changes**.
+5. Plan again with the original certificate. Require **no changes**.
+6. [Check traffic](#check-traffic) on the same guest. Only then
+   can the worker report `applied`.
 
-The [scenario][apply] also requires confirmed disposal. A pass
-doesn’t cover an interrupted apply, a reboot, unmanaged objects,
-an RB5009 or any traffic except OpenTofu’s on port 3.
-Code that RouterOS accepts can still be wrong.
+The [scenario][apply] also requires confirmed disposal.
+
+### Check traffic
+
+[access.py][access] follows the [network plan][policy]. Its
+comments explain what to enter.
+
+The [traffic check][traffic] plays one device per VLAN per port,
+named devices and a host beyond the WAN gateway. Each tries all
+router addresses and peers except those sharing its VLAN and port.
+It tries ping and the TCP and UDP ports in the table and [CHR’s
+rules][login]. For TCP and UDP it also tries one port that neither
+names. For ranges it tries both ends and the first interior port
+absent from the table, if any.
+
+Tagged and untagged pings should get a gateway reply only where
+`PORTS` allows them. For forbidden tags and for untagged traffic
+on tagged-only ports, the lab also pings a peer on another port,
+where there is one.
+
+In **two of up to eight passes**, every allowed connection must
+reach the right device and service and get a reply. The lab checks
+the port, VLAN and source address (the WAN address after NAT).
+Forbidden traffic must neither leave CHR nor get a reply.
+
+Within each VLAN the lab tries individual addresses from rules
+and samples both ends of address ranges and blocks. It can miss
+rules limited to one internet address or part of a source VLAN.
+The table can’t allow port forwards or `internet` as a source.
+
+On CHR, an allowed UDP port passes even when nothing listens.
+The lab counts “port unreachable” as a reply. It can miss a
+forbidden UDP service such as DNS if it ignores the probe.
+
+The [offline firewall test][ipv6] checks IPv6 is off. This IPv4
+check excludes other protocols, MAC WinBox and Telnet, speed,
+unmanaged objects, reboots, interrupted applies and the RB5009.
 
 ### Read a failure report
 
@@ -321,11 +360,14 @@ disposal. Reports contain no console text, run marker or MAC
 addresses. The lab withholds OpenTofu output by design.
 
 - **`disposal='not started'`** means this case launched no guest.
-  Read `error` for the cause. A missing image can give
-  `error="FileNotFoundError: ..."`. If the image is missing
-  or invalid, [check its path and checksum][prepare].
-  Check [both tools][tools] for missing files, write access or
-  a non-executable `tofu` (permissions or a `noexec` mount).
+  If `error` says `wrong or missing`, fix each listed entry in
+  [access.py][access] and recheck offline with
+  `./bin/run-tests tests/components/tools/lab`.
+
+  A missing image can give `error="FileNotFoundError: ..."`.
+  Check [its path and checksum][prepare] and [both tools][tools]
+  for missing files, write access or a non-executable `tofu`
+  (permissions or a `noexec` mount).
 
   For `Unexpected line in a VLAN manifest.` check your edits to
   the [VLAN files][vlans]. The error names no file. Use no quotes,
@@ -362,14 +404,11 @@ addresses. The lab withholds OpenTofu output by design.
       check [`administration-from-trusted`][input] for TCP 443 to
       `10.10.99.1`, then [replies and order][filter].
 
-  - `reason=console failed` means CHR gave an [unexpected
-    reply][replies] during login, identification or setup, or
-    printed something while OpenTofu ran.
-    The report can’t tell you which reply was wrong. For `applied`,
-    check [console.rsc][script] for a mistyped command.
+  - `reason=console failed` means [unexpected output][replies]
+    during login, identification, setup, OpenTofu, reading rules
+    or checking traffic. For `applied`, check [console.rsc][script].
 
-  The worker can report only `console failed` for `authenticated`
-  and `identified`. Only `applied` adds these reasons.
+  Only `applied` can report the following failures.
 
   - `reason=plan failed` covers setup and all three plans. After a
     provider upgrade, check `UNKNOWN_AUTHORITY_ERROR` in
@@ -383,7 +422,7 @@ addresses. The lab withholds OpenTofu output by design.
     4. Match the `opentofu` account to `router_username` in
        [open_tofu.py][tofu]. Check its group has `api` and `rest-api`.
     5. Check that each device named in a rule has a stand-in
-       under its VLAN in [`LAB_DEVICES`][sandbox].
+       under its VLAN in [`DEVICES`][access].
 
   - `reason=plan differs` means the first plan lacks imports or
     additions, or proposes changes, replacements or deletions.
@@ -400,6 +439,27 @@ addresses. The lab withholds OpenTofu output by design.
   - `reason=changes remain` means the plan after apply still wants
     changes. Check the [router code][router] for values RouterOS
     stores or reports differently.
+  - `reason=traffic differs: ` counts one difference per fault
+    for each source and target pair. It lists up to five entries
+    separated by `;` and six services per entry, then `and N more`.
+    `anything` means every service tried.
+
+    - `personal to 10.10.40.11 open (tcp 8123)` means unexpected
+      delivery or reply. Look for that address in the rules.
+    - `blocked` means the lab never saw delivery or never saw a
+      reply. Check the default route for internet traffic and
+      the listening service for TCP to CHR.
+    - `from 10.10.40.204` means the wrong source. Check NAT.
+      A redirect adds the actual destination or service, such as
+      `to 10.10.40.11` or `on udp 30000`.
+    - `router 10.10.99.1` means CHR itself. For `port_… as …`,
+      check `PORTS` and [switching][tags].
+
+    Compare both the [table][access] and [router code][router]
+    with [access.md][policy]. Correct whichever disagrees.
+
+    An incomplete check reports `CHR stopped taking packets`,
+    `fewer than two complete passes` or `more than 12000 connections`.
 - **`disposal='unconfirmed'`** in `Result(...)` can mean CHR
   exited, closed its serial output or exceeded the output limit
   before the [worker saw the stop](#trace-cleanup). It can also
@@ -550,6 +610,12 @@ scenarios to check the actual runtime.
 [rest]:
   ../../infrastructure/network/sites/home/open-tofu/router-os/README.md#why-rest
 [matches]: models/first_plan.py
+[access]: models/access.py
+[traffic]: adapters/traffic.py
+[policy]:
+  ../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/access.md
+[ipv6]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/tests/firewall.tftest.hcl
 [vlans]: ../../infrastructure/network/sites/home/vlans/
 [router]: ../../infrastructure/network/sites/home/open-tofu/router-os/
 [script]:
