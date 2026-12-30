@@ -12,6 +12,3 @@ names:
   home-auto: servers/vm-home-assistant
   octo-print: home-automation/3d-printer
   workstation: trusted/personal-workstation
-
-  # New access points look for their controller under this name.
-  unifi: trusted/personal-workstation

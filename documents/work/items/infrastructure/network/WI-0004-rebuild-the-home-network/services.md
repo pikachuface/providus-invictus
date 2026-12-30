@@ -65,8 +65,12 @@ time. Clients may use outside servers where policy permits.
 Every VLAN, Guests included, can resolve [home names][names] offline.
 DHCP supplies `home.filip-gajdusek.com`. Clients that append it can
 use `proxmox` or `home-auto`. Addresses can stay cached for five
-minutes. New APs look for `unifi`, which points to the workstation.
-[Policy](access.md#route-between-vlans) decides who can connect.
+minutes. [Policy](access.md#route-between-vlans) decides who can
+connect.
+
+The UniFi controller runs on the workstation only while configuring
+the AP. A new AP looks for it as `unifi`. Add that name together
+with the firewall rule it needs.
 
 RouterOS answers only IPv4 and reverse lookups from an A record.
 It would send other queries like IPv6 lookups to the internet.
