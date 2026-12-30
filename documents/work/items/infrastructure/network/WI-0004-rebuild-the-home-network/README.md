@@ -33,6 +33,9 @@ There is no separate recovery port.
 or a [proposal](services.md). The RB5009 plan needs the 3D printer’s
 MAC address. Applying it needs separate owner approval.
 
+The [state backup command](recovery.md#state-backups) is written
+and waits for the Backblaze bucket, which comes next.
+
 On 2026-12-29 the coordinator compared the [RouterOS root][root]
 and [mocked plan][wiring] with the [network design](access.md).
 The review found no gaps in essential switching or routing.

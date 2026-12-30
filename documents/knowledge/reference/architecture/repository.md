@@ -22,7 +22,7 @@ show where future files would go.
 | What do you need? | Start here |
 | --- | --- |
 | Work, knowledge and records | [documents/][docs] |
-| The home network configuration | [infrastructure/][infra] |
+| Infrastructure configuration | [infrastructure/][infra] |
 | Encrypted settings | [secrets/][secrets] |
 | Command launchers | [bin/][bin] |
 | Shared utilities | [tools/][utilities] |
@@ -108,6 +108,7 @@ From the repository root, use the launchers in [`bin/`][bin].
 
 | Launcher | Guide |
 | --- | --- |
+| `./bin/backup` | [Back up and restore `.local/state/`][backup] |
 | `./bin/run-tests` | [Run local tests][guide] |
 | `./bin/trace` | [Trace a reviewed change][trace] |
 
@@ -125,7 +126,7 @@ the same [runner][runner]. See [Run local tests][guide] for
 directory selection and report locations.
 
 - [Component tests][components] mirror the code they check.
-  The default run covers Trace and the lab.
+  The default run covers backup, Trace and the lab.
 - [Runner self-tests][self] follow the same layout. Run them
   separately with `--self-test` so you can check the runner
   even when a component fails to import.
@@ -138,6 +139,7 @@ with the router configuration and run separately.
 
 [docs]: ../../../README.md
 [infra]: ../../../../infrastructure/
+[backup]: ../../../../infrastructure/backup/README.md
 [secrets]: ../../../../secrets/
 [tools]: ../../../../.config/mise.toml
 [profile]: ../../../../.config/arcanum.toml
