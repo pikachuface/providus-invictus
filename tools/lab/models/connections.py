@@ -3,6 +3,7 @@
 import re
 from collections import namedtuple
 from itertools import chain, product
+from socket import inet_aton
 
 from . import access, chr_interfaces
 
@@ -21,7 +22,11 @@ Device = namedtuple(
     "Device", "name vlan address port tag router_mac",
     defaults=(None, None, None),
 )
-Check = namedtuple("Check", "source target service allowed pair")
+Vlan = namedtuple("Vlan", "tag gateway dhcp_range")
+Check = namedtuple(
+    "Check", "source target service allowed pair offer_range",
+    defaults=(None,),
+)
 # MAC requests and replies both go to the IP broadcast address.
 ROUTER_BY_MAC = Device("router by MAC address", None,
                        "255.255.255.255")
@@ -71,8 +76,10 @@ def validate(vlans):
     report("MAC_WINBOX_VLAN: unknown VLAN",
            {access.MAC_WINBOX_VLAN} - vlans)
     report("DEVICES: unknown VLAN", access.DEVICES.keys() - vlans)
-    for devices in access.DEVICES.values():
+    for vlan, devices in access.DEVICES.items():
         available = set(range(2, 255)) - set(PORT_HOSTS)
+        if vlan == "trusted":
+            available.remove(10)  # The lab workstation.
         for name, number in checked("DEVICES", devices, dict).items():
             valid = type(name) is str and DEVICE_NAME.fullmatch(name)
             if not valid:
@@ -107,11 +114,18 @@ def validate(vlans):
 
 
 def vlan_settings(text):
-    fields = dict(
-        line.split(": ", 1) for line in text.splitlines()
-        if line.startswith(("gateway: ", "vlan_id: "))
-    )
-    return int(fields["vlan_id"]), fields["gateway"]
+    field = r"^ *(vlan_id|gateway|start|end): (\S+)$"
+    fields = dict(re.findall(field, text, re.M))
+    pool = None
+    if "start" in fields:
+        pool = fields["start"], fields["end"]
+    return Vlan(int(fields["vlan_id"]), fields["gateway"], pool)
+
+
+# Ignore the tag so sandbox.py can reserve the DHCP client MAC
+# before the lab picks a port.
+def client_mac(address):
+    return b"\x06\x02" + inet_aton(address)
 
 
 def host_address(gateway, number):
@@ -185,7 +199,7 @@ def _devices(vlans, ports, bridge_mac, wan_mac):
                 untagged, untagged, INTERNET_HOST, port, None, wan_mac
             ))
         host = PORT_HOSTS[int(port.split("_")[1]) - 1]
-        for vlan, (vlan_id, gateway) in vlans.items():
+        for vlan, (vlan_id, gateway, _) in vlans.items():
             ip = host_address(gateway, host)
             for tag in (None, vlan_id):
                 if tag and vlan == untagged:
@@ -201,7 +215,7 @@ def _devices(vlans, ports, bridge_mac, wan_mac):
 def attempts(vlans, ports, devices, allowed, bridge_mac, wan_mac,
              ranges=(), addresses=()):
     members, visitors = _devices(vlans, ports, bridge_mac, wan_mac)
-    router_addresses = {v: ip for v, (_, ip) in vlans.items()}
+    router_addresses = {name: v.gateway for name, v in vlans.items()}
     router_addresses["internet"] = WAN_ADDRESS
     routers = {
         vlan: Device(f"router {ip}", vlan, ip)
@@ -216,7 +230,9 @@ def attempts(vlans, ports, devices, allowed, bridge_mac, wan_mac,
         if d.tag is None and "untagged" in ports[d.port]:
             # The switch admits this frame to the untagged VLAN
             # and may flood it to other ports in that VLAN.
+            # Its server may rightly answer an address request.
             continue
+        yield Check(d, gateway, "address", False, pair + "gateway")
         for peer in members[d.vlan]:
             if peer.port != d.port:
                 yield Check(d, peer, "ping", False, pair + peer.port)
@@ -226,7 +242,7 @@ def attempts(vlans, ports, devices, allowed, bridge_mac, wan_mac,
     hosts = [d for group in members.values() for d in group]
     unplayed = set(addresses) - set(router_addresses.values())
     unplayed.difference_update(d.address for d in hosts)
-    for vlan, (_, gateway) in vlans.items():
+    for vlan, (_, gateway, _) in vlans.items():
         neighbour = members[vlan][0]
         known = {
             host_address(gateway, n): name
@@ -260,6 +276,15 @@ def attempts(vlans, ports, devices, allowed, bridge_mac, wan_mac,
                 permitted = trusted and service == "WinBox"
                 yield Check(source, target, service, permitted, pair)
             continue
+        # A reserved device must get its own address, others one
+        # from the range. Without either, expect silence.
+        if target is routers[source.vlan]:
+            vlan = vlans.get(source.vlan)
+            offer_range = vlan.dhcp_range if vlan else None
+            if source.name in devices.get(source.vlan, {}):
+                offer_range = source.address, source.address
+            yield Check(source, target, "address", bool(offer_range),
+                        pair, offer_range)
         grants = _permissions(source, target, allowed, services)
         for service in services:
             permitted = service in grants
@@ -291,7 +316,8 @@ def differences(checks, violations, pending):
         groups.setdefault(key, set()).add(check.service)
 
     services = {c.service for c in checks
-                if c.target is not ROUTER_BY_MAC}
+                if c.target is not ROUTER_BY_MAC
+                and c.service != "address"}
     lines = []
     examples = list(groups.items())[:DIFFERENCE_LIMIT]
     for (pair, fault), affected in examples:
