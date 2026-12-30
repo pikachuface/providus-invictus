@@ -232,3 +232,34 @@ run "routing" {
     error_message = "Each VLAN interface needs its own .1/24 address."
   }
 }
+
+run "mac_access" {
+  command = plan
+  module { source = "./system" }
+  variables { trusted_interface = "vlan-recovery" }
+
+  assert {
+    condition = (
+      routeros_interface_list_member.vlan.list ==
+      routeros_interface_list.trusted.name &&
+      routeros_interface_list_member.vlan.interface ==
+      var.trusted_interface
+    )
+    error_message = "The list needs the supplied interface."
+  }
+
+  assert {
+    condition = (
+      routeros_tool_mac_server_winbox.trusted.allowed_interface_list
+      == routeros_interface_list.trusted.name &&
+      routeros_tool_mac_server.off.allowed_interface_list == "none" &&
+      !routeros_tool_mac_server_ping.off.enabled &&
+      routeros_ip_neighbor_discovery_settings.trusted
+      .discover_interface_list ==
+      routeros_interface_list.trusted.name &&
+      toset(routeros_ip_neighbor_discovery_settings.trusted.protocol)
+      == toset(["mndp"])
+    )
+    error_message = "Allow only MAC WinBox and MNDP on Trusted."
+  }
+}

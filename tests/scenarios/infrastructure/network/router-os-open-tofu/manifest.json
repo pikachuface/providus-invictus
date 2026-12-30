@@ -44,6 +44,8 @@
         "infrastructure/network/sites/home/open-tofu/router-os/switching/variables.tf",
         "infrastructure/network/sites/home/open-tofu/router-os/switching/versions.tf",
         "infrastructure/network/sites/home/open-tofu/router-os/switching/vlans.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/system/mac-access.tf",
+        "infrastructure/network/sites/home/open-tofu/router-os/system/variables.tf",
         "infrastructure/network/sites/home/open-tofu/router-os/system/versions.tf",
         "infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl",
         "infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc",
