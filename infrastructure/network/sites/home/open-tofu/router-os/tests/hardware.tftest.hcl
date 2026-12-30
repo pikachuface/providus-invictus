@@ -35,6 +35,9 @@ variables {
 run "alternate_home" {
   command = plan
 
+  # The provider rejects reservations with placeholder MACs.
+  override_module { target = module.services }
+
   assert {
     condition = (
       module.switching.bridge_name == "switch-bridge" &&

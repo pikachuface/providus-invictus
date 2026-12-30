@@ -15,6 +15,9 @@ variables {
 run "home" {
   command = plan
 
+  # The provider rejects reservations with placeholder MACs.
+  override_module { target = module.services }
+
   variables {
     router_address  = "192.0.2.1"
     router_ca_file  = "unused.pem"
@@ -261,5 +264,72 @@ run "mac_access" {
       == toset(["mndp"])
     )
     error_message = "Allow only MAC WinBox and MNDP on Trusted."
+  }
+}
+
+run "dhcp" {
+  command = plan
+  module { source = "./services" }
+
+  variables {
+    vlans = {
+      for name, id in { open = 1, closed = 2 } : name => {
+        interface            = "vlan-${name}"
+        subnet               = "10.0.${id}.0/24"
+        gateway              = "10.0.${id}.1"
+        dhcp_range = name == "open" ? {
+          start = "10.0.1.100"
+          end   = "10.0.1.199"
+        } : null
+        devices = {
+          host = {
+            ip_address         = "10.0.${id}.8"
+            address_assignment = "static"
+          }
+          printer = {
+            ip_address         = "10.0.${id}.9"
+            mac_address        = "02:00:00:00:00:0${id}"
+            address_assignment = "dhcp"
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = {
+      for pool in routeros_ip_pool.dynamic : pool.name => pool.ranges
+    } == { dhcp-open = tolist(["10.0.1.100-10.0.1.199"]) }
+    error_message = "Each dynamic VLAN needs exactly its own range."
+  }
+
+  assert {
+    condition = {
+      for server in routeros_ip_dhcp_server.vlan :
+      server.interface => server.address_pool if !server.disabled
+    } == { vlan-open = "dhcp-open", vlan-closed = "static-only" }
+    error_message = "Give a pool only to VLANs with a range."
+  }
+
+  assert {
+    condition = {
+      for net in routeros_ip_dhcp_server_network.vlan :
+      net.address => net.gateway
+      if net.dns_server == tolist([net.gateway]) &&
+      net.ntp_server == tolist([net.gateway])
+    } == { for v in var.vlans : v.subnet => v.gateway }
+    error_message = "Offer each gateway as router, DNS and NTP."
+  }
+
+  assert {
+    condition = [
+      for lease in routeros_ip_dhcp_server_lease.reserved : [
+        lease.server, lease.address, lease.mac_address, lease.comment,
+      ] if !lease.disabled
+      ] == [
+      ["closed", "10.0.2.9", "02:00:00:00:00:02", "printer"],
+      ["open", "10.0.1.9", "02:00:00:00:00:01", "printer"],
+    ]
+    error_message = "Bind each reservation to its VLAN and device."
   }
 }
