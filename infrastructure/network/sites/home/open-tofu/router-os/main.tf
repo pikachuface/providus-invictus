@@ -31,3 +31,8 @@ module "firewall" {
 
   wan_interface_name = module.switching.wan_interface_name
 }
+
+module "system" {
+  source            = "./system"
+  trusted_interface = module.routing.vlan_interface_names["trusted"]
+}

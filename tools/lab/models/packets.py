@@ -9,6 +9,7 @@ from socket import inet_aton, inet_ntoa
 from struct import pack, unpack, unpack_from
 
 from .connections import INTERNET_HOST, WAN_GATEWAY, delivery_error
+from .connections import ROUTER_BY_MAC
 
 
 VLAN, IPV4, ARP = 0x8100, 0x0800, 0x0806
@@ -22,6 +23,13 @@ IP_HEADER = 20
 TCP_HEADER = 20
 TTL = 64
 WINDOW = 1024
+MAC_SERVER_PORT = 20561
+# Packet type (session start or ping) and client identifier.
+MAC_REQUESTS = {
+    "WinBox": (0, 0x0F90),
+    "Telnet": (0, 0x0015),
+    "ping":   (4, 0),
+}
 ARP_REQUEST = pack("!HHBBH", 1, IPV4, 6, 4, 1)
 
 
@@ -64,13 +72,37 @@ def _ipv4(addresses, protocol, identity, reply=False):
         pseudo = addresses + pack("!HH", TCP, TCP_HEADER)
         body = header + _checksum(pseudo + header) + bytes(2)
 
+    return _ip_packet(addresses, protocol, body)
+
+
+def _ip_packet(addresses, protocol, body):
     length = IP_HEADER + len(body)
     head = pack("!BxH4xBB", IPV4_NO_OPTIONS, length, TTL, protocol)
     return head + _checksum(head + addresses) + addresses + body
 
 
+def _mac_request(number, device, service):
+    kind, client = MAC_REQUESTS[service]
+    # Version 1, packet type, MACs, session, client, 10 padding bytes.
+    payload = pack(
+        "!BB6s6sHH10x", 1, kind, _mac(device), device.router_mac,
+        number, client,
+    )
+    addresses = bytes(4) + inet_aton(ROUTER_BY_MAC.address)
+    length = 8 + len(payload)
+    ports = pack("!HHH", FIRST_PORT + number, MAC_SERVER_PORT, length)
+    # CHR ignores a MAC ping without a UDP checksum. Zero means none.
+    pseudo = addresses + pack("!HH", UDP, length)
+    checksum = _checksum(pseudo + ports + payload)
+    checksum = b"\xff\xff" if checksum == bytes(2) else checksum
+    packet = _ip_packet(addresses, UDP, ports + checksum + payload)
+    return _frame(device, device.router_mac, IPV4, packet)
+
+
 def request(number, check):
     source, target = check.source, check.target
+    if target is ROUTER_BY_MAC:
+        return _mac_request(number, source, check.service)
     destination = source.router_mac
     if target.port and source.vlan == target.vlan:
         destination = _mac(target)
@@ -131,6 +163,20 @@ class Network:
             reply = packet[:7] + b"\x02" + _mac(device) + asked_ip
             return _frame(device, sender, ARP, reply + asker)
 
+    def _record_mac_reply(self, ports, sender, arrival):
+        # Sessions swap ports. Ping keeps them. Both sums match.
+        number = sum(ports) - MAC_SERVER_PORT - FIRST_PORT
+        if number not in range(len(self.checks)):
+            return
+        check = self.checks[number]
+        source = check.source
+        if sender != source.router_mac:
+            return  # A copy of our request flooded to another port.
+        if not check.allowed:
+            self.violations[number] = "open"
+        elif arrival == (source.port, source.tag, _mac(source)):
+            self.pending.discard((number, "reply"))
+
     def _answer_ipv4(self, port, tag, sender, destination, packet):
         version, length, protocol, source_ip, target_ip = unpack_from(
             "!BxH5xB2x4s4s", packet
@@ -139,6 +185,11 @@ class Network:
         if len(body) < 8 or version != IPV4_NO_OPTIONS:
             return
         src, dst = inet_ntoa(source_ip), inet_ntoa(target_ip)
+        if protocol == UDP and dst == ROUTER_BY_MAC.address:
+            ports = unpack_from("!HH", body)
+            if MAC_SERVER_PORT in ports:
+                arrival = port, tag, destination
+                return self._record_mac_reply(ports, sender, arrival)
         if protocol == ICMP and body[:2] == PORT_UNREACHABLE:
             # Port unreachable quotes the IP header and UDP ports.
             quoted = body[8:]

@@ -41,6 +41,11 @@ DEVICES = {
     "servers": {"vm-home-assistant": 254},
 }
 
+# The only VLAN that may use WinBox by MAC address, to recover
+# from a firewall mistake. Nobody may use Telnet or ping that way.
+# The router's choice is trusted_interface in router-os/main.tf.
+MAC_WINBOX_VLAN = "trusted"
+
 # Source on the left, destinations inside. A named device also has
 # its VLAN's rights. "router" means the Management gateway.
 # "internet" can't be a source, so there are no port forwards yet.

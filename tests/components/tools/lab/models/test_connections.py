@@ -1,3 +1,4 @@
+from itertools import product
 from struct import pack
 from unittest import TestCase
 from unittest.mock import patch
@@ -15,6 +16,7 @@ PORTS = {
 
 
 class ConnectionTests(TestCase):
+    @patch.object(access, "MAC_WINBOX_VLAN", "blue")
     def setUp(self):
         allowed = {
             "blue": {"internet": ["tcp 80", "tcp 81", "udp 53"]},
@@ -26,6 +28,52 @@ class ConnectionTests(TestCase):
             allowed, bytes(6), bytes(6), ranges,
             {"10.0.7.1", "10.0.7.4", "10.0.7.5", "10.0.8.5"},
         ))
+
+    def test_mac_access_for_every_device(self):
+        mac = [c for c in self.checks
+               if c.target.name == "router by MAC address"]
+        devices = ["blue", "lamp", "10.0.7.5", "internet"]
+        requests = {
+            "WinBox": (0, 0x0F90),
+            "Telnet": (0, 0x0015),
+            "ping":   (4, 0),
+        }
+        probes = [(c.source.name, c.service) for c in mac]
+        self.assertCountEqual(probes, product(devices, requests))
+        pairs = [(c.source.name, c.service) for c in mac if c.allowed]
+        expected = [("blue", "WinBox"), ("lamp", "WinBox"),
+                    ("10.0.7.5", "WinBox")]
+        self.assertCountEqual(pairs, expected)
+
+        network = packets.Network(mac)
+        for i, check in enumerate(mac):
+            frame = packets.request(i, check)
+            head, udp = frame[:-36], frame[-36:]  # 8 + 28 bytes.
+            kind, client = requests[check.service]
+            self.assertEqual(udp[2:4], pack("!H", 20561))
+            self.assertEqual(udp[8:26], pack(
+                "!BB6s6sHH", 1, kind, frame[6:12],
+                check.source.router_mac, i, client,
+            ))
+            if check.service == "ping":
+                self.assertNotEqual(udp[6:8], bytes(2))
+            network.receive("elsewhere", frame)
+            self.assertNotIn(i, network.violations)
+
+            reply = head[6:12] + head[:6] + head[12:]
+            if check.service != "ping":
+                udp = udp[2:4] + udp[:2] + udp[4:]
+            network.receive("elsewhere", reply + udp)
+            if check.allowed:
+                self.assertIn((i, "reply"), network.pending)
+                network.receive(check.source.port, reply + udp)
+            else:
+                self.assertEqual(network.violations[i], "open")
+
+        self.assertFalse(network.pending)
+        text = differences(mac, network.violations, network.pending)
+        pair = "internet to router by MAC address"
+        self.assertIn(f"{pair} open (Telnet, WinBox, ping)", text)
 
     def test_rule_addresses_and_ranges_grant_nothing(self):
         clients = {}
@@ -137,7 +185,7 @@ class ConnectionTests(TestCase):
         with (
             patch.object(chr_interfaces, "ROLES", (*PORTS, "lost")),
             patch.multiple(access, PORTS=ports, DEVICES=devices,
-                           ALLOWED=allowed),
+                           ALLOWED=allowed, MAC_WINBOX_VLAN="pink"),
             self.assertRaises(ValueError) as error,
         ):
             connections.validate({"blue", "red"} | reserved)
@@ -148,6 +196,7 @@ class ConnectionTests(TestCase):
             "access.py: wrong or missing",
             "PORTS lacks 'lost'",
             "PORTS lacks 'red'",
+            "MAC_WINBOX_VLAN: unknown VLAN 'pink'",
             "no input file vlans/pink.yaml",
             "DEVICES: invalid name 'Bad'",
             "x" * 41,

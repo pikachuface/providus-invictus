@@ -56,9 +56,11 @@ NAT_RULES = _query(b"nat")
 
 # RouterOS marks new rules invalid until they take effect.
 # An earlier plan can pass even if the rules lock OpenTofu out.
+# Interface list changes can take 1.1 seconds and show no flag.
+# Without the delay the traffic check can miss a listed VLAN.
 WAIT_FOR_RULES = (
     b":while ([:len [/ip/firewall/filter/find invalid]]>0) "
-    b"do={:delay 100ms}"
+    b"do={:delay 100ms}; :delay 2s"
 )
 
 

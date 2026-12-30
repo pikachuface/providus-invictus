@@ -309,7 +309,8 @@ uses the real provider over [HTTPS][rest] through port 3.
 2. Trust a different certificate for the same address. The only
    error must be an unknown issuer on the router connection.
 3. Apply **exactly the saved plan** to the same guest.
-4. [Wait][delay] until no filter rule is marked `invalid`.
+4. [Wait][delay] until no filter rule is marked `invalid`, then two
+   more seconds for changed interface lists.
 5. Plan again with the original certificate. Require **no changes**.
 6. [Check traffic](#check-traffic) on the same guest. Only then
    can the worker report `applied`.
@@ -324,10 +325,16 @@ comments explain what to enter.
 The [traffic check][traffic] plays one device per VLAN per port,
 named devices and a host beyond the WAN gateway. Each tries all
 router addresses and peers except those sharing its VLAN and port.
-It tries ping and the TCP and UDP ports in the table and [CHR’s
-rules][login]. For TCP and UDP it also tries one port that neither
-names. For ranges it tries both ends and the first interior port
-absent from the table, if any.
+
+Each tries WinBox, Telnet and ping by MAC address. The lab checks
+only for a reply to the first packet. It never logs in. Only
+WinBox from `MAC_WINBOX_VLAN` (Trusted) should get a reply.
+An unknown VLAN name stops the lab before boot.
+
+For IP the lab tries ping and the TCP and UDP ports in the table
+and [CHR’s rules][login], plus one unlisted port per protocol.
+For ranges it tries both ends and the first interior port absent
+from the table, if any.
 
 Tagged and untagged pings should get a gateway reply only where
 `PORTS` allows them. For forbidden tags and for untagged traffic
@@ -335,8 +342,8 @@ on tagged-only ports, the lab also pings a peer on another port,
 where there is one.
 
 In **two of up to eight passes**, every allowed connection must
-reach the right device and service and get a reply. The lab checks
-the port, VLAN and source address (the WAN address after NAT).
+reach the right device and service and get a reply. For IP the lab
+checks port, VLAN and source address (the WAN address after NAT).
 Forbidden traffic must neither leave CHR nor get a reply.
 
 Within each VLAN the lab tries individual addresses from rules
@@ -348,8 +355,8 @@ On CHR, an allowed UDP port passes even when nothing listens.
 The lab counts “port unreachable” as a reply. It can miss a
 forbidden UDP service such as DNS if it ignores the probe.
 
-The [offline firewall test][ipv6] checks IPv6 is off. This IPv4
-check excludes other protocols, MAC WinBox and Telnet, speed,
+The [offline firewall test][ipv6] checks IPv6 is off. The traffic
+check skips neighbour announcements, other protocols, speed,
 unmanaged objects, reboots, interrupted applies and the RB5009.
 
 ### Read a failure report
@@ -454,6 +461,10 @@ addresses. The lab withholds OpenTofu output by design.
       `to 10.10.40.11` or `on udp 30000`.
     - `router 10.10.99.1` means CHR itself. For `port_… as …`,
       check `PORTS` and [switching][tags].
+    - `guests to router by MAC address open (Telnet, WinBox, ping)`
+      means all three MAC services answered Guests.
+    - `trusted to router by MAC address blocked (WinBox)` means
+      Trusted got no MAC WinBox reply.
 
     Compare both the [table][access] and [router code][router]
     with [access.md][policy]. Correct whichever disagrees.

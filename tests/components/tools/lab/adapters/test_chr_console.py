@@ -446,7 +446,7 @@ class ConsoleTests(TestCase):
 
         wait = (
             b":while ([:len [/ip/firewall/filter/find invalid]]>0) "
-            b"do={:delay 100ms}"
+            b"do={:delay 100ms}; :delay 2s"
         )
         steps.append((wait + b"\r", wait + b"\r\n\r" + SHELL_PROMPT))
         steps.append(command(
