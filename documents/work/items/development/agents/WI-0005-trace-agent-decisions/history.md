@@ -82,15 +82,15 @@ The [human trial][trial] starts when an unfamiliar reader opens
 the report. It was still pending at this stage.
 
 [trial]: README.md#run-the-human-trial
-[subject]: https://github.com/pikachuface/magnum-opus/pull/29
+[subject]: https://github.com/pikachuface/magnum-opus-archive/pull/29
 [plan]:
-  https://github.com/pikachuface/magnum-opus/blob/4da5c2943e18aefb03d3debbec5f2d039552e57c/docs/tracker/work-items/development/agents/WI-0005-trace-agent-decisions/README.md#agreed-scope
-[initial]: https://github.com/pikachuface/magnum-opus/pull/30
+  https://github.com/pikachuface/magnum-opus-archive/blob/4da5c2943e18aefb03d3debbec5f2d039552e57c/docs/tracker/work-items/development/agents/WI-0005-trace-agent-decisions/README.md#agreed-scope
+[initial]: https://github.com/pikachuface/magnum-opus-archive/pull/30
 [initial-checks]:
-  https://github.com/pikachuface/magnum-opus/blob/c809b44e22a22dd5725371bcfe45e8f386770119/docs/tracker/work-items/development/agents/WI-0005-trace-agent-decisions/README.md#pr-1--trace-the-vlan-fixture
-[activity]: https://github.com/pikachuface/magnum-opus/pull/31
-[recovery]: https://github.com/pikachuface/magnum-opus/pull/33
+  https://github.com/pikachuface/magnum-opus-archive/blob/c809b44e22a22dd5725371bcfe45e8f386770119/docs/tracker/work-items/development/agents/WI-0005-trace-agent-decisions/README.md#pr-1--trace-the-vlan-fixture
+[activity]: https://github.com/pikachuface/magnum-opus-archive/pull/31
+[recovery]: https://github.com/pikachuface/magnum-opus-archive/pull/33
 [merge]:
-  https://github.com/pikachuface/magnum-opus/commit/c9d6dff36a761edc88562d509762c153e89eb530
+  https://github.com/pikachuface/magnum-opus-archive/commit/c9d6dff36a761edc88562d509762c153e89eb530
 [activity-checks]:
-  https://github.com/pikachuface/magnum-opus/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/docs/tracker/work-items/development/agents/WI-0005-trace-agent-decisions/README.md#pr-2--complete-the-trial
+  https://github.com/pikachuface/magnum-opus-archive/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/docs/tracker/work-items/development/agents/WI-0005-trace-agent-decisions/README.md#pr-2--complete-the-trial

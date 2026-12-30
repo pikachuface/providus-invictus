@@ -1,7 +1,3 @@
----
-audience: [coordinator, architect, developer, reviewer]
----
-
 # Python repository tools
 
 Learn one tool’s layout and you can find the code and tests

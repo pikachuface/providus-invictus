@@ -409,7 +409,7 @@ Docker images locally for tasks like this and hasn’t decided
 whether to use the workstation directly or a dedicated KVM
 guest for tools.
 
-[first-boot]: https://github.com/pikachuface/magnum-opus/pull/57
+[first-boot]: https://github.com/pikachuface/magnum-opus-archive/pull/57
 [console]: #console-login-and-interface-identification
 [identity]: router-os.md#identify-the-interfaces
 [lost]: https://github.com/go-routeros/routeros/issues/33
@@ -426,7 +426,7 @@ guest for tools.
 [check]: ../../../../../../tools/lab/README.md#apply-the-saved-plan
 [matches]: ../../../../../../tools/lab/models/first_plan.py
 [first-run]:
-  https://github.com/pikachuface/magnum-opus/tree/0c045107492e8f3c4f1ebce1c638ec4482a0ce69/infrastructure/network/sites/home/open-tofu/router-os/first-run
+  https://github.com/pikachuface/magnum-opus-archive/tree/0c045107492e8f3c4f1ebce1c638ec4482a0ce69/infrastructure/network/sites/home/open-tofu/router-os/first-run
 [offline]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
 [proposals]: router-os.md#proposed-pull-requests
@@ -434,7 +434,7 @@ guest for tools.
   ../../../../../../tools/lab/README.md#check-the-chr-console
 [boot]: router-os.md#first-boot-only
 [image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
-[disks]: https://github.com/pikachuface/magnum-opus/pull/56
+[disks]: https://github.com/pikachuface/magnum-opus-archive/pull/56
 [storage]:
 ../../../../../knowledge/guides/development/test-runner.md#guest-disks
 [pending]:
@@ -445,9 +445,9 @@ guest for tools.
 [offline lab tests]: ../../../../../../tests/components/tools/lab/
 [vm]: ../../../../../../tests/scenarios/tools/lab/test_isolation.py
 [lab]: ../../../../../../tools/lab/README.md
-[isolation]: https://github.com/pikachuface/magnum-opus/pull/47
-[proposal]: https://github.com/pikachuface/magnum-opus/pull/45
-[hardware]: https://github.com/pikachuface/magnum-opus/pull/46
+[isolation]: https://github.com/pikachuface/magnum-opus-archive/pull/47
+[proposal]: https://github.com/pikachuface/magnum-opus-archive/pull/45
+[hardware]: https://github.com/pikachuface/magnum-opus-archive/pull/46
 [design]: router-os.md#why-check-traffic-this-way
 [traffic]: ../../../../../../tools/lab/README.md#check-traffic
 [system]:

@@ -200,17 +200,17 @@ nothing about that assertion.
 
 [lab]: ../../../../../../tools/lab/README.md
 [base]:
-  https://github.com/pikachuface/magnum-opus/tree/2d1b5413a9fa5c15dd441205574ab5b9be0f32fa
+  https://github.com/pikachuface/magnum-opus-archive/tree/2d1b5413a9fa5c15dd441205574ab5b9be0f32fa
 [migration]:
-  https://github.com/pikachuface/magnum-opus/commit/89d501fc5a2e3d6cb5c69d47bffc32a2d4a7d543
-[isolation]: https://github.com/pikachuface/magnum-opus/pull/47
-[move]: https://github.com/pikachuface/magnum-opus/pull/48
-[manifests]: https://github.com/pikachuface/magnum-opus/pull/49
-[directories]: https://github.com/pikachuface/magnum-opus/pull/50
-[ownership]: https://github.com/pikachuface/magnum-opus/pull/51
-[hashes]: https://github.com/pikachuface/magnum-opus/pull/52
-[archives]: https://github.com/pikachuface/magnum-opus/pull/53
-[preflight]: https://github.com/pikachuface/magnum-opus/pull/54
+  https://github.com/pikachuface/magnum-opus-archive/commit/89d501fc5a2e3d6cb5c69d47bffc32a2d4a7d543
+[isolation]: https://github.com/pikachuface/magnum-opus-archive/pull/47
+[move]: https://github.com/pikachuface/magnum-opus-archive/pull/48
+[manifests]: https://github.com/pikachuface/magnum-opus-archive/pull/49
+[directories]: https://github.com/pikachuface/magnum-opus-archive/pull/50
+[ownership]: https://github.com/pikachuface/magnum-opus-archive/pull/51
+[hashes]: https://github.com/pikachuface/magnum-opus-archive/pull/52
+[archives]: https://github.com/pikachuface/magnum-opus-archive/pull/53
+[preflight]: https://github.com/pikachuface/magnum-opus-archive/pull/54
 [guide]: ../../../../../knowledge/guides/development/test-runner.md
 [scheduling]:
   ../../../../../knowledge/guides/development/test-runner.md#which-scenarios-can-overlap

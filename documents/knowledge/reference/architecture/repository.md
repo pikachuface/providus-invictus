@@ -1,7 +1,3 @@
----
-audience: [architect, librarian, reviewer]
----
-
 # Repository layout
 
 Find the files you can change today and see where future work fits.
@@ -25,7 +21,6 @@ show where future files would go.
 
 | What do you need? | Start here |
 | --- | --- |
-| The story behind Magnum Opus | [README.md][story] |
 | Work, knowledge and records | [documents/][docs] |
 | The home network configuration | [infrastructure/][infra] |
 | Encrypted settings | [secrets/][secrets] |
@@ -56,6 +51,18 @@ Keep **planned systems** independently deployable.
 | --- | --- |
 | `proxmox-server/` | Ansible and OpenTofu |
 | `personal-workstation/` | NixOS and Home Manager |
+
+**Planned description of the home**
+
+```text
+documents/knowledge/reference/sites/home/
+├── machines/
+├── networking/
+├── storage/
+└── topology/
+    ├── physical.md  # which cables connect which devices
+    └── logical.md   # the networks those devices use
+```
 
 ## Projects
 
@@ -128,7 +135,6 @@ The [decision in WI-0008][decision] keeps that choice independent
 of where the files live. [Native OpenTofu tests][native] stay
 with the router configuration and run separately.
 
-[story]: ../../../../README.md
 [docs]: ../../../README.md
 [infra]: ../../../../infrastructure/
 [secrets]: ../../../../secrets/

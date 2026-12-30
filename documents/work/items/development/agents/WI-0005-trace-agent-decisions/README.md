@@ -38,8 +38,8 @@ The [AI reviewer][proxy] saw a screenshot of the opening view.
 ## Run the human trial
 
 Use the VLAN test fixture change in [PR #29][subject]
-(`cf37222..314e5f6`). That PR implements WI-0004 and supplies
-the example for this trial.
+(`cf37222..314e5f6` in the archive). That PR implements WI-0004 and
+supplies the example for this trial.
 
 [Generate the private report][guide] and open it directly on
 **Changes**.
@@ -119,6 +119,6 @@ Show the same evidence from all five commits in PR #29 across
 [first]: history.md#the-first-report
 [views]: history.md#all-four-views
 [proxy]: history.md#the-timed-question
-[layout]: ../../../../../records/pull-requests/0039/README.md
-[subject]: https://github.com/pikachuface/magnum-opus/pull/29
+[layout]: ../../../../../records/pull-requests/archive-0039/README.md
+[subject]: https://github.com/pikachuface/magnum-opus-archive/pull/29
 [guide]: ../../../../../../tools/agents/trace/README.md

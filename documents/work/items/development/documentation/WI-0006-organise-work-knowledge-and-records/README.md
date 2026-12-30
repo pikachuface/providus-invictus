@@ -55,8 +55,8 @@ The Trace results come from the review at `22c966a`.
   All 22 compiler tests passed, including exclusion of
   drafts in both locations and historical records.
 
-[first]: https://github.com/pikachuface/magnum-opus/pull/40
-[migration]: https://github.com/pikachuface/magnum-opus/pull/41
+[first]: https://github.com/pikachuface/magnum-opus-archive/pull/40
+[migration]: https://github.com/pikachuface/magnum-opus-archive/pull/41
 [entry]: ../../../../../README.md
 [work]: ../../../../README.md
 [knowledge]: ../../../../../knowledge/README.md
@@ -64,5 +64,5 @@ The Trace results come from the review at `22c966a`.
 [item]: ../../agents/WI-0005-trace-agent-decisions/README.md
 [decision]:
   ../../agents/WI-0005-trace-agent-decisions/history.md#the-offline-decision
-[pr]: ../../../../../records/pull-requests/0039/README.md
+[pr]: ../../../../../records/pull-requests/archive-0039/README.md
 [trace]: ../../../../../../tools/agents/trace/README.md

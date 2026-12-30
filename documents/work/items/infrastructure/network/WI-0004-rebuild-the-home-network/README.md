@@ -236,8 +236,8 @@ revision and any unverified behaviour with this work item.
 [system]: access.md#protect-the-router
 [traffic]: ../../../../../../tools/lab/README.md#check-traffic
 [apply]: ../../../../../../tools/lab/README.md#apply-the-saved-plan
-[validation]: https://github.com/pikachuface/magnum-opus/pull/29
-[fixtures]: https://github.com/pikachuface/magnum-opus/pull/43
+[validation]: https://github.com/pikachuface/magnum-opus-archive/pull/29
+[fixtures]: https://github.com/pikachuface/magnum-opus-archive/pull/43
 [ap]: access.md#connect-the-ports
 [adoption]: recovery.md#recover-the-access-point
 [offline]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline

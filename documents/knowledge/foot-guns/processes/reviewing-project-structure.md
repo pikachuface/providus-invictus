@@ -41,7 +41,7 @@ validates annotations.
   Activity shows those words.
 
 [tools]: ../../conventions/python-tools.md#find-the-module-and-its-test
-[trace]: https://github.com/pikachuface/magnum-opus/tree/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace
-[validation]: https://github.com/pikachuface/magnum-opus/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace/activity.py#L97-L104
-[display]: https://github.com/pikachuface/magnum-opus/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace/views.py#L28-L37
-[test]: https://github.com/pikachuface/magnum-opus/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tests/agents/trace/test_views.py#L59-L78
+[trace]: https://github.com/pikachuface/magnum-opus-archive/tree/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace
+[validation]: https://github.com/pikachuface/magnum-opus-archive/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace/activity.py#L97-L104
+[display]: https://github.com/pikachuface/magnum-opus-archive/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace/views.py#L28-L37
+[test]: https://github.com/pikachuface/magnum-opus-archive/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tests/agents/trace/test_views.py#L59-L78

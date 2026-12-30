@@ -56,16 +56,16 @@ The [30-second trial with an unfamiliar human reader][trial]
 remained open.
 
 [head]:
-  https://github.com/pikachuface/magnum-opus/tree/22c966a2730ea2a429b425bc7d901a0069c25f0a/tools/agents/trace
+  https://github.com/pikachuface/magnum-opus-archive/tree/22c966a2730ea2a429b425bc7d901a0069c25f0a/tools/agents/trace
 [item]:
   ../../../work/items/development/agents/WI-0005-trace-agent-decisions/README.md
 [decision]:
   ../../../work/items/development/agents/WI-0005-trace-agent-decisions/history.md#the-offline-decision
-[pr]: https://github.com/pikachuface/magnum-opus/pull/39
-[layout]: https://github.com/pikachuface/magnum-opus/pull/37
+[pr]: https://github.com/pikachuface/magnum-opus-archive/pull/39
+[layout]: https://github.com/pikachuface/magnum-opus-archive/pull/37
 [code]:
-  https://github.com/pikachuface/magnum-opus/blob/22c966a2730ea2a429b425bc7d901a0069c25f0a/tools/agents/trace/models/diffs.py#L40-L49
+  https://github.com/pikachuface/magnum-opus-archive/blob/22c966a2730ea2a429b425bc7d901a0069c25f0a/tools/agents/trace/models/diffs.py#L40-L49
 [test]:
-  https://github.com/pikachuface/magnum-opus/blob/22c966a2730ea2a429b425bc7d901a0069c25f0a/tests/agents/trace/models/test_diffs.py#L8-L16
+  https://github.com/pikachuface/magnum-opus-archive/blob/22c966a2730ea2a429b425bc7d901a0069c25f0a/tests/agents/trace/models/test_diffs.py#L8-L16
 [trial]:
   ../../../work/items/development/agents/WI-0005-trace-agent-decisions/README.md#run-the-human-trial

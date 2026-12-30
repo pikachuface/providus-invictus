@@ -1,10 +1,6 @@
----
-audience: [librarian, reviewer]
----
-
 # Conventions
 
-Find the rules for Magnum Opus and decide where a new one belongs.
+Find the rules for this project and decide where a new one belongs.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -22,11 +18,11 @@ repository. Its `read-brief` command reads this project’s
 [`.config/arcanum.toml`][profile] to select the `infrastructure`
 profile.
 
-Earlier commits still contain the shared rules. To publish this
-project, start a new repository from the current files.
+The shared rules also cover where documents belong and how to write
+them.
 
 Only the [Python tool layout](python-tools.md) and
-[test manifests][manifests] are specific to Magnum Opus.
+[test manifests][manifests] are specific to this project.
 
 ## Where new rules belong
 
@@ -34,7 +30,7 @@ Only the [Python tool layout](python-tools.md) and
 | --- | --- |
 | Every project | [`core/`][core] |
 | Infrastructure projects | [`profiles/infrastructure/`][infra] |
-| Only Magnum Opus | `documents/knowledge/conventions/` here |
+| Only this project | `documents/knowledge/conventions/` here |
 
 ## Build an agent brief
 
