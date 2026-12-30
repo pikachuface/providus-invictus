@@ -1,0 +1,2 @@
+# Which shared rules this project follows. See arcanum-machinarum.
+profile = "infrastructure"

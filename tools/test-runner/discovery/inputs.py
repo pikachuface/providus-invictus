@@ -6,8 +6,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from discovery.manifest_inputs import PrivateInput, check_file
-from discovery.manifest_inputs import input_file
+from discovery.manifest_inputs import PrivateInput, input_file
 from discovery.paths import COMPONENTS, REPORT, SCENARIOS, TESTS
 from discovery.paths import SELF_TESTS, is_fixture
 from discovery.selection import links_to_excluded_file
@@ -15,9 +14,6 @@ from discovery.selection import links_to_excluded_file
 RUNNER = Path("tools/test-runner")
 LAUNCHERS = {Path("bin/run-tests"), TESTS / "run-tests.sh"}
 CHUNK_BYTES = 64 * 1024
-DOCS = Path("tools/agents/docs")
-KNOWLEDGE = Path("documents/knowledge")
-INSTRUCTIONS = KNOWLEDGE / ".agent-instructions"
 EXCLUDED = {
     "__pycache__",
     "node_modules",
@@ -54,8 +50,6 @@ def suite_roots(path: Path):
         tool = Path("tools") / parts[0]
         if parts[0] == "agents":
             tool /= parts[1]
-        if tool == DOCS:
-            return (suite / tool, tool, KNOWLEDGE)
         return (suite / tool, tool)
 
     if not path.is_relative_to(TESTS) or path.parent == TESTS:
@@ -70,8 +64,6 @@ def check_parents(path: Path) -> None:
 
 
 def excluded(path: Path) -> bool:
-    if path == INSTRUCTIONS:
-        return False
     name = path.name.casefold()
     return name.startswith(".") or name in EXCLUDED
 
@@ -138,13 +130,6 @@ def include_implicit(path: Path) -> bool:
         return False
     if any(excluded(part) for part in (*path.parents, path)):
         return False
-    if path.is_relative_to(KNOWLEDGE):
-        if path.suffix.casefold() != ".md":
-            return False
-        if path.is_relative_to(INSTRUCTIONS):
-            # Only the compiler reads this specific hidden tree.
-            check_file(path)
-            return True
 
     # Discovery already excludes aliases of reserved suites.
     if path.is_relative_to(COMPONENTS) and path.match("test_*.py"):

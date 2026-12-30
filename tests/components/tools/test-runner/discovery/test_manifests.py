@@ -205,44 +205,35 @@ class ManifestTests(unittest.TestCase):
                 self.declare(self.component, settings)
                 self.assertIn(self.manifest, self.components().errors)
 
-    def test_only_public_configs_can_be_hidden_inputs(self):
-        names = [
-            ".config/ai-rulez/config.toml",
-            ".config/mise.toml",
-            ".config/mise.lock",
-            "infrastructure/network/sites/home/open-tofu/"
-            "router-os/.terraform.lock.hcl",
-        ]
-        for name in names:
-            self.write(Path(name))
-        self.declare(self.component, {"inputs": names})
+    def test_only_the_provider_lock_can_be_a_hidden_input(self):
+        open_tofu = Path(
+            "infrastructure/network/sites/home/open-tofu"
+        )
+        provider_lock = open_tofu / "router-os/.terraform.lock.hcl"
+        self.write(provider_lock)
+        self.declare(self.component, {"inputs": [str(provider_lock)]})
 
         result = self.components()
         self.assertEqual({}, result.errors)
         target, = result.targets
-        expected = {self.component, self.manifest}
-        expected.update(Path(name) for name in names)
+        expected = {self.component, self.manifest, provider_lock}
         self.assertEqual(expected, set(target.inputs))
 
-        for name in (
-            ".config/mise.local.toml",
-            ".config/ai-rulez/other.toml",
-            "tools/.config/mise.toml",
-            ".other/mise.lock",
-            "infrastructure/network/sites/home/open-tofu/"
-            "other/.terraform.lock.hcl",
-            "infrastructure/network/sites/home/open-tofu/"
-            "router-os/.terraform.lock.hcl.bak",
+        for path in (
+            Path(".config/mise.toml"),
+            open_tofu / "other/.terraform.lock.hcl",
+            open_tofu / "router-os/.terraform.lock.hcl.bak",
+            Path("tools") / provider_lock,
+            Path("router-os/.terraform.lock.hcl"),
         ):
-            with self.subTest(name=name):
-                self.write(Path(name))
-                self.declare(self.component, {"inputs": [name]})
+            with self.subTest(path=path):
+                self.write(path)
+                self.declare(self.component, {"inputs": [str(path)]})
                 self.assertIn(self.manifest, self.components().errors)
 
-        lock = Path(".config/mise.lock")
-        lock.unlink()
-        lock.symlink_to("mise.toml")
-        self.declare(self.component, {"inputs": names})
+        provider_lock.unlink()
+        provider_lock.symlink_to(self.component.absolute())
+        self.declare(self.component, {"inputs": [str(provider_lock)]})
         self.assertIn(self.manifest, self.components().errors)
 
     def test_unsafe_inputs_are_not_accepted(self):

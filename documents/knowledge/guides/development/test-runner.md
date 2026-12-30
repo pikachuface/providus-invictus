@@ -281,8 +281,9 @@ Check [pending markers](#check-a-pending-launch) before retrying.
 
 ## Verify manifests
 
-Run this command **alone**, without directories or other flags,
-after adding, moving or renaming tests.
+After changing a manifest declaration or adding, moving or
+renaming tests, run this command **alone**, without directories
+or other flags.
 
 ```sh
 ./bin/run-tests --verify
@@ -294,7 +295,7 @@ importing or executing test code. It never probes host resources,
 starts a guest or changes test outputs, including the last report.
 
 - **Exit 0.** Look for the number of verified manifests and
-  `No tests ran.`
+  `No tests ran.` Then run the affected tests separately.
 - **Exit 1.** Check the paths in the diagnostic. Add missing
   declarations, remove stale entries or correct invalid inputs.
   Finding no manifests also fails. Run `--verify` again.
@@ -321,13 +322,12 @@ The runner checks the selected manifests before importing tests.
 The manifest and test source are automatic inputs. Use `inputs`
 for additional files, one path per file from the repository root.
 Use regular files without links. Avoid duplicates, directories,
-globs, `./`, `..` and private files. Only these hidden paths
-are allowed.
+globs, `./`, `..` and private files. The only allowed hidden
+input is the OpenTofu provider lock file:
 
-- `.config/ai-rulez/config.toml`
-- `.config/mise.toml`
-- `.config/mise.lock`
-- `infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl`
+```text
+infrastructure/network/sites/home/open-tofu/router-os/.terraform.lock.hcl
+```
 
 ### For example
 
@@ -750,7 +750,6 @@ match the command definitions.
 [components]: ../../../../tests/components/
 [scenarios]: ../../../../tests/scenarios/
 [self]: ../../../../tests/components/tools/test-runner/
-[placement]:
-  ../../conventions/general/testing/README.md#choose-where-to-put-a-test
+[placement]: ../../reference/architecture/repository.md#test-suites
 [steps]: ../../../../tools/test-runner/execution/steps.py
 [cli]: ../../../../tools/test-runner/shell/cli.py

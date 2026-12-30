@@ -2,10 +2,6 @@
 
 # Runtime
 python = "3.13.16"
-uv     = "0.11.26"
-
-# AI
-"github:Goldziher/ai-rulez" = "5.18.0"
 
 # Infrastructure
 opentofu = "1.13.11"

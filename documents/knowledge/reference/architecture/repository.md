@@ -33,6 +33,7 @@ show where future files would go.
 | Shared utilities | [tools/][utilities] |
 | [Test suites](#test-suites) | [tests/][tests] |
 | Tool versions | [.config/mise.toml][tools] |
+| [Shared rules][layout] profile | [.config/arcanum.toml][profile] |
 
 ## Infrastructure
 
@@ -49,8 +50,7 @@ infrastructure/network/sites/home/
 - [VLAN manifests][vlans] describe the networks and their devices.
 - [RouterOS configuration][router] selects the manifests to use.
 
-**Planned systems** follow the same [placement principles][layout].
-Keep them independently deployable.
+Keep **planned systems** independently deployable.
 
 | Directory under `infrastructure/` | Configuration |
 | --- | --- |
@@ -101,7 +101,6 @@ From the repository root, use the launchers in [`bin/`][bin].
 | Launcher | Guide |
 | --- | --- |
 | `./bin/run-tests` | [Run local tests][guide] |
-| `./bin/compile-briefs` | [Compile role instructions][briefs] |
 | `./bin/trace` | [Trace a reviewed change][trace] |
 
 **Planned locations**
@@ -118,7 +117,7 @@ the same [runner][runner]. See [Run local tests][guide] for
 directory selection and report locations.
 
 - [Component tests][components] mirror the code they check.
-  The default run covers the brief compiler, Trace and the lab.
+  The default run covers Trace and the lab.
 - [Runner self-tests][self] follow the same layout. Run them
   separately with `--self-test` so you can check the runner
   even when a component fails to import.
@@ -134,6 +133,7 @@ with the router configuration and run separately.
 [infra]: ../../../../infrastructure/
 [secrets]: ../../../../secrets/
 [tools]: ../../../../.config/mise.toml
+[profile]: ../../../../.config/arcanum.toml
 [bin]: ../../../../bin/
 [utilities]: ../../../../tools/
 [tests]: ../../../../tests/
@@ -147,12 +147,11 @@ with the router configuration and run separately.
 [native]:
   ../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#check-the-home-vlans-offline
 [guide]: ../../guides/development/test-runner.md
-[briefs]: ../../guides/development/agent-instructions.md
 [trace]: ../../../../tools/agents/trace/README.md
 [home]: ../../../../infrastructure/network/sites/home/
 [vlans]: ../../../../infrastructure/network/sites/home/vlans/
 [router]:
   ../../../../infrastructure/network/sites/home/open-tofu/router-os/
-[layout]: ../../conventions/architecture/project-organisation.md
+[layout]: ../../conventions/README.md
 [sops]: ../../../../.sops.yaml
 [ignore]: ../../../../.gitignore

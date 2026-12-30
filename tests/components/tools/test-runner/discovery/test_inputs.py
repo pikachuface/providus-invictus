@@ -35,6 +35,7 @@ class InputTests(unittest.TestCase):
             self.extra,
             self.runner,
             Path("bin/run-tests"),
+            Path("tools/agents/trace/README.md"),
             Path("tests/run-tests.sh"),
             Path("tests/components/__init__.py"),
             suite / "fixtures/log.txt",
@@ -54,7 +55,7 @@ class InputTests(unittest.TestCase):
 
     def test_inventory_covers_only_the_selected_tools(self):
         for other in (
-            "tools/agents/docs/compile.py",
+            "tools/agents/other/helper.py",
             "tests/scenarios/tools/lab/lifetime.py",
             "tools/agents/trace/.cache/output",
             "tools/agents/trace/.local/output",
@@ -223,42 +224,30 @@ class InputTests(unittest.TestCase):
                 self.assertNotIn(self.source, before)
                 self.assertNotIn(self.fixture, before)
 
-    def test_docs_include_knowledge_and_only_declared_config(self):
-        test = Path("tests/components/tools/agents/docs/test_docs.py")
-        configs = (
-            ".config/ai-rulez/config.toml",
-            ".config/mise.toml",
-            ".config/mise.lock",
+    def test_provider_lock_is_hashed_only_when_declared(self):
+        provider_lock = Path(
+            "infrastructure/network/sites/home/open-tofu/"
+            "router-os/.terraform.lock.hcl"
         )
-        knowledge = Path("documents/knowledge")
-        guide = knowledge / "guides/start.md"
-        roles = knowledge / ".agent-instructions"
-        role = roles / "developer/README.md"
-        excluded = (
-            roles / ".private/notes.md",
-            roles / "secrets/draft.md",
-            knowledge / ".hidden/draft.md",
-            Path("documents/work/item.md"),
-            Path(".config/ai-rulez/generated.json"),
-        )
-        for path in (guide, role, *map(Path, configs), *excluded):
-            self.create(path)
+        self.create(provider_lock)
 
-        targets = self.planned(test, inputs=configs)
+        targets = self.planned(self.test, inputs=[str(provider_lock)])
         before = fingerprint(targets)
-        self.assertIn(guide, before)
-        self.assertIn(role, before)
-        self.assertTrue(set(map(Path, configs)).issubset(before))
-        self.assertTrue(set(excluded).isdisjoint(before))
-        self.assertNotIn(guide, fingerprint([self.target]))
+        self.assertIn(provider_lock, before)
 
-        role.write_bytes(b"edited")
-        after = fingerprint(targets)
-        self.assertEqual((f"CHANGED {role}",), changes(before, after))
+        provider_lock.write_bytes(b"edited")
+        after = fingerprint(targets, allow_missing=True)
+        expected = (f"CHANGED {provider_lock}",)
+        self.assertEqual(expected, changes(before, after))
 
-        undeclared = self.planned(test)
-        hashes = fingerprint(undeclared)
-        self.assertTrue(set(map(Path, configs)).isdisjoint(hashes))
+        undeclared = self.planned(self.test)
+        # Even if discovery finds the lock, only a declaration
+        # adds it to the inventory.
+        with patch(
+            "discovery.inputs.implicit_files",
+            return_value=[provider_lock],
+        ):
+            self.assertNotIn(provider_lock, fingerprint(undeclared))
 
     def test_only_tracked_implicit_files_in_a_git_checkout(self):
         Path(".git").mkdir()

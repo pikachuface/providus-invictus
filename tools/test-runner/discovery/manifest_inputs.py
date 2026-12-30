@@ -5,15 +5,10 @@ from pathlib import Path
 
 from discovery.paths import is_fixture
 
-# Only these public files may be hidden inputs.
-PUBLIC_CONFIG_FILES = (
-    ".config/ai-rulez/config.toml",
-    ".config/mise.toml",
-    ".config/mise.lock",
-    (
-        "infrastructure/network/sites/home/open-tofu/"
-        "router-os/.terraform.lock.hcl"
-    ),
+# Only this public file may be a hidden input.
+PROVIDER_LOCK = (
+    "infrastructure/network/sites/home/open-tofu/"
+    "router-os/.terraform.lock.hcl"
 )
 
 
@@ -41,9 +36,9 @@ def input_file(name):
     if not path.parts or str(path) != name or "\\" in name:
         raise ValueError("use a canonical repository-relative path")
 
-    public_config = name in PUBLIC_CONFIG_FILES
+    is_provider_lock = name == PROVIDER_LOCK
     for part in path.parts:
-        hidden = part.startswith(".") and not public_config
+        hidden = part.startswith(".") and not is_provider_lock
         if hidden or part.casefold() == "secrets":
             message = "hidden and private paths are excluded"
             raise PrivateInput(message)

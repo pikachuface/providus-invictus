@@ -40,8 +40,7 @@ validates annotations.
 - [`tests/agents/trace/test_views.py`][test] checks that
   Activity shows those words.
 
-[tools]:
-  ../../conventions/architecture/project-organisation.md#keep-repository-tools-self-contained
+[tools]: ../../conventions/python-tools.md#find-the-module-and-its-test
 [trace]: https://github.com/pikachuface/magnum-opus/tree/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace
 [validation]: https://github.com/pikachuface/magnum-opus/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace/activity.py#L97-L104
 [display]: https://github.com/pikachuface/magnum-opus/blob/68ddfe6aecc15600f5da6511ca1d07842f74d734/tools/agents/trace/views.py#L28-L37
