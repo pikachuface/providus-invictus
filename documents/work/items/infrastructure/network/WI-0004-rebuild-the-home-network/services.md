@@ -37,9 +37,27 @@ Use [static-only DHCP][dhcp] where dynamic allocation is off.
 Keep manually addressed hosts such as Proxmox and `vm-identity`
 static. A DHCP reservation alone grants no access rights.
 
-Allow DHCP on the appropriate LAN interfaces, DNS on UDP and TCP 53
-and NTP on UDP 123. Advertise the gateway explicitly with DHCP
-option 42 for time. The router synchronises with external NTP
+On 30 December 2026 the owner approved [DHCP][code] on each VLAN.
+Keep the default 30-minute leases and address conflict checks.
+See [Addresses for devices][devices] and the [lab checks][lab].
+
+- **No DHCP rule.** On disposable CHR 7.24.8 guests that day,
+  requests, renewals and releases worked while the input chain
+  dropped them. Input rules can’t restrict DHCP.
+- **Manual changes.** The next plan caught changed ranges, gateways,
+  DNS and time servers, reserved addresses and disabled servers or
+  reservations. It missed lease time changes and added objects.
+
+**Checked at `b653545`.** All 113 lab checks behaved as designed, 17 of
+them for DHCP. The lab named or stopped 14 planted mistakes. It
+can’t see a range that starts too early or a reservation without
+its VLAN. The offline `dhcp` test catches both. In 78 repeats on three
+guests there was no false alarm.
+
+**Wait for DNS and NTP before applying to the RB5009.** DHCP already
+announces both, and neither answers yet. On the appropriate LAN
+interfaces, allow DNS on UDP and TCP 53 and NTP on UDP 123. The
+router synchronises with external NTP
 servers. Clients may also use external time sources where their
 internet policy permits. Leave [local clock fallback][ntp] off
 to avoid distributing inaccurate time after a cold start.
@@ -203,6 +221,11 @@ unshaped. Record the result before proposing any bandwidth cap.
 
 [https]: access.md#protect-the-router
 [manifests]: ../../../../../../infrastructure/network/sites/home/vlans/
+[code]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/services/dhcp.tf
+[devices]:
+  ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#addresses-for-devices
+[lab]: ../../../../../../tools/lab/README.md#check-traffic
 [dns-file]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/services/dns.tf
 [dhcp]: https://manual.mikrotik.com/docs/cli-reference/ip/dhcp-server/
 [ntp]: https://manual.mikrotik.com/docs/cli-reference/system/ntp/server/

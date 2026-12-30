@@ -21,7 +21,7 @@ devices:
   access-point:
     description: UniFi UAP-AC-Lite
     ip_address: 10.10.99.2
-    mac_address: "XX:XX:XX:XX:XX:XX"
+    mac_address: "74:83:C2:80:3F:01"
     address_assignment: dhcp
 
   # -- Hypervisors [ .10 - .19 ] --

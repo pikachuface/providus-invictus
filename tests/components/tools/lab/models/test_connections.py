@@ -1,4 +1,5 @@
 from itertools import product
+from socket import inet_aton
 from struct import pack
 from unittest import TestCase
 from unittest.mock import patch
@@ -23,11 +24,76 @@ class ConnectionTests(TestCase):
             "lamp": {"router": ["udp 8080"]},
         }
         ranges = [("tcp", 80, 443), ("tcp", 8080, 8083)]
+        text = "vlan_id: 7\ngateway: 10.0.7.1"
+        blue = connections.vlan_settings(text)
         self.checks = list(attempts(
-            {"blue": (7, "10.0.7.1")}, PORTS, {"blue": {"lamp": 4}},
+            {"blue": blue}, PORTS, {"blue": {"lamp": 4}},
             allowed, bytes(6), bytes(6), ranges,
             {"10.0.7.1", "10.0.7.4", "10.0.7.5", "10.0.8.5"},
         ))
+
+    def test_dhcp(self):
+        blue = connections.vlan_settings(
+            "vlan_id: 7\ngateway: 10.0.7.1\ndhcp_range:\n"
+            "  start: 10.0.7.100\n  end: 10.0.7.199\n"
+        )
+        probes = attempts(
+            {"blue": blue}, PORTS, {"blue": {"lamp": 4}},
+            {}, bytes(6), bytes(6), addresses=["10.0.7.5"],
+        )
+        checks = [c for c in probes if c.service == "address"]
+        pool = ("10.0.7.100", "10.0.7.199")
+        offers = [(c.pair, c.offer_range) for c in checks]
+        self.assertCountEqual(offers, [
+            ("blue to router 10.0.7.1", pool),
+            ("10.0.7.5 to router 10.0.7.1", pool),
+            ("lamp to router 10.0.7.1", ("10.0.7.4", "10.0.7.4")),
+            (f"internet to router {connections.WAN_ADDRESS}", None),
+            ("port_1_wan as blue tagged to gateway", None),
+            ("port_2_lab as blue untagged to gateway", None),
+        ])
+        closed = [c for c in self.checks if c.service == "address"]
+        self.assertCountEqual([c.pair for c in closed],
+                              [c.pair for c in checks])
+        allowed = [c.source.name for c in closed if c.allowed]
+        self.assertEqual(allowed, ["lamp"])
+
+        tagged = {(c.source.port, c.source.name): c for c in checks
+                  if c.source.tag == 7}
+        router = inet_aton("10.0.7.1")
+        wrong_dns = "got 10.0.7.150 with wrong DNS"
+        for port, name, host, dns, fault in (
+            ("port_2_lab", "blue", 100, router, ""),
+            ("port_2_lab", "blue", 99, router, "got 10.0.7.99"),
+            ("port_2_lab", "blue", 200, router, "got 10.0.7.200"),
+            ("port_2_lab", "blue", 150, bytes(4), wrong_dns),
+            ("port_2_lab", "lamp", 4, router, ""),
+            ("port_1_wan", "blue", 100, router, "got 10.0.7.100"),
+        ):
+            check = tagged[port, name]
+            net = packets.Network([check])
+            request = packets.request(0, check)
+            # Tagged Ethernet, IPv4 and UDP precede the DHCP header.
+            offer = bytearray(request[46:286])
+            offer[0], offer[16:20] = 2, inet_aton(f"10.0.7.{host}")
+            offer += bytes((53, 1, 2, 3, 4)) + router
+            offer += bytes((6, 4)) + dns + bytes((42, 4)) + router
+            offer += b"\xff"
+            udp = pack("!HHH2x", 67, 68, 8 + len(offer)) + offer
+            addresses = router + b"\xff" * 4
+            packet = packets._ip_packet(addresses, packets.UDP, udp)
+            answer = request[:18] + packet
+            # Another port, another tag or a cut frame must not count.
+            net.receive("elsewhere", answer)
+            net.receive(port, answer[:12] + answer[16:])
+            net.receive(port, answer[:50])
+            self.assertEqual(net.pending, net.required)
+            self.assertFalse(net.violations)
+
+            net.receive(port, answer)
+            report = differences([check], net.violations, net.pending)
+            expected = f"1 difference: {check.pair} {fault} (address)"
+            self.assertEqual(report, expected if fault else "")
 
     def test_mac_access_for_every_device(self):
         mac = [c for c in self.checks
@@ -98,6 +164,7 @@ class ConnectionTests(TestCase):
             (c.source.tag, c.target.address) for c in self.checks
             if c.source.port == "port_1_wan"
             and c.source.vlan == "blue" and not c.allowed
+            and c.service == "ping"
         ]
         self.assertCountEqual(visitors, [
             (None, "10.0.7.1"),
@@ -178,6 +245,7 @@ class ConnectionTests(TestCase):
         devices = {"blue": {
             "lamp": 202, "a": 4, "b": 4, "Bad": 5, "x" * 41: 6,
         }}
+        devices["trusted"] = {"desk": 10}
         allowed = {
             "orange": {},
             "blue": {"guest": "tcp 80", "router": ["tcp 080"]},
@@ -188,7 +256,7 @@ class ConnectionTests(TestCase):
                            ALLOWED=allowed, MAC_WINBOX_VLAN="pink"),
             self.assertRaises(ValueError) as error,
         ):
-            connections.validate({"blue", "red"} | reserved)
+            connections.validate(set(devices) | {"red"} | reserved)
         message = str(error.exception)
         for name in reserved:
             self.assertIn(f"reserved VLAN {name!r}", message)
@@ -202,6 +270,7 @@ class ConnectionTests(TestCase):
             "x" * 41,
             "lamp=202",
             "b=4",
+            "desk=10",
             "ALLOWED: 'tcp 80' is not a list",
             "ALLOWED: unknown source 'orange'",
             "ALLOWED: unknown destination 'guest'",

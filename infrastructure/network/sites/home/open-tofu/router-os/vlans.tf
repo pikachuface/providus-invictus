@@ -7,6 +7,17 @@ locals {
     name => "${local.vlan_directory}/${name}.yaml"
   }
 
+  # yamldecode keeps only the last device with a given name.
+  repeated_names = flatten([
+    for path in values(local.vlan_files) : [
+      for name, matches in {
+        for match in regexall(
+          "(?m)^  ([\\w-]+):[ \\t\\r]*(?:#.*)?$", file(path)
+        ) : match[0] => match...
+      } : "${name} in ${basename(path)}" if length(matches) > 1
+    ]
+  ])
+
   vlan_manifests = {
     for name, path in local.vlan_files :
     name => yamldecode(file(path))
@@ -24,5 +35,17 @@ locals {
       "${manifest.gateway}/${split("/", manifest.subnet)[1]}",
       null
     )
+  }
+}
+
+output "device_names" {
+  value = null
+
+  precondition {
+    condition     = length(local.repeated_names) == 0
+    error_message = <<-ERROR
+      Two devices share a name. Rename one:
+      ${join("\n", local.repeated_names)}
+    ERROR
   }
 }

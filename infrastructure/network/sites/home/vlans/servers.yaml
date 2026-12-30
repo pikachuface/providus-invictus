@@ -36,7 +36,7 @@ devices:
   vm-home-assistant:
     description: Home Assistant OS
     ip_address: 10.10.40.12
-    mac_address: "XX:XX:XX:XX:XX:XX"
+    mac_address: "52:54:00:A1:18:05"
     address_assignment: dhcp
 
   # -- Kubernetes nodes [ .20 - .29 ] --

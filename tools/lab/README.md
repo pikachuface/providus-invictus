@@ -296,8 +296,8 @@ provisioning or physical recovery.
 
 Only [declared router inputs][apply-suite] reach OpenTofu.
 Add new files there or the [offline check][mounts] fails.
-[sandbox.py][sandbox] replaces your device lists with the made-up
-stand-ins in [`DEVICES`][access].
+[sandbox.py][sandbox] reserves addresses for [`DEVICES`][access].
+If `dhcp_range` grows to include a stand-in, renumber it there.
 
 The worker logs in, identifies interfaces and runs
 [console.rsc][script] on a fresh CHR guest. [OpenTofu][tofu]
@@ -325,6 +325,15 @@ comments explain what to enter.
 The [traffic check][traffic] plays one device per VLAN per port,
 named devices and a host beyond the WAN gateway. Each tries all
 router addresses and peers except those sharing its VLAN and port.
+
+Each asks for an address. The lab reads only the **offer** and
+never takes the lease. **Your own reservations never reach the lab.**
+For `DEVICES`, expect the reserved address. Otherwise expect one
+from the [VLAN file’s][vlans] `dhcp_range` or silence if absent.
+Expect silence on the WAN and forbidden VLANs. Offers must name
+the gateway as router, DNS and time server. CHR offers from the
+top of a range, so the lab can’t confirm its bounds. The [offline
+`dhcp` test][dhcp] checks both ends on sample VLANs.
 
 Each tries WinBox, Telnet and ping by MAC address. The lab checks
 only for a reply to the first packet. It never logs in. Only
@@ -449,8 +458,12 @@ addresses. The lab withholds OpenTofu output by design.
   - `reason=traffic differs: ` counts one difference per fault
     for each source and target pair. It lists up to five entries
     separated by `;` and six services per entry, then `and N more`.
-    `anything` means every service tried.
+    `anything` means ping and every TCP and UDP port tried.
 
+    - `trusted to router 10.10.90.1 got 10.10.90.200 (address)`
+      means an unexpected DHCP offer. Check the range or reservation.
+      `blocked (address)` means no reply. `with wrong gateway` flags
+      a bad or missing gateway. `wrong DNS` and `wrong NTP` likewise.
     - `personal to 10.10.40.11 open (tcp 8123)` means unexpected
       delivery or reply. Look for that address in the rules.
     - `blocked` means the lab never saw delivery or never saw a
@@ -628,6 +641,8 @@ scenarios to check the actual runtime.
 [ipv6]:
   ../../infrastructure/network/sites/home/open-tofu/router-os/tests/firewall.tftest.hcl
 [vlans]: ../../infrastructure/network/sites/home/vlans/
+[dhcp]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/tests/topology.tftest.hcl
 [router]: ../../infrastructure/network/sites/home/open-tofu/router-os/
 [script]:
   ../../infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc

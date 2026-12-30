@@ -11,9 +11,9 @@ OpenTofu now [applies the saved plan][apply] on a disposable
 MikroTik Cloud Hosted Router (CHR) and checks that the next
 plan proposes no changes. It connects over [REST][rest] because
 the provider can [wait forever][decision] over the binary API.
-The lab [checks traffic][traffic] on that guest against a table
-from the [network plan][policy]. This excludes interrupted applies,
-reboots and the RB5009.
+The lab [checks traffic][traffic] against the [network plan][policy]
+and DHCP offers against VLAN ranges and lab reservations. This
+excludes interrupted applies, reboots and the RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>

@@ -33,12 +33,16 @@ PORTS = {
     "port_8_work_laptop": {"untagged": "work"},
 }
 
-# Made-up addresses for devices the firewall rules name. They can
+# The lab reserves an address for each device here. List every
+# device a firewall rule names. Keep reserved-device to check a
+# reservation beside a DHCP range. These made-up addresses can
 # stay the same when the real devices move. Give the last number.
 # The VLAN gateway supplies the rest, so a change of subnet works.
-# Avoid the DHCP range and 201 to 208, which the port stand-ins use.
+# Avoid the DHCP range, 201 to 208 for the port stand-ins and
+# Trusted .10 for the lab workstation.
 DEVICES = {
     "servers": {"vm-home-assistant": 254},
+    "home-automation": {"reserved-device": 99},
 }
 
 # The only VLAN that may use WinBox by MAC address, to recover

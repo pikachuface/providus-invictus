@@ -63,8 +63,8 @@ locals {
     }
   }
 
-  # Six reservations still have placeholders. DHCP activation must
-  # require verified identities before creating any leases.
+  # Allow placeholders here. The provider rejects them at plan
+  # time and names the reservation that needs a MAC address.
   placeholder_mac = "XX:XX:XX:XX:XX:XX"
   mac_pattern     = "(?i)^([0-9a-f]{2}:){5}[0-9a-f]{2}$"
 

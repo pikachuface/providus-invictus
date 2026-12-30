@@ -215,7 +215,8 @@ class SandboxTests(TestCase):
                     b"vlan_id: 40\ngateway: 10.0.0.1\n"
                     b"devices:\n  stand-in:\n"
                     b"    ip_address: 10.0.0.9\n"
-                    b"    address_assignment: static\n"
+                    b"    mac_address: \"06:02:0a:00:00:09\"\n"
+                    b"    address_assignment: dhcp\n"
                 ),
             })
 

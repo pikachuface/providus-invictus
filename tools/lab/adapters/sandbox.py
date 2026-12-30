@@ -90,14 +90,16 @@ def _vlan_copy(vlan, text):
     if not devices:
         return settings
 
-    _, gateway = connections.vlan_settings(settings)
+    gateway = connections.vlan_settings(settings).gateway
     settings += "devices:\n"
     for name, number in devices.items():
         address = connections.host_address(gateway, number)
+        mac = connections.client_mac(address).hex(":")
         settings += (
             f"  {name}:\n"
             f"    ip_address: {address}\n"
-            "    address_assignment: static\n"
+            f"    mac_address: \"{mac}\"\n"
+            "    address_assignment: dhcp\n"
         )
     return settings
 

@@ -36,3 +36,14 @@ module "system" {
   source            = "./system"
   trusted_interface = module.routing.vlan_interface_names["trusted"]
 }
+
+module "services" {
+  source = "./services"
+
+  vlans = {
+    for name, manifest in local.vlan_manifests : name => merge(
+      manifest,
+      { interface = module.routing.vlan_interface_names[name] }
+    )
+  }
+}

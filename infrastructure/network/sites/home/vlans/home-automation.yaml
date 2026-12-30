@@ -41,14 +41,14 @@ devices:
   led-strip-bedroom:
     description: TP-Link Tapo L920
     ip_address: 10.10.30.70
-    mac_address: "XX:XX:XX:XX:XX:XX"
+    mac_address: "AC:A7:F1:A9:ED:81"
     address_assignment: dhcp
 
   # -- Plugs      [ .100 - .119 ] --
   smart-plug-monitors:
     description: TP-Link Tapo P100
     ip_address: 10.10.30.100
-    mac_address: "XX:XX:XX:XX:XX:XX"
+    mac_address: "78:20:51:F8:55:98"
     address_assignment: dhcp
 
   # -- Appliances [ .120 - .139 ] --

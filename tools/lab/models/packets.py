@@ -2,14 +2,14 @@
 
 Each check's number travels as the ping ID or as the source port
 minus FIRST_PORT. CHR's NAT kept both, so a forwarded packet and
-its reply still identify the same check.
+its reply still identify the same check. DHCP uses the transaction ID.
 """
 
 from socket import inet_aton, inet_ntoa
 from struct import pack, unpack, unpack_from
 
 from .connections import INTERNET_HOST, WAN_GATEWAY, delivery_error
-from .connections import ROUTER_BY_MAC
+from .connections import ROUTER_BY_MAC, client_mac
 
 
 VLAN, IPV4, ARP = 0x8100, 0x0800, 0x0806
@@ -30,6 +30,16 @@ MAC_REQUESTS = {
     "Telnet": (0, 0x0015),
     "ping":   (4, 0),
 }
+DHCP_HEADER = 240  # Fixed fields and cookie, before the options.
+DHCP_SERVER_PORT, DHCP_CLIENT_PORT = 67, 68
+DHCP_ANSWER = pack("!HH", DHCP_SERVER_PORT, DHCP_CLIENT_PORT)
+# Each option must hold the address of the VLAN's own gateway.
+DHCP_OPTIONS = {3: "gateway", 6: "DNS", 42: "NTP"}
+# DHCP cookie, Discover, requested options and end marker.
+DHCP_DISCOVER = bytes((
+    99, 130, 83, 99, 53, 1, 1,
+    55, len(DHCP_OPTIONS), *DHCP_OPTIONS, 255,
+))
 ARP_REQUEST = pack("!HHBBH", 1, IPV4, 6, 4, 1)
 
 
@@ -99,8 +109,23 @@ def _mac_request(number, device, service):
     return _frame(device, device.router_mac, IPV4, packet)
 
 
+def _address_request(number, device):
+    client = client_mac(device.address)
+    # Ethernet client, check number, answer wanted as a broadcast.
+    payload = pack(
+        "!4BI2xH16x6s202x", 1, 1, 6, 0, number, 0x8000, client
+    ) + DHCP_DISCOVER
+    ports = pack("!HHH2x", DHCP_CLIENT_PORT, DHCP_SERVER_PORT,
+                 8 + len(payload))
+    addresses = bytes(4) + inet_aton("255.255.255.255")
+    packet = _ip_packet(addresses, UDP, ports + payload)
+    return _frame(device, b"\xff" * 6, IPV4, packet)
+
+
 def request(number, check):
     source, target = check.source, check.target
+    if check.service == "address":
+        return _address_request(number, source)
     if target is ROUTER_BY_MAC:
         return _mac_request(number, source, check.service)
     destination = source.router_mac
@@ -177,6 +202,29 @@ class Network:
         elif arrival == (source.port, source.tag, _mac(source)):
             self.pending.discard((number, "reply"))
 
+    def _record_offer(self, port, tag, offer):
+        if len(offer) < DHCP_HEADER:
+            return
+        number, address = unpack_from("!4xI8x4s", offer)
+        if number not in range(len(self.checks)):
+            return
+        check = self.checks[number]
+        if (port, tag) != (check.source.port, check.source.tag):
+            return  # The switch copies a broadcast to every port.
+        fault = f"got {inet_ntoa(address)}"
+        if check.offer_range:
+            first, last = map(inet_aton, check.offer_range)
+            router = inet_aton(check.target.address)
+            options = offer[DHCP_HEADER:]
+            wrong = [name for code, name in DHCP_OPTIONS.items()
+                     if bytes((code, 4)) + router not in options]
+            if wrong:
+                fault += f" with wrong {', '.join(wrong)}"
+            elif first <= address <= last:
+                self.pending.discard((number, "reply"))
+                return
+        self.violations[number] = fault
+
     def _answer_ipv4(self, port, tag, sender, destination, packet):
         version, length, protocol, source_ip, target_ip = unpack_from(
             "!BxH5xB2x4s4s", packet
@@ -184,6 +232,8 @@ class Network:
         body = packet[IP_HEADER:length]
         if len(body) < 8 or version != IPV4_NO_OPTIONS:
             return
+        if protocol == UDP and body[:4] == DHCP_ANSWER:
+            return self._record_offer(port, tag, body[8:])
         src, dst = inet_ntoa(source_ip), inet_ntoa(target_ip)
         if protocol == UDP and dst == ROUTER_BY_MAC.address:
             ports = unpack_from("!HH", body)
