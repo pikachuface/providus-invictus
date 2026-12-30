@@ -96,6 +96,13 @@ class TrafficTests(TestCase):
         network.receive("left", reset)
         self.assertTrue(network.pending)
 
+        accepted = bytearray(reset)
+        accepted[-7] = packets.SYN | packets.ACK  # TCP flags
+        close = network.receive("left", accepted)
+        self.assertFalse(network.pending)
+        self.assertEqual(close[-7], packets.RESET)
+        self.assertEqual(close[-16:-12], b"\0\0\0\1")  # TCP sequence
+
     def test_attempt_limit_avoids_the_open_tofu_ports(self):
         limit = traffic.MAX_CHECKS
         self.assertLess(packets.FIRST_PORT + limit - 1, 32768)

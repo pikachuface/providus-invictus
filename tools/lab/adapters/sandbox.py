@@ -110,7 +110,8 @@ def open_plan_mounts(pins, directory, identity):
     from ..models import connections
 
     inputs = plan_inputs()
-    vlans = {p.stem for p in inputs if p.suffix == ".yaml"}
+    vlans = {path.stem for path, target in inputs.items()
+             if target.startswith(f"{open_tofu.WORK}/vlans/")}
     connections.validate(vlans)
     tofu, archive = chr_image.open_tools(pins, directory, identity)
     provider = "registry.opentofu.org/terraform-routeros/routeros"
@@ -121,9 +122,14 @@ def open_plan_mounts(pins, directory, identity):
         ("--ro-bind-fd", archive, package),
     ]
     for path, target in inputs.items():
-        text = path.read_text(encoding="utf-8")
-        if path.suffix == ".yaml":
-            text = _vlan_copy(path.stem, text)
+        if target == f"{open_tofu.WORK}/names.yaml":
+            # Keep home names private. Their devices are absent
+            # here, so resolving those references would stop the plan.
+            text = connections.names_yaml(vlans)
+        else:
+            text = path.read_text(encoding="utf-8")
+            if path.suffix == ".yaml":
+                text = _vlan_copy(path.stem, text)
         copy = pins.enter_context(TemporaryFile())
         copy.write(text.encode())
         copy.seek(0)

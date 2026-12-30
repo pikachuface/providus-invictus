@@ -8,6 +8,7 @@ its reply still identify the same check. DHCP uses the transaction ID.
 from socket import inet_aton, inet_ntoa
 from struct import pack, unpack, unpack_from
 
+from .connections import DNS_AAAA, DOMAIN
 from .connections import INTERNET_HOST, WAN_GATEWAY, delivery_error
 from .connections import ROUTER_BY_MAC, client_mac
 
@@ -41,6 +42,8 @@ DHCP_DISCOVER = bytes((
     55, len(DHCP_OPTIONS), *DHCP_OPTIONS, 255,
 ))
 ARP_REQUEST = pack("!HHBBH", 1, IPV4, 6, 4, 1)
+DNS_TYPES = {"udp 53": 1, DNS_AAAA: 28}  # A and AAAA.
+NTP_REQUEST = b"#" + bytes(47)  # '#' is 0x23 (version 4, client).
 
 
 def _checksum(header):
@@ -64,19 +67,33 @@ def _frame(device, destination, kind, packet):
     return header + pack("!H", kind) + packet
 
 
-def _ipv4(addresses, protocol, identity, reply=False):
+def _udp_payload(check):
+    if check.service == "udp 123":
+        return NTP_REQUEST
+    if check.service not in DNS_TYPES:
+        return b"?"
+    # Request marker as ID, recursion desired, one question.
+    question = b"??" + pack("!5H", 0x0100, 1, 0, 0, 0)
+    # names_yaml() names each gateway after its VLAN.
+    for label in (check.target.vlan, *DOMAIN.split(".")):
+        question += bytes([len(label)]) + label.encode()
+    return question + pack("!xHH", DNS_TYPES[check.service], 1)
+
+
+def _ipv4(addresses, protocol, identity, reply=False, payload=b"!",
+          close=False):
     if protocol == ICMP:
         kind = pack("!Bx", REPLY if reply else ECHO)
         body = kind + _checksum(kind + identity) + identity
     elif protocol == UDP:
-        # The request marker excludes unrelated UDP traffic.
-        payload = b"!" if reply else b"?"
         body = identity + pack("!H2x", 8 + len(payload)) + payload
     else:
         # A reset acknowledges the SYN without opening a session.
         flags = RESET | ACK if reply else SYN
+        if close:
+            flags = RESET  # The SYN used sequence 0, so send 1.
         header = identity + pack(
-            "!IIBBH", 0, int(reply), TCP_HEADER // 4 << 4,
+            "!IIBBH", int(close), int(reply), TCP_HEADER // 4 << 4,
             flags, WINDOW,
         )
         pseudo = addresses + pack("!HH", TCP, TCP_HEADER)
@@ -136,12 +153,27 @@ def request(number, check):
         protocol = ICMP
         identity = pack("!H2x", number)
     else:
-        protocol_name, destination_port = check.service.split()
+        protocol_name, destination_port = check.service.split()[:2]
         protocol = {"tcp": TCP, "udp": UDP}[protocol_name]
         source_port = FIRST_PORT + number
         identity = pack("!HH", source_port, int(destination_port))
-    packet = _ipv4(addresses, protocol, identity)
+    packet = _ipv4(addresses, protocol, identity,
+                   payload=_udp_payload(check))
     return _frame(source, destination, IPV4, packet)
+
+
+def _router_served(check, protocol, answer):
+    if protocol == TCP:
+        return answer[13] == SYN | ACK
+    if protocol == ICMP:
+        return answer[0] == REPLY
+    if check.service == "udp 53":
+        # The A record ends the reply with the gateway address.
+        return answer.endswith(inet_aton(check.target.address))
+    if check.service == DNS_AAAA:
+        response_code = answer[11] & 15 if len(answer) > 11 else None
+        return response_code == 0  # No error.
+    return True
 
 
 class Network:
@@ -262,8 +294,10 @@ class Network:
                     probe = self.checks[number]
                     pair = probe.target.address, probe.source.address
                     reply = f"udp {source_port}", (src, dst)
-                    is_reply = (probe.service, pair) == reply
-                if not is_reply and body[8:] != b"?":
+                    service = probe.service.removesuffix(" AAAA")
+                    is_reply = (service, pair) == reply
+                # The request marker excludes unrelated UDP traffic.
+                if not is_reply and body[8:9] not in (b"?", b"#"):
                     return
             elif protocol == TCP and len(body) >= TCP_HEADER:
                 flags = body[13]
@@ -287,10 +321,15 @@ class Network:
         elif is_reply:
             if device != check.source or destination != _mac(device):
                 return
-            login = not check.target.port and protocol == TCP
-            if login and flags != (SYN | ACK):
+            router = not check.target.port
+            if router and not _router_served(check, protocol, body):
                 return
             self.pending.discard((number, "reply"))
+            if router and protocol == TCP:
+                # Close every session. CHR's DNS can hold only a few.
+                addresses = target_ip + source_ip
+                reset = _ipv4(addresses, TCP, identity, close=True)
+                return _frame(device, sender, IPV4, reset)
         else:
             # A port forward can change both the destination and
             # service.

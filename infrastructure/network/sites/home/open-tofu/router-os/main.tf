@@ -39,6 +39,12 @@ module "system" {
 
 module "services" {
   source = "./services"
+  domain = local.home_names.domain
+
+  names = {
+    for name, device in local.home_names.names :
+    name => local.device_addresses[device]
+  }
 
   vlans = {
     for name, manifest in local.vlan_manifests : name => merge(

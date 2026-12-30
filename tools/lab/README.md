@@ -333,7 +333,11 @@ from the [VLAN file’s][vlans] `dhcp_range` or silence if absent.
 Expect silence on the WAN and forbidden VLANs. Offers must name
 the gateway as router, DNS and time server. CHR offers from the
 top of a range, so the lab can’t confirm its bounds. The [offline
-`dhcp` test][dhcp] checks both ends on sample VLANs.
+`services` test][dhcp] checks both ends on sample VLANs.
+
+Each device asks for the time and both addresses (IPv4 and IPv6)
+of a made-up name. The lab replaces `names.yaml` and skips reverse
+lookups. Offline it can’t check Cloudflare’s TLS chain or CHR’s time.
 
 Each tries WinBox, Telnet and ping by MAC address. The lab checks
 only for a reply to the first packet. It never logs in. Only
@@ -360,9 +364,11 @@ and samples both ends of address ranges and blocks. It can miss
 rules limited to one internet address or part of a source VLAN.
 The table can’t allow port forwards or `internet` as a source.
 
-On CHR, an allowed UDP port passes even when nothing listens.
-The lab counts “port unreachable” as a reply. It can miss a
-forbidden UDP service such as DNS if it ignores the probe.
+“Port unreachable” counts as a reply only for devices behind CHR.
+CHR itself must answer. For a new UDP service on the router, add
+a real request to `_udp_payload` in [packets.py](models/packets.py)
+and let its first byte pass the filter in `_answer_ipv4`.
+The lab can miss a forbidden service that ignores the request.
 
 The [offline firewall test][ipv6] checks IPv6 is off. The traffic
 check skips neighbour announcements, other protocols, speed,
@@ -464,9 +470,14 @@ addresses. The lab withholds OpenTofu output by design.
       means an unexpected DHCP offer. Check the range or reservation.
       `blocked (address)` means no reply. `with wrong gateway` flags
       a bad or missing gateway. `wrong DNS` and `wrong NTP` likewise.
+    - `udp 53` expects the gateway’s IPv4 address. `udp 53 AAAA`
+      asks for IPv6 and accepts an empty answer without errors.
+      If only that fails, check the `dead_end` records and route in
+      [dns.tf][dns]. A missing route flags only some devices.
+      `udp 123` needs any reply to a time request.
     - `personal to 10.10.40.11 open (tcp 8123)` means unexpected
       delivery or reply. Look for that address in the rules.
-    - `blocked` means the lab never saw delivery or never saw a
+    - `blocked` means the lab missed delivery or got no acceptable
       reply. Check the default route for internet traffic and
       the listening service for TCP to CHR.
     - `from 10.10.40.204` means the wrong source. Check NAT.
@@ -643,6 +654,8 @@ scenarios to check the actual runtime.
 [vlans]: ../../infrastructure/network/sites/home/vlans/
 [dhcp]:
   ../../infrastructure/network/sites/home/open-tofu/router-os/tests/topology.tftest.hcl
+[dns]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/services/dns.tf
 [router]: ../../infrastructure/network/sites/home/open-tofu/router-os/
 [script]:
   ../../infrastructure/network/sites/home/open-tofu/router-os/first-run/console.rsc

@@ -56,7 +56,10 @@ MAC_WINBOX_VLAN = "trusted"
 # Write ANYTHING or a list of "ping", "tcp 22" or "udp 53".
 ANYTHING = "anything"
 ALLOWED = {
-    "every VLAN":        {"own gateway": ["ping"]},
+    # DNS uses TCP for long answers. UDP 123 is the time.
+    "every VLAN": {
+        "own gateway": ["ping", "udp 53", "tcp 53", "udp 123"],
+    },
     "personal":          {"internet": ANYTHING},
     "guests":            {"internet": ANYTHING},
     "home-automation":   {"internet": ANYTHING},

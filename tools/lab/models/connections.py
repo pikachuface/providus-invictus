@@ -12,6 +12,10 @@ WAN_GATEWAY = "192.0.2.1"
 WAN_ADDRESS = "192.0.2.2"
 INTERNET_HOST = "198.51.100.7"  # Beyond the default gateway.
 PORT_HOSTS = range(201, 209)
+DOMAIN = "home.test"
+# Only the dead end in services/dns.tf lets RouterOS answer this
+# question locally. Otherwise it sends it to the internet.
+DNS_AAAA = "udp 53 AAAA"
 DIFFERENCE_LIMIT = 5
 SERVICE_LIMIT = 6
 DEVICE_NAME = re.compile(r"[a-z0-9-]{1,40}")
@@ -120,6 +124,12 @@ def vlan_settings(text):
     if "start" in fields:
         pool = fields["start"], fields["end"]
     return Vlan(int(fields["vlan_id"]), fields["gateway"], pool)
+
+
+def names_yaml(vlans):
+    """Name each gateway after its VLAN in a made-up domain."""
+    names = "".join(f"  {v}: {v}/gateway\n" for v in sorted(vlans))
+    return f"domain: {DOMAIN}\nnames:\n{names}"
 
 
 # Ignore the tag so sandbox.py can reserve the DHCP client MAC
@@ -276,6 +286,7 @@ def attempts(vlans, ports, devices, allowed, bridge_mac, wan_mac,
                 permitted = trusted and service == "WinBox"
                 yield Check(source, target, service, permitted, pair)
             continue
+        grants = _permissions(source, target, allowed, services)
         # A reserved device must get its own address, others one
         # from the range. Without either, expect silence.
         if target is routers[source.vlan]:
@@ -285,7 +296,9 @@ def attempts(vlans, ports, devices, allowed, bridge_mac, wan_mac,
                 offer_range = source.address, source.address
             yield Check(source, target, "address", bool(offer_range),
                         pair, offer_range)
-        grants = _permissions(source, target, allowed, services)
+
+            yield Check(source, target, DNS_AAAA, "udp 53" in grants,
+                        pair)
         for service in services:
             permitted = service in grants
             yield Check(source, target, service, permitted, pair)
@@ -317,12 +330,12 @@ def differences(checks, violations, pending):
 
     services = {c.service for c in checks
                 if c.target is not ROUTER_BY_MAC
-                and c.service != "address"}
+                and c.service not in ("address", DNS_AAAA)}
     lines = []
     examples = list(groups.items())[:DIFFERENCE_LIMIT]
     for (pair, fault), affected in examples:
         what = ", ".join(sorted(affected)[:SERVICE_LIMIT])
-        if affected == services:
+        if affected - {DNS_AAAA} == services:
             what = access.ANYTHING
         elif len(affected) > SERVICE_LIMIT:
             what += f" and {len(affected) - SERVICE_LIMIT} more"

@@ -1,3 +1,11 @@
+variable "domain" {
+  type = string
+}
+
+variable "names" {
+  type = map(string)
+}
+
 variable "vlans" {
   type = map(object({
     interface = string

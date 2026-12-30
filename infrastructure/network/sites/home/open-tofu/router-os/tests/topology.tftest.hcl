@@ -267,11 +267,14 @@ run "mac_access" {
   }
 }
 
-run "dhcp" {
+run "services" {
   command = plan
   module { source = "./services" }
 
   variables {
+    domain = "home.test"
+    names  = { printer = "10.0.2.9" }
+
     vlans = {
       for name, id in { open = 1, closed = 2 } : name => {
         interface            = "vlan-${name}"
@@ -316,7 +319,8 @@ run "dhcp" {
       for net in routeros_ip_dhcp_server_network.vlan :
       net.address => net.gateway
       if net.dns_server == tolist([net.gateway]) &&
-      net.ntp_server == tolist([net.gateway])
+      net.ntp_server == tolist([net.gateway]) &&
+      net.domain == var.domain
     } == { for v in var.vlans : v.subnet => v.gateway }
     error_message = "Offer each gateway as router, DNS and NTP."
   }
@@ -331,5 +335,22 @@ run "dhcp" {
       ["open", "10.0.1.9", "02:00:00:00:00:01", "printer"],
     ]
     error_message = "Bind each reservation to its VLAN and device."
+  }
+
+  assert {
+    condition = {
+      for record in routeros_ip_dns_record.device :
+      record.name => record.address if record.type == "A"
+    } == { "printer.home.test" = "10.0.2.9" }
+    error_message = "Each name needs the address of its device."
+  }
+
+  assert {
+    condition = (
+      startswith(routeros_ip_dns.resolver.use_doh_server, "https:") &&
+      routeros_ip_dns.resolver.verify_doh_cert &&
+      try(length(routeros_ip_dns.resolver.servers), 0) == 0
+    )
+    error_message = "Require verified DNS over HTTPS."
   }
 }
