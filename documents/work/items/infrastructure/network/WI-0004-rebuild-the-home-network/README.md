@@ -8,7 +8,7 @@ Recover the MikroTik RB5009UG+S+IN from factory defaults with one
 command on the Linux workstation. Keep local networking, DNS and
 administration available when the internet or the servers are down.
 
-**Firewall rules and NAT are in the code. We haven’t applied
+**Firewall rules, NAT and DHCP are in the code. We haven’t applied
 them to the RB5009.** The recovery command does not exist yet.
 Keep one Ethernet cable on **port 3** throughout recovery.
 Prove a fresh login there before enabling default-deny rules.
@@ -29,8 +29,10 @@ There is no separate recovery port.
 
 ## Resume the work
 
-**Next decision.** Should we start with DHCP or DNS? Each needs
-separate owner approval.
+**Next decision.** DNS and NTP. [DHCP](services.md#serve-each-vlan)
+is in the code but can’t go to the RB5009 yet. The announced DNS
+and time server doesn’t answer, and the 3D printer’s missing MAC
+stops every plan.
 
 On 2026-12-29 the coordinator compared the [RouterOS root][root]
 and [mocked plan][wiring] with the [network design](access.md).
@@ -98,25 +100,17 @@ No CHR or live tests ran at `8b9436b`. The live router and AP
 settings, advertised routes and recovery procedure remain unverified.
 
 - [The RouterOS root][root] wires switching, routing, firewall
-  rules, NAT and [MAC access][system]. The [VLAN loader][loader]
-  reads seven [manifests][vlans]. DHCP, operational DNS and the
-  system’s identity and service settings still need implementation
-  and wiring.
+  rules, NAT, [MAC access][system] and DHCP. The [VLAN loader][loader]
+  reads seven [manifests][vlans]. DNS, NTP and the remaining system
+  settings still need implementation and wiring.
 - The [bridge][bridge] assigns port 3 to Trusted 90 and port 4
   to untagged Management 99. Port 4 also carries [tagged VLANs
   30 and 40][tags] for Proxmox VMs. [Port 7 is disabled][ports].
-- The [manifest tests][cases] now cover malformed subnets,
-  duplicate VLAN IDs and null DHCP range endpoints. Six DHCP
-  reservations still pass [validation][rules] with placeholder
-  MAC addresses. Replace them with verified addresses before
-  creating leases.
-- PRs #9 and #10 merged into earlier parent branches. The module
-  renames (`50b475f`) and DHCP validation, service wiring and
-  interface output (`f391789`) were absent from the earlier
-  baseline (`b112e27`, matching `5466dd6` for the home files).
-  Review what to reuse before duplicating or restoring either
-  change. Retain the current module boundaries unless a concrete
-  problem warrants changing them.
+- [Manifest tests][cases] cover [validation][rules] of malformed
+  subnets, duplicate VLAN IDs and null DHCP range endpoints.
+- Review PR #9’s module renames (`50b475f`) before reuse. They
+  were absent at `b112e27` (home files matched `5466dd6`). Keep
+  module boundaries unless a concrete problem warrants a change.
 
 ## Firewall rules and NAT
 

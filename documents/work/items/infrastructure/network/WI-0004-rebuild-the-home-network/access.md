@@ -15,7 +15,7 @@ neighbour announcements. To allow more IP traffic, [add a rule][add].
 **Blocked until their rules exist.** Personal’s applications,
 Home Automation’s access to Home Assistant and MQTT, Proxmox
 backups and the AP’s controller connection. Confirm their
-addresses and ports first. DHCP, DNS, mDNS, NTP and RADIUS rules
+addresses and ports first. DNS, mDNS, NTP and RADIUS rules
 come with those services. Until then no VLAN gets DNS or time
 from the router. Management can’t use outside DNS either, so its
 updates by host name fail.
@@ -104,8 +104,7 @@ which step needs direct access before proposing a temporary change.
 
 Handle IP traffic addressed to the MikroTik in the input chain.
 Permit [basic network services](services.md#serve-each-vlan) on
-the relevant interfaces. Keep DHCP discovery working before the
-client has an address.
+the relevant interfaces. DHCP needs no rule.
 
 For IP administration require **all three** conditions.
 
@@ -231,11 +230,10 @@ Check that administration works independently of Wi-Fi and the servers.
 
 ## Test the policy
 
-The [lab][traffic] checks MAC access, VLAN gateways, IPv4 traffic
-to and through CHR and source NAT. On **port 2** it plays the AP
-and checks which [tags](#connect-the-ports) get a gateway reply.
-It can’t tell you which tags the real AP sends or whether it
-isolates clients.
+The [lab][traffic] checks MAC access, DHCP offers, VLAN gateways,
+IPv4 to and through CHR and source NAT. On **port 2** it plays the
+AP and checks which [tags](#connect-the-ports) get a gateway reply.
+It can’t tell which tags the real AP sends or if it isolates clients.
 
 The lab skips announcements. The [offline `mac_access` test][topology]
 checks their settings.
