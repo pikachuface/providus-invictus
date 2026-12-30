@@ -112,6 +112,8 @@ class SandboxTests(TestCase):
             *router.glob("*/*.tf"),
             router / ".terraform.lock.hcl",
             router / "first-run/console.rsc",
+            *router.glob("*/authorities/*.crt"),
+            home / "names.yaml",
             *vlans,
         }
 

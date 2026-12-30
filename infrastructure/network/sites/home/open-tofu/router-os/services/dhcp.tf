@@ -34,6 +34,7 @@ resource "routeros_ip_dhcp_server_network" "vlan" {
 
   address    = each.value.subnet
   gateway    = each.value.gateway
+  domain     = var.domain
   dns_server = [each.value.gateway]
   ntp_server = [each.value.gateway]
 }

@@ -1,0 +1,16 @@
+# Purpose:
+#   Resolve home names without internet. The router answers for this
+#   whole domain, so internet services need names outside it.
+
+domain: home.filip-gajdusek.com
+
+# Use VLAN/device from vlans/ or VLAN/gateway for the router itself.
+names:
+  router: management/gateway
+  wifi-ap: management/access-point
+  proxmox: management/proxmox-server
+  home-auto: servers/vm-home-assistant
+  octo-print: home-automation/3d-printer
+
+  # New access points look for their controller under this name.
+  unifi: trusted/personal-workstation
