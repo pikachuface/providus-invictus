@@ -29,8 +29,8 @@ There is no separate recovery port.
 
 ## Resume the work
 
-**Next decision.** Review the [system policy proposal][system]
-for WinBox and Telnet by MAC address and neighbour discovery.
+**Next decision.** Should we start with DHCP or DNS? Each needs
+separate owner approval.
 
 On 2026-12-29 the coordinator compared the [RouterOS root][root]
 and [mocked plan][wiring] with the [network design](access.md).
@@ -38,9 +38,8 @@ The review found no gaps in essential switching or routing.
 [Factory adoption of the access point (AP)][adoption] remains
 a proposal.
 
-DHCP and DNS each need separate approval. Rehearse [recovery][lab]
-on an isolated RouterOS CHR VM on KVM before moving on to Proxmox,
-Talos Linux and Kubernetes.
+Rehearse [recovery][lab] on an isolated RouterOS CHR VM on KVM
+before moving on to Proxmox, Talos Linux and Kubernetes.
 
 | When you need to… | Read |
 | --- | --- |
@@ -99,9 +98,10 @@ No CHR or live tests ran at `8b9436b`. The live router and AP
 settings, advertised routes and recovery procedure remain unverified.
 
 - [The RouterOS root][root] wires switching, routing, firewall
-  rules and NAT. The [VLAN loader][loader] reads seven
-  [manifests][vlans]. DHCP, operational DNS and system policies
-  still need implementation and wiring.
+  rules, NAT and [MAC access][system]. The [VLAN loader][loader]
+  reads seven [manifests][vlans]. DHCP, operational DNS and the
+  system’s identity and service settings still need implementation
+  and wiring.
 - The [bridge][bridge] assigns port 3 to Trusted 90 and port 4
   to untagged Management 99. Port 4 also carries [tagged VLANs
   30 and 40][tags] for Proxmox VMs. [Port 7 is disabled][ports].
@@ -140,6 +140,10 @@ With a wrong administration rule the next plan finished in
 [lab][apply] now waits for that flag to clear on every filter
 rule.
 
+An interface list has no such flag. RouterOS held back later
+changes to it for 1.1 seconds, and once the lab checked too early
+and missed Guests on the list. It now waits two more seconds.
+
 **Results at `608a1b0`.** We used clean or disposable copies.
 Nothing was skipped. Offline, 20 manifests, 305 component tests
 (195 lab), 378 runner self-tests and 38 OpenTofu tests passed.
@@ -155,6 +159,21 @@ Each planted mistake below used its own guest.
 | Rule that RouterOS never uses | `reason=deadline` |
 | Misspelled field or a device without a stand-in | `reason=plan failed` |
 | NAT on an interface that doesn’t exist | `reason=apply failed` |
+
+**Access by MAC address, checked at `b074074`.** On disposable CHR
+7.24.8 guests on 30 December 2026, every VLAN and the WAN first saw
+MNDP, CDP and LLDP and got replies from MAC Telnet, WinBox and ping.
+With the change only MAC WinBox from Trusted answered. It still did
+when a rule dropped all input. In 35 seconds of listening we heard
+only MNDP, and only on port 3.
+
+The lab named all ten mistakes we planted, such as Guests or the WAN
+on the list, MAC ping left on and the module not called. We repeated
+the check 80 times on three guests without a false alarm. All 13
+scenarios passed in 104 seconds. The first plan showed exactly
+6 unchanged imports and 61 additions. Offline, 19 manifests, 298
+component tests (210 lab), 378 runner self-tests and 39 OpenTofu
+tests passed.
 
 ## Owner decisions
 

@@ -372,9 +372,6 @@ on three guests without a false alarm.
 
 ## Next decision
 
-Next, review the [WI-0004 system policy proposal][system] for
-WinBox and Telnet by MAC address and neighbour discovery.
-
 [Interrupted apply recovery][proposals] still needs separate
 owner approval. We stopped OpenTofu at seven points during
 initial rule creation on CHR.
@@ -450,7 +447,5 @@ guest for tools.
 [hardware]: https://github.com/pikachuface/magnum-opus-archive/pull/46
 [design]: router-os.md#why-check-traffic-this-way
 [traffic]: ../../../../../../tools/lab/README.md#check-traffic
-[system]:
-  ../../network/WI-0004-rebuild-the-home-network/access.md#protect-the-router
 [network]: ../../network/WI-0004-rebuild-the-home-network/README.md
 [policy]: ../../network/WI-0004-rebuild-the-home-network/access.md

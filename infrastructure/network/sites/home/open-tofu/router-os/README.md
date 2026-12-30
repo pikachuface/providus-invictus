@@ -7,6 +7,7 @@ RouterOS configuration managed with OpenTofu.
 
 - [Access point on port 2](#access-point-on-port-2)
 - [Firewall rules](#firewall-rules)
+- [Access by MAC address](#access-by-mac-address)
 - [Choose the router hardware](#choose-the-router-hardware)
 - [Why REST?](#why-rest)
 - [First run on CHR](#first-run-on-chr)
@@ -42,7 +43,7 @@ a separate proposal. The normal configuration has no such mode.
 **The [current rules][policy] haven’t been applied to the RB5009.**
 Doing so needs separate owner approval.
 
-To allow a connection, add a rule with a unique `name` in
+To allow an IP connection, add a rule with a unique `name` in
 [`input.tf`](firewall/input.tf) for traffic **to** the router or
 [`forward.tf`](firewall/forward.tf) for traffic **through** it.
 
@@ -106,6 +107,17 @@ seconds after apply before [testing a fresh login][recovery].
 each chain](firewall/filter.tf) accepts established and related
 traffic. On 2026-12-30 we removed a rule on CHR 7.24.8. A ping
 and a UDP exchange continued until CHR forgot the connections.
+
+## Access by MAC address
+
+MAC access bypasses the IP firewall. Edit services in
+[`mac-access.tf`](system/mac-access.tf). MAC Telnet, MAC ping,
+CDP and LLDP are off. Only Trusted has MAC WinBox and gets MNDP
+announcements. One list controls both.
+
+To change the VLAN (Trusted), set `trusted_interface` in
+[`main.tf`](main.tf) and `MAC_WINBOX_VLAN` in [access.py][access].
+**Deleting the module blocks MAC WinBox for everyone.**
 
 ## Choose the router hardware
 
@@ -190,7 +202,7 @@ The [manifest tests](tests/manifests.tftest.hcl) reuse
 `./switching` directly and expect
 [input validation](switching/variables.tf#L22-L62) to reject
 `var.hardware`. The topology tests mock RouterOS and inspect
-the root, bridge ports, VLANs and gateway addresses.
+the root, bridge ports, VLANs, gateway addresses and MAC access.
 The [firewall test](tests/firewall.tftest.hcl) checks the mocked
 plan for the final drops, Guests, Work, router administration,
 WAN ingress, enabled filter and NAT rules and disabled IPv6.
@@ -246,6 +258,8 @@ that interface.
 In `module.firewall`, check that NAT and internet rules use
 `port_1_wan` and each rule pairs interfaces and subnets from
 the same VLAN.
+
+In `module.system`, check that only `vlan-trusted` is on the list.
 
 [spare roles]: switching/ports.tf
 [access]: ../../../../../../tools/lab/models/access.py

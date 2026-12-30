@@ -8,10 +8,9 @@ gateway and reach the internet (Management only on TCP 80 and
 443). Trusted can reach any routed destination and administer
 `10.10.99.1` on TCP 22, 443 and 8291. Home Assistant can reach
 all of Home Automation. The firewall drops other new IP
-connections. No port forwards. To allow more, [add a rule][add].
-
-**Still open.** On CHR, [MAC Telnet and MAC WinBox][mac-access]
-answered Guests, IoT, Work and the WAN despite the firewall.
+connections. No port forwards. Only Trusted can [use WinBox by
+MAC address][mac-access] or see the router’s name and version in
+neighbour announcements. To allow more IP traffic, [add a rule][add].
 
 **Blocked until their rules exist.** Personal’s applications,
 Home Automation’s access to Home Assistant and MQTT, Proxmox
@@ -103,7 +102,7 @@ which step needs direct access before proposing a temporary change.
 
 ## Protect the router
 
-Handle traffic addressed to the MikroTik in the input chain.
+Handle IP traffic addressed to the MikroTik in the input chain.
 Permit [basic network services](services.md#serve-each-vlan) on
 the relevant interfaces. Keep DHCP discovery working before the
 client has an address.
@@ -133,19 +132,14 @@ Verify the replacement administrator and recovery login before
 disabling the default `admin` account. Keep logins independent of
 RADIUS and leave credential values out of the repository.
 
-**[MAC access][mac] bypasses the IP firewall.** With all rules
-active, CHR 7.24.8 answered MAC Telnet and MAC WinBox from
-Guests, IoT, Work and the WAN. It also announced itself on every
-VLAN and the WAN over MikroTik neighbour discovery (MNDP), CDP
-and LLDP. Limiting all of this to Trusted worked in a separate
-trial. Ten seconds later Guests got no answer from MAC Telnet
-or MAC WinBox, while MAC WinBox still answered the workstation.
+**[MAC access][mac] bypasses the IP firewall.** Before the change
+even the WAN got replies and announcements on CHR. On 30 December
+2026 the owner approved the [change][settings] for code and
+disposable CHR guests only. Limit MAC WinBox and MNDP to Trusted.
+Disable MAC Telnet, MAC ping, CDP and LLDP.
 
-The settings below aren’t in the code yet and need separate
-approval. Restrict MAC WinBox and MNDP to Trusted. Exclude the
-whole bridge and the physical workstation port from the
-discovery allowlist. Disable MAC Telnet, MAC ping, CDP and LLDP.
-Test MAC access on port 3 before relying on it for recovery.
+**Test a MAC WinBox login on RB5009 port 3** before relying on
+it to recover from a bad firewall rule.
 
 Allow ping to each VLAN's own gateway. Accept Wi-Fi RADIUS requests
 only from the AP. If you adopt the [monitoring proposal](services.md#collect-logs-and-metrics),
@@ -237,11 +231,14 @@ Check that administration works independently of Wi-Fi and the servers.
 
 ## Test the policy
 
-The [lab][traffic] checks VLAN gateway access, IPv4 connections
+The [lab][traffic] checks MAC access, VLAN gateways, IPv4 traffic
 to and through CHR and source NAT. On **port 2** it plays the AP
 and checks which [tags](#connect-the-ports) get a gateway reply.
 It can’t tell you which tags the real AP sends or whether it
 isolates clients.
+
+The lab skips announcements. The [offline `mac_access` test][topology]
+checks their settings.
 
 With owner approval, check the [AP settings][ap-notes] and use
 real devices and fresh connections for the following checks.
@@ -281,6 +278,8 @@ real devices and fresh connections for the following checks.
 [management]: ../../../../../../infrastructure/network/sites/home/vlans/management.yaml
 [add]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#firewall-rules
 [mac-access]: #protect-the-router
+[settings]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#access-by-mac-address
+[topology]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/tests/topology.tftest.hcl
 [ipv6]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/firewall/ipv6.tf
 [order]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/firewall/filter.tf
 [filter]: https://manual.mikrotik.com/docs/firewall-and-quality-of-service/firewall/filter/
