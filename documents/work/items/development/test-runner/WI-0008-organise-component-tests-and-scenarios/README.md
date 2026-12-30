@@ -33,7 +33,7 @@ supervisor rejects missing cleanup evidence. Starting a fresh
 guest after the launcher dies answers a different question.
 We want to find both checks without starting a guest by accident.
 
-The owner agreed to [group tests by what they check][placement]
+The owner agreed to group tests by what they check
 and keep execution a separate choice. The runner’s own tests
 belong beside the other component suites, but must still run
 independently when a project suite or its execution module
@@ -199,8 +199,6 @@ assertion catches it. A provider startup failure would prove
 nothing about that assertion.
 
 [lab]: ../../../../../../tools/lab/README.md
-[placement]:
-  ../../../../../knowledge/conventions/general/testing/README.md#choose-where-to-put-a-test
 [base]:
   https://github.com/pikachuface/magnum-opus/tree/2d1b5413a9fa5c15dd441205574ab5b9be0f32fa
 [migration]:

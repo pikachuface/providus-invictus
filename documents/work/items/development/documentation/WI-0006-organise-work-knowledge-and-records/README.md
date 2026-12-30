@@ -19,7 +19,7 @@ and follow a decision back to the evidence available at the time.
 ## Where we stand
 
 **Both PRs merged into `main`.** [PR #40][first] added this item
-and updated the [project organisation convention][rule] at
+and updated the project organisation convention at
 `75f95e9`. [PR #41][migration] moved the documentation into
 [work, knowledge and records][entry] at `faca097`. Only the
 image path changed in the root letter.
@@ -33,7 +33,6 @@ lets several PRs refer to it without moving or copying it.
 - [Work][work] keeps the current plan with the item. Its ID and
   path stay the same as its status changes.
 - [Knowledge][knowledge] holds the guidance that applies today.
-  Only `conventions/` and `.agent-instructions/` supply briefs.
 - [Records][records] holds audits and selected PR summaries.
   Full discussions stay on GitHub. Raw diagnostics, sessions
   and [Trace cases][trace] stay private.
@@ -48,18 +47,16 @@ The Trace results come from the review at `22c966a`.
 - [x] Find [PR #39][pr] by number. Follow its result, limits and
   original decision. Follow the item back to the PR.
 - [x] Find both WI-0002 drafts and both unattached
-  `architect-examples` notes under [Open drafts][drafts].
+  `architect-examples` notes under Open drafts.
 - [x] Check local links, headings and the unchanged root image.
-- [x] [Rebuild the briefs][build] offline. Compared with `1b16140`,
+- [x] Rebuild the briefs offline. Compared with `1b16140`,
   the 11 briefs retained the same 48 source IDs, 213 assignments
   and example code. Source links resolved at the new paths.
-  All 22 [compiler tests][tests] passed, including exclusion of
+  All 22 compiler tests passed, including exclusion of
   drafts in both locations and historical records.
 
 [first]: https://github.com/pikachuface/magnum-opus/pull/40
 [migration]: https://github.com/pikachuface/magnum-opus/pull/41
-[rule]:
-  ../../../../../knowledge/conventions/architecture/project-organisation.md
 [entry]: ../../../../../README.md
 [work]: ../../../../README.md
 [knowledge]: ../../../../../knowledge/README.md
@@ -68,7 +65,4 @@ The Trace results come from the review at `22c966a`.
 [decision]:
   ../../agents/WI-0005-trace-agent-decisions/history.md#the-offline-decision
 [pr]: ../../../../../records/pull-requests/0039/README.md
-[drafts]: ../../../../proposals/README.md#open-drafts
 [trace]: ../../../../../../tools/agents/trace/README.md
-[build]: ../../../../../knowledge/guides/development/agent-instructions.md
-[tests]: ../../../../../../tests/components/tools/agents/docs/
