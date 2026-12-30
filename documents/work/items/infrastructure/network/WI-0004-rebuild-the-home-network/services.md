@@ -51,51 +51,48 @@ See [Addresses for devices][devices] and the [lab checks][lab].
 **Checked at `b653545`.** All 113 lab checks behaved as designed, 17 of
 them for DHCP. The lab named or stopped 14 planted mistakes. It
 can’t see a range that starts too early or a reservation without
-its VLAN. The offline `dhcp` test catches both. In 78 repeats on three
-guests there was no false alarm.
+its VLAN. The offline test (now `services`) catches both. In 78
+repeats on three guests there was no false alarm.
 
-**Wait for DNS and NTP before applying to the RB5009.** DHCP already
-announces both, and neither answers yet. On the appropriate LAN
-interfaces, allow DNS on UDP and TCP 53 and NTP on UDP 123. The
-router synchronises with external NTP
-servers. Clients may also use external time sources where their
-internet policy permits. Leave [local clock fallback][ntp] off
-to avoid distributing inaccurate time after a cold start.
-
-**Cold start.** Give the router a time source it can reach before
-encrypted DNS works. Certificate checks depend on the clock.
-Verify the clock, DNS, authentication and recovery path with
-and without the WAN. Local administration must remain possible
-even if certificate validation fails.
+On 30 December 2026 the owner approved Cloudflare for DNS and NTP.
+The router [gets time by IP][time] from two servers so it can check
+certificates before DNS works. It never shares its [own clock][ntp]
+until synchronised. After an offline restart it gives no usable
+time. Clients may use outside servers where policy permits.
 
 ## Resolve private and public names
 
-Keep the LAN path direct. Clients use the MikroTik for local
-records under `home.filip-gajdusek.com`. Guests, Work and IoT can
-resolve those names. The [access policy](access.md#route-between-vlans)
-determines which services they can reach.
+Every VLAN, Guests included, can resolve [home names][names] offline.
+DHCP supplies `home.filip-gajdusek.com`. Clients that append it can
+use `proxmox` or `home-auto`. Addresses can stay cached for five
+minutes. New APs look for `unifi`, which points to the workstation.
+[Policy](access.md#route-between-vlans) decides who can connect.
 
-| Intended name | Local destination |
-| --- | --- |
-| `router.home.filip-gajdusek.com` | Management gateway `10.10.99.1` |
-| `proxmox.home.filip-gajdusek.com` | Proxmox `10.10.99.10` |
-| `home-assistant.home.filip-gajdusek.com` | Home Assistant `10.10.40.12` |
-| `unifi.home.filip-gajdusek.com` | UniFi Network on the Trusted Linux workstation `10.10.90.10` |
+RouterOS answers only IPv4 and reverse lookups from an A record.
+It would send other queries like IPv6 lookups to the internet.
+For the whole home domain and all `10.10.` addresses, [forwarding
+records][dns-file] direct them to a route that drops them. Empty
+replies save up to ten seconds offline. `NXDOMAIN` hid real names too.
 
-Reserve the same names for authorised remote access later.
-Publish only specifically chosen public hostnames through
-[Cloudflare Tunnel][tunnel]. `portfolio.filip-gajdusek.com` is
-an example. Keep the private service addresses out of public DNS.
+**Public names.** The router sends public queries encrypted to
+[Cloudflare][cloudflare] at `https://1.1.1.1/dns-query` and verifies
+its certificate. The owner chose it although Quad9 needs no extra
+roots. On 30 December 2026 the root was `SSL.com TLS ECC Root CA
+2022`. Three [spares][roots] cover SSL.com and Google Trust Services.
 
-Replace the [unused upstream list][dns-file] with the standard
-[Cloudflare resolver][cloudflare] at
-`https://cloudflare-dns.com/dns-query`. Enable certificate
-verification and make the resolver hostname available at startup.
-Use no plaintext fallback. When that resolver is unreachable,
-uncached public queries can fail. The [RouterOS DNS manual][dns]
-describes the single upstream DoH endpoint and static records.
+**No fallback.** A wrong clock, unknown issuer or unreachable
+resolver can [stop uncached public lookups][failure]. Home names
+and administration by address still work.
 
-Use [the router's mDNS repeater][dns] between Personal and Servers.
+**Naming decision, 30 December 2026.** Public services get one label
+before `filip-gajdusek.com`, such as `vaultwarden`. Cloudflare’s
+[free TLS][coverage] covers no more. Home and private VPN names may
+have more, such as `proxmox.home`. Publishing services through
+[Cloudflare Tunnel][tunnel] is an idea. No public service is approved.
+
+Keep home and private VPN addresses out of public DNS.
+
+**Proposed mDNS.** Use [the repeater][dns] on Personal and Servers.
 Allow IPv4 mDNS to the router on UDP 5353 on those interfaces.
 The later IoT isolation decision supersedes the earlier three-VLAN
 proposal. Leave VLAN 30 out of the shared repeater. Home Assistant
@@ -120,11 +117,12 @@ Run central issuance on `vm-identity` (`10.10.40.10`) alongside
 LLDAP, authentik and OpenBao. The owner intends to run OpenBao as
 a static pod there. The VM's own provisioning is separate work.
 
-1. Use [Let's Encrypt DNS-01][acme] with Cloudflare. The issuer
-   publishes challenge records without opening inbound WAN ports.
-   Keep the DNS API token encrypted at rest with SOPS and age.
-   Limit it to the required zone and issuance process. The token
-   can affect public records in the same zone.
+1. Use [Let's Encrypt DNS-01][acme] with Cloudflare. The ACME
+   client on `vm-identity` needs no inbound WAN ports. It must check
+   its challenge records at public name servers because the router
+   finds none under `home`.
+   Encrypt the DNS API token at rest with SOPS and age. Limit it to
+   the issuer and zone. It can change public records there.
 2. Issue separate certificates for infrastructure hosts. Consider
    a wildcard only for services sharing a reverse proxy.
 3. The MikroTik retrieves only its own renewal from `vm-identity`
@@ -183,6 +181,21 @@ packets already waiting at an upstream bottleneck.
 
 ## Test the services
 
+**Disposable CHR 7.24.8 guests, 30 December 2026.** One lookup at
+Cloudflare’s real resolver took 0.08 seconds with the roots and
+failed without them. With two stand-in time servers the clock
+synchronised in about eight seconds. Until then the router
+marked its replies as unsynchronised.
+The next plan caught edited, disabled or deleted records, an added
+plain DNS server, disabled certificate checks, a missing root and
+a changed time source. It missed added records.
+
+**Checked at `9bfff09`.** All 132 lab checks behaved as designed, 19
+of them for names and time. The lab named 14 planted mistakes and
+stopped two broken certificate settings. It can’t see plain DNS to
+the internet or a disabled time client. In 90 repeats on three guests
+there was no false alarm.
+
 Start with a client on each VLAN and confirm both success and
 failure cases.
 
@@ -226,6 +239,11 @@ unshaped. Record the result before proposing any bandwidth cap.
 [devices]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#addresses-for-devices
 [lab]: ../../../../../../tools/lab/README.md#check-traffic
+[names]: ../../../../../../infrastructure/network/sites/home/names.yaml
+[time]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/services/time.tf
+[roots]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/services/authorities/
+[failure]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#when-public-names-fail
+[coverage]: https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/#hostname-coverage
 [dns-file]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/services/dns.tf
 [dhcp]: https://manual.mikrotik.com/docs/cli-reference/ip/dhcp-server/
 [ntp]: https://manual.mikrotik.com/docs/cli-reference/system/ntp/server/

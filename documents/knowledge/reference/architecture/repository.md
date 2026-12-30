@@ -37,6 +37,7 @@ its VLAN definitions alongside the tools that use them.
 
 ```text
 infrastructure/network/sites/home/
+├── names.yaml
 ├── open-tofu/
 │   └── router-os/
 └── vlans/

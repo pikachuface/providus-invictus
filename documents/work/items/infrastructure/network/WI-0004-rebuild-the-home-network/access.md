@@ -3,8 +3,10 @@
 Use this [home network design](README.md) to decide who may start
 a connection and where to enforce that decision.
 
-**In the code, not yet on the RB5009.** Each VLAN can ping its
-gateway and reach the internet (Management only on TCP 80 and
+**In the code, not yet on the RB5009.** The router accepts ping,
+DNS (UDP and TCP 53) and NTP (UDP 123) only from each VLAN to its
+own gateway. It blocks all three from the WAN. Each VLAN can
+reach the internet (Management only on TCP 80 and
 443). Trusted can reach any routed destination and administer
 `10.10.99.1` on TCP 22, 443 and 8291. Home Assistant can reach
 all of Home Automation. The firewall drops other new IP
@@ -15,10 +17,7 @@ neighbour announcements. To allow more IP traffic, [add a rule][add].
 **Blocked until their rules exist.** Personal’s applications,
 Home Automation’s access to Home Assistant and MQTT, Proxmox
 backups and the AP’s controller connection. Confirm their
-addresses and ports first. DNS, mDNS, NTP and RADIUS rules
-come with those services. Until then no VLAN gets DNS or time
-from the router. Management can’t use outside DNS either, so its
-updates by host name fail.
+addresses and ports first. Rules for mDNS and RADIUS come later.
 
 <details open>
 <summary><strong>Contents</strong></summary>

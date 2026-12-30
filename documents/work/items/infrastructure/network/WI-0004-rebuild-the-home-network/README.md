@@ -8,8 +8,8 @@ Recover the MikroTik RB5009UG+S+IN from factory defaults with one
 command on the Linux workstation. Keep local networking, DNS and
 administration available when the internet or the servers are down.
 
-**Firewall rules, NAT and DHCP are in the code. We haven’t applied
-them to the RB5009.** The recovery command does not exist yet.
+**Firewall rules, NAT, DHCP, DNS and NTP are in the code.
+None of it has run on the RB5009.** There’s no recovery command yet.
 Keep one Ethernet cable on **port 3** throughout recovery.
 Prove a fresh login there before enabling default-deny rules.
 There is no separate recovery port.
@@ -29,10 +29,9 @@ There is no separate recovery port.
 
 ## Resume the work
 
-**Next decision.** DNS and NTP. [DHCP](services.md#serve-each-vlan)
-is in the code but can’t go to the RB5009 yet. The announced DNS
-and time server doesn’t answer, and the 3D printer’s missing MAC
-stops every plan.
+**Next decision.** The owner picks a [blocked connection](access.md)
+or a [proposal](services.md). The RB5009 plan needs the 3D printer’s
+MAC address. Applying it needs separate owner approval.
 
 On 2026-12-29 the coordinator compared the [RouterOS root][root]
 and [mocked plan][wiring] with the [network design](access.md).
@@ -100,9 +99,9 @@ No CHR or live tests ran at `8b9436b`. The live router and AP
 settings, advertised routes and recovery procedure remain unverified.
 
 - [The RouterOS root][root] wires switching, routing, firewall
-  rules, NAT, [MAC access][system] and DHCP. The [VLAN loader][loader]
-  reads seven [manifests][vlans]. DNS, NTP and the remaining system
-  settings still need implementation and wiring.
+  rules, NAT, [MAC access][system], DHCP, DNS and NTP.
+  The [VLAN loader][loader] reads seven [manifests][vlans].
+  Other system settings still need implementation and wiring.
 - The [bridge][bridge] assigns port 3 to Trusted 90 and port 4
   to untagged Management 99. Port 4 also carries [tagged VLANs
   30 and 40][tags] for Proxmox VMs. [Port 7 is disabled][ports].

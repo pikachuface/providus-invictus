@@ -7,6 +7,8 @@ RouterOS configuration managed with OpenTofu.
 
 - [Access point on port 2](#access-point-on-port-2)
 - [Addresses for devices](#addresses-for-devices)
+- [Names for devices](#names-for-devices)
+- [When public names fail](#when-public-names-fail)
 - [Firewall rules](#firewall-rules)
 - [Access by MAC address](#access-by-mac-address)
 - [Choose the router hardware](#choose-the-router-hardware)
@@ -58,6 +60,31 @@ answer only devices with a [DHCP reservation](services/dhcp.tf).
   times. Move the first device to a free address outside the range.
   Move the second to the first’s old address. Move the first to
   the second’s old address.
+
+## Names for devices
+
+Add a [home name][dns] under `names` in [names.yaml](../../names.yaml)
+like `octo-print: home-automation/3d-printer`. Use `VLAN/gateway` for
+the router. Write names in lowercase without quotes, indented by two
+spaces. A duplicate or an unknown [VLAN/device](../../vlans/) then
+stops the plan. Check the spelling. Then apply.
+
+## When public names fail
+
+Check the internet connection and router clock. If the router logs
+`no trusted CA certificate found`, these steps work without DNS.
+
+1. On the workstation, find the root name after `CN=` in the first
+   line. Continue only if the last line says `Verification: OK`.
+   ```sh
+   openssl s_client -connect 1.1.1.1:443 -verify_ip 1.1.1.1 \
+     </dev/null 2>&1 | grep -E '^(depth|Verification)'
+   ```
+2. Copy the matching trusted root from `/etc/ssl/certs/` to
+   [services/authorities/](services/authorities/). Keep underscores
+   for spaces and change `.pem` to `.crt`.
+3. Apply. OpenTofu connects by IP. Add the file to the [scenario
+   manifest][scenario] before committing or the offline check fails.
 
 ## Firewall rules
 
@@ -229,7 +256,7 @@ WAN ingress, enabled filter and NAT rules and disabled IPv6.
 These checks cannot verify the AP’s settings or live connectivity.
 Both mocked root plans skip `module.services`. Only the [lab][apply]
 checks how [`main.tf`](main.tf) wires it. The separate
-[`dhcp` run](tests/topology.tftest.hcl) uses sample VLANs.
+[`services` run](tests/topology.tftest.hcl) uses sample inputs.
 
 ### Review changes to module inputs
 
@@ -285,6 +312,8 @@ In `module.system`, check that only `vlan-trusted` is on the list.
 [access]: ../../../../../../tools/lab/models/access.py
 [run]: ../../../../../../tools/lab/README.md#choose-a-check
 [traffic]: ../../../../../../tools/lab/README.md#check-traffic
+[scenario]: ../../../../../../tests/scenarios/infrastructure/network/router-os-open-tofu/manifest.json
+[dns]: ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/services.md#resolve-private-and-public-names
 [policy]:
   ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/access.md
 [moved]: https://opentofu.org/docs/language/modules/develop/refactoring/
