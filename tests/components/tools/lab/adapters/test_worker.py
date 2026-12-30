@@ -1,5 +1,6 @@
 import io
 import signal
+import socket
 import subprocess
 import sys
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
@@ -9,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from tests.components.tools.lab.adapters import test_chr_console
 from tools.lab.adapters import chr_console, worker
+from tools.lab.execution.supervisor import MAX_LINE, console_failure
 from tools.lab.models import chr_interfaces
 
 
@@ -148,7 +150,7 @@ class WorkerTests(TestCase):
             args[i + 1] for i, value in enumerate(args)
             if value == "-netdev"
         ]
-        self.assertEqual(backends, [
+        self.assertCountEqual(backends, [
             "tap,id=port2,fd=11,vhost=off",
             "tap,id=port3,fd=12,vhost=off",
             "tap,id=port4,fd=13,vhost=off",
@@ -703,7 +705,7 @@ class ConsoleTests(ChrFixture):
         self.assertEqual(self.output.getvalue(), expected)
         self.verify.assert_called_once_with(
             self.guest, MARKER, self.addresses, "authenticated",
-            self.EXPECTED_LIMIT_BYTES - len(banner),
+            self.EXPECTED_LIMIT_BYTES - len(banner), None,
         )
         self.assertEqual(
             self.launch.call_args.kwargs["stdin"], subprocess.PIPE
@@ -719,7 +721,7 @@ class ConsoleTests(ChrFixture):
         self.assertEqual(self.output.getvalue(), expected)
         self.verify.assert_called_once_with(
             self.guest, MARKER, self.addresses, "identified",
-            self.EXPECTED_LIMIT_BYTES - len(CHR_PROMPT),
+            self.EXPECTED_LIMIT_BYTES - len(CHR_PROMPT), None,
         )
 
         def device(role, port=None):
@@ -754,6 +756,63 @@ class ConsoleTests(ChrFixture):
             bufsize=0,
         )
         self.assert_disposed()
+
+    def test_only_the_workstation_keeps_its_tap(self):
+        from tools.lab.models import access
+
+        ports = {"port_2_access_point": {}, worker.WORKSTATION: {}}
+        pairs = [socket.socketpair(type=socket.SOCK_DGRAM)
+                 for role in ports]
+        peers = {local: remote.fileno() for local, remote in pairs}
+
+        self.console([CHR_PROMPT])
+        first = "traffic differs: 2 differences: café open (ping)"
+        # Put the line limit inside the final port number.
+        prefix = first + "; "
+        visible = " blocked (tcp 500"
+        padding = MAX_LINE - len(ascii(prefix)[1:-1]) - len(visible)
+        reason = prefix + "x" * padding + visible + "05)"
+        self.verify.return_value = (reason, SPARE_BYTES)
+        with (
+            patch.dict(access.PORTS, ports, clear=True),
+            patch.object(socket, "socketpair", side_effect=pairs),
+        ):
+            worker.run(MARKER, "", "applied")
+
+        args = self.launch.call_args.args[0]
+        _, event, closed = self.output.getvalue().splitlines()
+        self.assertTrue(console_failure("applied", event))
+        self.assertEqual(event, ascii(first)[1:-1] + " ...")
+        self.assertEqual(closed, "closed")
+        wires = self.verify.call_args.args[-1]
+        self.assertEqual(wires.keys(), ports.keys())
+        direct = peers[wires["port_2_access_point"]]
+        shared = peers[wires[worker.WORKSTATION]]
+        # wire() is patched to return 4, 5 and 6 for ports 2 to 4.
+        inherited = self.launch.call_args.kwargs["pass_fds"]
+        self.assertCountEqual(inherited, [5, direct, shared])
+        backends = [
+            args[i + 1] for i, flag in enumerate(args)
+            if flag == "-netdev"
+        ]
+        self.assertCountEqual(backends, [
+            f"dgram,id=wire2,local.type=fd,local.str={direct}",
+            "tap,id=port3,fd=5,vhost=off",
+            f"dgram,id=wire3,local.type=fd,local.str={shared}",
+            "hubport,id=tap,hubid=3,netdev=port3",
+            "hubport,id=cable,hubid=3,netdev=wire3",
+            "hubport,id=hub,hubid=3",
+        ])
+        for role, backend in (
+            ("port_2_access_point", "wire2"),
+            (worker.WORKSTATION, "hub"),
+        ):
+            mac = self.addresses[role]
+            nic = f"e1000,netdev={backend},mac={mac},"
+            self.assertTrue(any(arg.startswith(nic) for arg in args))
+        for local, remote in pairs:
+            self.assertEqual(local.fileno(), -1)
+            self.assertEqual(remote.fileno(), -1)
 
     def test_stale_prompt_never_starts_dialogue(self):
         self.console([CHR_PROMPT, b"extra"])

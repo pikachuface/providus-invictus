@@ -4,6 +4,7 @@ import os
 import re
 import select
 import sys
+from ipaddress import IPv4Network
 
 from tools.lab.models import chr_interfaces
 
@@ -36,6 +37,22 @@ INVENTORY = (
 )
 CLIENT_COUNT = b":put [:len [/ip/dhcp-client/find]]"
 CLIENT_INTERFACE = b":put [/ip/dhcp-client/get [find] interface]"
+
+
+def _query(table):
+    # Keep a last line even for an empty table. command() refuses
+    # responses without output.
+    return (
+        b':foreach r in=[/ip/firewall/TABLE/find] do={:local v '
+        b'[/ip/firewall/TABLE/get $r];:put (($v->"protocol") . '
+        b'"|" . ($v->"dst-port") . "|" . ($v->"src-address") . '
+        b'"|" . ($v->"dst-address") . "|" . '
+        b'($v->"to-addresses"))}; :put "||||"'
+    ).replace(b"TABLE", table)
+
+
+FILTER_RULES = _query(b"filter")
+NAT_RULES = _query(b"nat")
 
 # RouterOS marks new rules invalid until they take effect.
 # An earlier plan can pass even if the rules lock OpenTofu out.
@@ -205,7 +222,35 @@ def _open_path(console, factory_names, addresses):
     )
 
 
-def verify(guest, marker, addresses, goal, remaining_bytes):
+def _rule_ports_and_addresses(console):
+    ranges, rule_addresses = [], set()
+    rows = console.command(FILTER_RULES).splitlines()
+    rows.extend(console.command(NAT_RULES).splitlines())
+    for row in rows:
+        try:
+            protocol, ports, src, dst, to_address = row.split("|")
+            for field in (src, dst, to_address):
+                for part in field.lstrip("!").split("-"):
+                    if not part:
+                        continue
+                    block = IPv4Network(part, strict=False)
+                    if block.prefixlen > 24:
+                        rule_addresses.add(str(block[0]))
+                        rule_addresses.add(str(block[-1]))
+            if not ports or protocol not in ("tcp", "udp"):
+                continue
+            for item in ports.lstrip("!").split(","):
+                start, _, end = item.partition("-")
+                last = int(end or start)
+                ranges.append((protocol, int(start), last))
+        except ValueError:
+            raise ProofRefused("Invalid firewall rule.") from None
+    return ranges, rule_addresses
+
+
+def verify(
+    guest, marker, addresses, goal, remaining_bytes, wires=None,
+):
     """Start after the versioned login prompt.
 
     Control pipe EOF cancels the proof. Serial EOF is an error.
@@ -221,8 +266,8 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
         if goal in ("identified", "applied"):
             factory_names = _identify(console, addresses)
         if goal == "applied":
-            # Only this goal mounts open_tofu.py.
-            from tools.lab.adapters import open_tofu
+            # Only this goal mounts these modules.
+            from tools.lab.adapters import open_tofu, traffic
 
             (
                 hardware, router_password, router_certificate
@@ -235,6 +280,13 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
             # with a console failure.
             if failure:
                 return failure, console.remaining_bytes
+            detail = traffic.verify(
+                wires, hardware, addresses,
+                *_rule_ports_and_addresses(console),
+            )
+            if detail:
+                reason = f"traffic differs: {detail}"
+                return reason, console.remaining_bytes
         console.require_quiet()
     except Cancelled:
         return None

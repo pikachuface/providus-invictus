@@ -1,3 +1,4 @@
+import json
 import os
 from contextlib import ExitStack
 from pathlib import Path
@@ -6,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.lab.adapters import chr_image, sandbox
+from tools.lab.models import access, connections
 
 
 MARKER = "1234567890abcdef"
@@ -101,7 +103,8 @@ class SandboxTests(TestCase):
                 self.assertEqual(argv, expected[:-1] + [goal])
 
     def test_plan_inputs_match_the_home_site(self):
-        home = Path.cwd() / "infrastructure/network/sites/home"
+        repo = Path.cwd()
+        home = repo / "infrastructure/network/sites/home"
         router = home / "open-tofu/router-os"
         vlans = sorted((home / "vlans").glob("*.yaml"))
         sources = {
@@ -112,6 +115,11 @@ class SandboxTests(TestCase):
             *vlans,
         }
 
+        manifest = Path(__file__).with_name("manifest.json")
+        files = json.loads(manifest.read_text())["files"]
+        declared = files[Path(__file__).name]["inputs"]
+
+        connections.validate({path.stem for path in vlans})
         inputs = sandbox.plan_inputs()
         self.assertEqual(set(inputs), sources)
         root = "/work/open-tofu/router-os"
@@ -130,6 +138,7 @@ class SandboxTests(TestCase):
 
         for path in vlans:
             with self.subTest(vlan=path.name):
+                self.assertIn(str(path.relative_to(repo)), declared)
                 sandbox._network_settings(path.read_text())
 
     def test_existing_files_need_a_declaration(self):
@@ -159,6 +168,7 @@ class SandboxTests(TestCase):
             servers = Path(folder) / "servers.yaml"
             servers.write_text(
                 "vlan_id: 40\n"
+                "gateway: 10.0.0.1\n"
                 "devices:\n  example: {}\n"
             )
             inputs = {
@@ -171,14 +181,18 @@ class SandboxTests(TestCase):
                 patch.object(
                     sandbox, "plan_inputs", return_value=inputs
                 ),
-                patch.dict(sandbox.LAB_DEVICES, {
-                    "servers.yaml": "devices:\n  stand-in: {}\n",
+                patch.object(connections, "validate") as validate,
+                patch.dict(access.DEVICES, {
+                    "servers": {"stand-in": 9},
                 }, clear=True),
                 patch.object(
                     chr_image, "open_tools", return_value=tools
                 ),
             ):
                 mounts = sandbox.open_plan_mounts(pins, None, None)
+
+                expected_vlans = {"trusted", "servers"}
+                validate.assert_called_once_with(expected_vlans)
 
             package = (
                 "/mirror/registry.opentofu.org/terraform-routeros/"
@@ -198,7 +212,10 @@ class SandboxTests(TestCase):
                 inputs[module]: b"# Keep this comment.\n",
                 inputs[vlan]: b"vlan_id: 90\ngateway: 10.10.90.1\n",
                 inputs[servers]: (
-                    b"vlan_id: 40\ndevices:\n  stand-in: {}\n"
+                    b"vlan_id: 40\ngateway: 10.0.0.1\n"
+                    b"devices:\n  stand-in:\n"
+                    b"    ip_address: 10.0.0.9\n"
+                    b"    address_assignment: static\n"
                 ),
             })
 
@@ -210,6 +227,15 @@ class SandboxTests(TestCase):
                 MARKER, disk_fd=fd, console="applied", mounts=mounts
             )
         lab = Path(sandbox.__file__).parent.parent
+        manifest = json.loads(sandbox.SCENARIO_MANIFEST.read_text())
+        scenario, = manifest["files"].values()
+        mounted = {
+            str(Path(arg).relative_to(sandbox.REPOSITORY))
+            for arg in actual if arg.startswith(f"{lab}/")
+        }
+        mounted.add("tools/lab/adapters/runtime.txt")
+        self.assertFalse(mounted.difference(scenario["inputs"]))
+
         bindings = ["--tmpfs", "/tmp", "--tmpfs", "/work"]
         for option, descriptor, target in mounts:
             bindings.extend([option, str(descriptor), target])
@@ -218,7 +244,14 @@ class SandboxTests(TestCase):
         expected[after_disk:after_disk] = bindings
 
         modules = []
-        for path in ("models/first_plan.py", "adapters/open_tofu.py"):
+        for path in (
+            "models/first_plan.py",
+            "adapters/open_tofu.py",
+            "models/access.py",
+            "models/connections.py",
+            "models/packets.py",
+            "adapters/traffic.py",
+        ):
             modules.extend([
                 "--ro-bind", str(lab / path), f"/tools/lab/{path}",
             ])

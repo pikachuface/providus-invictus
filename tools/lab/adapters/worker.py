@@ -6,6 +6,7 @@ import os
 import re
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -13,9 +14,10 @@ from contextlib import ExitStack
 
 
 HOSTNAME = "kvm-smoke"
+WORKSTATION = "port_3_personal_workstation"
 TAP_PORTS = {
     "port_2_access_point":         2,
-    "port_3_personal_workstation": 3,
+    WORKSTATION:                   3,
     "port_4_proxmox_server":       4,
 }
 PORTS = tuple(TAP_PORTS.values())
@@ -26,6 +28,9 @@ MANAGEMENT_SUBNET = "10.10.99.0/24"
 CONSOLE_GOALS = ("authenticated", "identified", "applied")
 NETWORK = "/proc/self/ns/net"
 STANDARD_FDS = {0, 1, 2}
+MAX_DIAGNOSTIC = 1024
+# A late failure and the disposal receipt share one pipe.
+MAX_LINE = MAX_DIAGNOSTIC - len(b"\nclosed\n")
 CHILD_TIMEOUT_SECONDS = 2
 CHR_BIOS = "/bios.bin"
 CHR_DISK = "/disk.raw"
@@ -272,7 +277,7 @@ def wire(stack, fault, mode):
         raise ValueError("Fault escaped validation.")
     if mode == "applied":
         networks = dict(zip(TAP_PORTS, endpoints))
-        _become_workstation(networks["port_3_personal_workstation"])
+        _become_workstation(networks[WORKSTATION])
     return taps
 
 
@@ -338,22 +343,42 @@ def qemu_arguments(bios_path, serial):
     ]
 
 
-def network_arguments(taps, addresses=None):
+def network_arguments(taps, addresses=None, cables=None):
     if len(taps) != len(PORTS):
         raise ValueError("Unexpected TAP count.")
-    descriptors = dict(zip(PORTS, taps))
+    tap_fds = dict(zip(TAP_PORTS, taps))
     roles = TAP_PORTS if addresses is None else addresses
     if not TAP_PORTS.keys() <= roles.keys():
         raise ValueError("Missing CHR TAP role.")
 
     args = []
+
+    def netdev(backend):
+        args.extend(["-netdev", backend])
+
     for role in roles:
+        port = role.split("_")[1]
+        tap = role in tap_fds and (not cables or role == WORKSTATION)
+        cable = cables and role in cables
+        if tap:
+            fd = tap_fds[role]
+            netdev(f"tap,id=port{port},fd={fd},vhost=off")
+        if cable:
+            fd = cables[role]
+            wire_id = f"wire{port}"
+            netdev(f"dgram,id={wire_id},local.type=fd,local.str={fd}")
+
         device = "e1000"
-        if role in TAP_PORTS:
-            port = TAP_PORTS[role]
-            fd = descriptors[port]
-            backend = f"tap,id=port{port},fd={fd},vhost=off"
-            args.extend(["-netdev", backend])
+        if tap and cable:
+            # Only OpenTofu needs a TAP alongside the cable.
+            hub = f"hubid={port}"
+            netdev(f"hubport,id=tap,{hub},netdev=port{port}")
+            netdev(f"hubport,id=cable,{hub},netdev={wire_id}")
+            netdev(f"hubport,id=hub,{hub}")
+            device += ",netdev=hub"
+        elif cable:
+            device += f",netdev={wire_id}"
+        elif tap:
             device += f",netdev=port{port}"
         if addresses is not None:
             device += f",mac={addresses[role]}"
@@ -371,13 +396,13 @@ def guest_arguments(bios, taps):
     return args + network_arguments(taps)
 
 
-def chr_arguments(taps, addresses=None):
+def chr_arguments(taps, addresses=None, cables=None):
     args = qemu_arguments(CHR_BIOS, "stdio")
     args.extend([
         "-m", str(CHR_MEMORY_MIB),
         "-drive", f"format=raw,if=ide,file={CHR_DISK}",
     ])
-    return args + network_arguments(taps, addresses)
+    return args + network_arguments(taps, addresses, cables)
 
 
 def check_marker(actual, marker, status):
@@ -425,7 +450,9 @@ def chr_activity(guest, timeout):
     return readable
 
 
-def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
+def wait_for_chr(
+    guest, marker=None, addresses=None, goal="ready", wires=None,
+):
     serial = guest.stdout
     remaining_bytes = SERIAL_LIMIT_BYTES
     # Treat the start of the stream as the start of a line.
@@ -453,7 +480,12 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
             continue
 
         if pending_event:
-            print(pending_event, flush=True)
+            prefix = "traffic differs:"
+            line = ascii(pending_event)[1:-1]
+            if len(line) > MAX_LINE and line.startswith(prefix):
+                end = line.rfind(")", 0, MAX_LINE - len(" ..."))
+                line = (line[:end + 1] or prefix) + " ..."
+            print(line, flush=True)
             if pending_event != goal:
                 return
             pending_event = None
@@ -473,7 +505,7 @@ def wait_for_chr(guest, marker=None, addresses=None, goal="ready"):
         # Keep success and refusal pending until we drain the console
         # again. EOF or excess output must still prevent confirmation.
         outcome = chr_console.verify(
-            guest, marker, addresses, goal, remaining_bytes
+            guest, marker, addresses, goal, remaining_bytes, wires
         )
         if outcome is None:
             return
@@ -509,7 +541,22 @@ def boot(stack, marker, taps, mode):
         addresses = chr_interfaces.addresses(marker)
         guest_input = subprocess.PIPE
 
-    if mode is not None:
+    wires = None
+    if mode == "applied":
+        from tools.lab.models import access
+
+        wires, cables = {}, {}
+        for role in access.PORTS:
+            local, remote = socket.socketpair(
+                socket.AF_UNIX, socket.SOCK_DGRAM
+            )
+            wires[role] = stack.enter_context(local)
+            cables[role] = stack.enter_context(remote).fileno()
+
+        args = chr_arguments(taps, addresses, cables)
+        workstation = dict(zip(TAP_PORTS, taps))[WORKSTATION]
+        descriptors = (workstation, *cables.values())
+    elif mode is not None:
         args = chr_arguments(taps, addresses)
         descriptors = tuple(taps)
     else:
@@ -532,7 +579,7 @@ def boot(stack, marker, taps, mode):
     stack.callback(stop, guest)
     if mode in CONSOLE_GOALS:
         stack.callback(guest.stdin.close)
-        wait_for_chr(guest, marker, addresses, mode)
+        wait_for_chr(guest, marker, addresses, mode, wires)
     elif mode == "chr":
         wait_for_chr(guest)
     else:

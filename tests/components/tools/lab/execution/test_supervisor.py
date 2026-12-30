@@ -201,6 +201,8 @@ class SupervisorTests(unittest.TestCase):
             "wrong certificate accepted",
             "apply failed",
             "changes remain",
+            "traffic differs",
+            "traffic differs: lab to internet blocked " + "x" * 800,
         ):
             with self.subTest(reason=reason):
                 source = replace_once(READY, "ready", reason) + CLOSED
@@ -223,6 +225,16 @@ class SupervisorTests(unittest.TestCase):
                 self.assertEqual(result.disposal, "confirmed")
                 self.assertEqual(result.reason, "deadline")
                 self.assertEqual(result.last, "verified")
+
+    def test_only_traffic_can_include_printable_details(self):
+        for reason in (
+            "plan differs: detail",
+            "traffic differs: bad\ttext",
+            "traffic differs: café",
+            "traffic differs: " + "x" * supervisor.MAX_LINE,
+        ):
+            accepted = supervisor.console_failure("applied", reason)
+            self.assertFalse(accepted)
 
     def test_only_a_pending_console_goal_can_fail_validation(self):
         failed = "print('console failed', flush=True)\n"
@@ -566,7 +578,7 @@ print('ready', flush=True)
         evidence = json.dumps(asdict(result))
         self.assertEqual(read_result(evidence), result)
 
-    def test_cancelled_goal_lists_only_allowed_endings(self):
+    def test_cancelled_goal_rejects_extra_output_privately(self):
         goals = ("ready", *supervisor.CONSOLE_FAILURES)
         for goal in goals:
             with self.subTest(goal=goal):
@@ -576,16 +588,12 @@ print('ready', flush=True)
                 state = supervisor.Pending(
                     event=goal, is_chr_guest=True, goal=goal
                 )
-                expected = f"Expected closed or {goal} then closed"
-                reasons = supervisor.CONSOLE_FAILURES.get(goal, ())
-                for reason in reasons:
-                    expected += f" or {reason} then closed"
-
+                # Even a valid detail must stay out of an error about
+                # unexpected extra output during cancellation.
+                output = b"traffic differs: private\nextra\nclosed\n"
                 with self.assertRaises(ValueError) as error:
-                    supervisor._verify_cleanup(
-                        result, b"private\nclosed\n", state
-                    )
-                self.assertEqual(str(error.exception), expected)
+                    supervisor._verify_cleanup(result, output, state)
+                self.assertNotIn("private", str(error.exception))
                 self.assertEqual(result.disposal, "unconfirmed")
 
     def test_chr_loss_rejects_incomplete_or_extra_evidence(self):
