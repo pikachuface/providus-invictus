@@ -22,6 +22,9 @@ Device = namedtuple(
     defaults=(None, None, None),
 )
 Check = namedtuple("Check", "source target service allowed pair")
+# MAC requests and replies both go to the IP broadcast address.
+ROUTER_BY_MAC = Device("router by MAC address", None,
+                       "255.255.255.255")
 
 
 def validate(vlans):
@@ -65,6 +68,8 @@ def validate(vlans):
     special = {"internet", "router", "own gateway"}
     reserved = special | {"every VLAN"}
     report("PORTS: reserved VLAN", names & reserved)
+    report("MAC_WINBOX_VLAN: unknown VLAN",
+           {access.MAC_WINBOX_VLAN} - vlans)
     report("DEVICES: unknown VLAN", access.DEVICES.keys() - vlans)
     for devices in access.DEVICES.values():
         available = set(range(2, 255)) - set(PORT_HOSTS)
@@ -241,11 +246,20 @@ def attempts(vlans, ports, devices, allowed, bridge_mac, wan_mac,
         return device.name
 
     services = _services(allowed, ranges)
-    targets = hosts + list(routers.values())
+    # CHR answers few simultaneous sessions. Keep MAC attempts in
+    # the source loop so IP checks space them apart. The stable
+    # sort in traffic.py keeps this order.
+    targets = [*hosts, *routers.values(), ROUTER_BY_MAC]
     for source, target in product(hosts, targets):
         if source.port == target.port and source.vlan == target.vlan:
             continue  # These frames never reach the router.
         pair = f"{label(source)} to {label(target)}"
+        if target is ROUTER_BY_MAC:
+            trusted = source.vlan == access.MAC_WINBOX_VLAN
+            for service in ("WinBox", "Telnet", "ping"):
+                permitted = trusted and service == "WinBox"
+                yield Check(source, target, service, permitted, pair)
+            continue
         grants = _permissions(source, target, allowed, services)
         for service in services:
             permitted = service in grants
@@ -276,7 +290,8 @@ def differences(checks, violations, pending):
         key = check.pair, fault
         groups.setdefault(key, set()).add(check.service)
 
-    services = {check.service for check in checks}
+    services = {c.service for c in checks
+                if c.target is not ROUTER_BY_MAC}
     lines = []
     examples = list(groups.items())[:DIFFERENCE_LIMIT]
     for (pair, fault), affected in examples:
