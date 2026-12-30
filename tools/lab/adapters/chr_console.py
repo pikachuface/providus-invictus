@@ -37,6 +37,13 @@ INVENTORY = (
 CLIENT_COUNT = b":put [:len [/ip/dhcp-client/find]]"
 CLIENT_INTERFACE = b":put [/ip/dhcp-client/get [find] interface]"
 
+# RouterOS marks new rules invalid until they take effect.
+# An earlier plan can pass even if the rules lock OpenTofu out.
+WAIT_FOR_RULES = (
+    b":while ([:len [/ip/firewall/filter/find invalid]]>0) "
+    b"do={:delay 100ms}"
+)
+
 
 class ProofRefused(Exception):
     """A live CHR guest answered with an unexpected response."""
@@ -221,7 +228,8 @@ def verify(guest, marker, addresses, goal, remaining_bytes):
                 hardware, router_password, router_certificate
             ) = _open_path(console, factory_names, addresses)
             failure = open_tofu.apply(
-                hardware, router_password, router_certificate
+                hardware, router_password, router_certificate,
+                lambda: console.configure(WAIT_FOR_RULES),
             )
             # Keep OpenTofu's reason. A quiet check could replace it
             # with a console failure.

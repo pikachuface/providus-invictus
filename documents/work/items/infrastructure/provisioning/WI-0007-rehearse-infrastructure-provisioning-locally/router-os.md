@@ -124,8 +124,9 @@ Keep secrets, private data and live networks out.
 The supervisor copies only [declared][manifest] home site files.
 From tracked VLANs the [sandbox] accepts only the ID, subnet,
 gateway, dynamic DHCP switch and range. Put `devices` last.
-The filter omits that list and whole comment lines. An unexpected
-setting stops the launch.
+The filter drops whole comment lines and replaces device lists
+with made-up [stand-ins][sandbox]. An unexpected setting stops
+the launch.
 
 OpenTofu reads the [router code][root] in a temporary workspace
 with the same [relative paths][loader] and resource keys.
@@ -155,7 +156,8 @@ OpenTofu takes over the path the console opened.
    certificate or HTTPS service.
 4. Trusting another certificate for the same address must yield
    just one error, an unknown issuer on the router connection.
-5. Apply the saved first plan to the same guest. Plan again
+5. Apply the saved first plan to the same guest. [Wait][delay]
+   until no filter rule is marked `invalid`, then plan again
    with the same state and inputs. Require no changes.
 
 ### Why these choices?
@@ -310,7 +312,8 @@ in `tests/scenarios/infrastructure/network/sites/home/`.
 ## Proposed pull requests
 
 Steps [1][progress], [2][rest] and [3][apply] are complete.
-Step 4 needs separate owner approval.
+Step 5 needs separate owner approval. See [why traffic checks
+come first](README.md#next-decision).
 
 1. **Open the path on port 3.** Plan against disposable CHR
    and reject a wrong certificate.
@@ -319,7 +322,9 @@ Step 4 needs separate owner approval.
 3. **[Apply exactly the saved plan][check]** and require the next
    plan to show no changes. We dropped the console comparison
    because that plan reads every managed object back from CHR.
-4. **Finish an interrupted apply.** Stop OpenTofu during writes.
+4. **[Check real traffic](#acceptance-checks).** Try [allowed
+   and denied connections][firewall] to and through CHR.
+5. **Finish an interrupted apply.** Stop OpenTofu during writes.
    Resume on the same guest and repeat the checks in step 3.
    Unrelated resources must survive. Report cleanup failures,
    require complete disposal and verify a fresh start.
@@ -355,6 +360,9 @@ separately during [packet checks](#acceptance-checks).
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/routing/addresses.tf
 [policy]:
   ../../network/WI-0004-rebuild-the-home-network/access.md#connect-the-ports
+[firewall]: ../../network/WI-0004-rebuild-the-home-network/access.md
+[delay]:
+  ../../network/WI-0004-rebuild-the-home-network/README.md#firewall-rules-and-nat
 [recovery]:
   ../../network/WI-0004-rebuild-the-home-network/recovery.md#prove-the-rebuild
 [ap]: https://github.com/pikachuface/magnum-opus/pull/44

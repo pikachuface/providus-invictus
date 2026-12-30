@@ -3,6 +3,24 @@
 Use this [home network design](README.md) to decide who may start
 a connection and where to enforce that decision.
 
+**In the code, not yet on the RB5009.** Each VLAN can ping its
+gateway and reach the internet (Management only on TCP 80 and
+443). Trusted can reach any routed destination and administer
+`10.10.99.1` on TCP 22, 443 and 8291. Home Assistant can reach
+all of Home Automation. The firewall drops other new IP
+connections. No port forwards. To allow more, [add a rule][add].
+
+**Still open.** On CHR, [MAC Telnet and MAC WinBox][mac-access]
+answered Guests, IoT, Work and the WAN despite the firewall.
+
+**Blocked until their rules exist.** Personal’s applications,
+Home Automation’s access to Home Assistant and MQTT, Proxmox
+backups and the AP’s controller connection. Confirm their
+addresses and ports first. DHCP, DNS, mDNS, NTP and RADIUS rules
+come with those services. Until then no VLAN gets DNS or time
+from the router. Management can’t use outside DNS either, so its
+updates by host name fail.
+
 <details open>
 <summary><strong>Contents</strong></summary>
 
@@ -12,6 +30,7 @@ a connection and where to enforce that decision.
 - [Protect the router](#protect-the-router)
 - [Route between VLANs](#route-between-vlans)
 - [Handle internet traffic](#handle-internet-traffic)
+- [Firewall decisions](#firewall-decisions)
 - [Test the workstation port](#test-the-workstation-port)
 - [Test the policy](#test-the-policy)
 
@@ -114,11 +133,19 @@ Verify the replacement administrator and recovery login before
 disabling the default `admin` account. Keep logins independent of
 RADIUS and leave credential values out of the repository.
 
-[MAC WinBox][mac] bypasses IP filtering. Restrict it and MikroTik
-neighbour discovery (MNDP) to Trusted. Exclude the whole bridge
-and the physical workstation port from the discovery allowlist.
-Disable MAC Telnet, MAC ping, CDP and LLDP. Test MAC access on
-port 3 before relying on it for recovery.
+**[MAC access][mac] bypasses the IP firewall.** With all rules
+active, CHR 7.24.8 answered MAC Telnet and MAC WinBox from
+Guests, IoT, Work and the WAN. It also announced itself on every
+VLAN and the WAN over MikroTik neighbour discovery (MNDP), CDP
+and LLDP. Limiting all of this to Trusted worked in a separate
+trial. Ten seconds later Guests got no answer from MAC Telnet
+or MAC WinBox, while MAC WinBox still answered the workstation.
+
+The settings below aren’t in the code yet and need separate
+approval. Restrict MAC WinBox and MNDP to Trusted. Exclude the
+whole bridge and the physical workstation port from the
+discovery allowlist. Disable MAC Telnet, MAC ping, CDP and LLDP.
+Test MAC access on port 3 before relying on it for recovery.
 
 Allow ping to each VLAN's own gateway. Accept Wi-Fi RADIUS requests
 only from the AP. If you adopt the [monitoring proposal](services.md#collect-logs-and-metrics),
@@ -175,10 +202,23 @@ and administrative access, including management over link-local
 addresses. Revisit IPv6 filtering and required ICMPv6 together
 before enabling routed IPv6.
 
-**Proposed layout.** Keep `input.tf`, `forward.tf` and `nat.tf`
-in the [firewall module][firewall]. Define and verify explicit
-[RouterOS rule order][filter] independently of filenames. Review
-the effective order after every change, including FastTrack.
+## Firewall decisions
+
+- **Without IPv6 rules**, Guests and WAN clients reached SSH,
+  HTTPS and WinBox on CHR’s link-local addresses. Two drop
+  rules blocked those connections. We [disabled IPv6][ipv6]
+  instead because that leaves nothing to filter.
+- **[`masquerade`][nat]** picks up the current WAN address.
+  With fixed `src-nat` we’d have to pass that address to the
+  firewall. If the WAN link drops, masqueraded connections
+  must start again.
+- **[Rule order][order].** OpenTofu puts established and related
+  traffic first in each chain, then permits only listed new
+  connections. [Invalid packets][filter] reach the final drop
+  without a separate rule.
+- **No FastTrack.** It bypasses queues we plan to use to
+  [prioritise traffic](services.md#prioritise-traffic).
+  Reconsider if routing is too slow.
 
 ## Test the workstation port
 
@@ -237,8 +277,12 @@ and fresh connections for the following checks.
 [work]: ../../../../../../infrastructure/network/sites/home/vlans/work.yaml
 [trusted]: ../../../../../../infrastructure/network/sites/home/vlans/trusted.yaml
 [management]: ../../../../../../infrastructure/network/sites/home/vlans/management.yaml
-[firewall]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/firewall/
+[add]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/README.md#firewall-rules
+[mac-access]: #protect-the-router
+[ipv6]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/firewall/ipv6.tf
+[order]: ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/firewall/filter.tf
 [filter]: https://manual.mikrotik.com/docs/firewall-and-quality-of-service/firewall/filter/
+[nat]: https://manual.mikrotik.com/docs/firewall-and-quality-of-service/firewall/nat/
 [radius]: https://manual.mikrotik.com/docs/authentication-authorization-accounting/user-manager/
 [mac]: https://manual.mikrotik.com/docs/management-tools/mac-server/
 [ppsk]: https://help.ui.com/hc/en-us/articles/29887064407319-Using-PPSK-RADIUS-for-Multiple-VLANs-On-an-SSID-in-UniFi-Network

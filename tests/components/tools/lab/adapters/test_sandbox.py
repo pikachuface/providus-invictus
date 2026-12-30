@@ -156,15 +156,24 @@ class SandboxTests(TestCase):
                 "gateway: 10.10.90.1\n  # Local note\n"
                 "devices:\n  example: {}\n"
             )
+            servers = Path(folder) / "servers.yaml"
+            servers.write_text(
+                "vlan_id: 40\n"
+                "devices:\n  example: {}\n"
+            )
             inputs = {
                 module: "/work/open-tofu/router-os/main.tf",
                 vlan: "/work/vlans/trusted.yaml",
+                servers: "/work/vlans/servers.yaml",
             }
             tools = tofu.fileno(), archive.fileno()
             with (
                 patch.object(
                     sandbox, "plan_inputs", return_value=inputs
                 ),
+                patch.dict(sandbox.LAB_DEVICES, {
+                    "servers.yaml": "devices:\n  stand-in: {}\n",
+                }, clear=True),
                 patch.object(
                     chr_image, "open_tools", return_value=tools
                 ),
@@ -184,9 +193,13 @@ class SandboxTests(TestCase):
                 self.assertEqual(option, "--ro-bind-data")
                 self.assertNotIn(target, copies)
                 copies[target] = os.read(fd, os.fstat(fd).st_size)
+
             self.assertEqual(copies, {
                 inputs[module]: b"# Keep this comment.\n",
                 inputs[vlan]: b"vlan_id: 90\ngateway: 10.10.90.1\n",
+                inputs[servers]: (
+                    b"vlan_id: 40\ndevices:\n  stand-in: {}\n"
+                ),
             })
 
             fd = disk.fileno()

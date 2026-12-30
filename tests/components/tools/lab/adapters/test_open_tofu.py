@@ -9,7 +9,7 @@ from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 from tools.lab.adapters import chr_console, open_tofu
 from tools.lab.execution.supervisor import CONSOLE_FAILURES
@@ -53,9 +53,11 @@ class ApplyTests(TestCase):
         stack.enter_context(patch.object(
             open_tofu, "ROOT_MODULE", str(self.root)
         ))
-        self.command = stack.enter_context(
-            patch.object(open_tofu, "_run")
-        )
+        self.steps = Mock()
+        self.command = self.steps.run
+        stack.enter_context(patch.object(
+            open_tofu, "_run", self.command
+        ))
         self.output = io.StringIO()
         stack.enter_context(redirect_stdout(self.output))
         stack.enter_context(redirect_stderr(self.output))
@@ -63,7 +65,9 @@ class ApplyTests(TestCase):
     def result(self, *replies):
         self.command.side_effect = replies
         hardware = {"factory_names": {"port": "ether4"}}
-        reason = open_tofu.apply(hardware, "private", "public")
+        reason = open_tofu.apply(
+            hardware, "private", "public", self.steps.wait_for_rules
+        )
         self.assertEqual(self.output.getvalue(), "")
         if reason is not None:
             self.assertIn(reason, CONSOLE_FAILURES["applied"])
@@ -90,26 +94,29 @@ class ApplyTests(TestCase):
         )
         self.assertIsNone(reason)
         expected = [
-            call(
+            call.run(
                 env, "init", "-backend=false", "-input=false",
                 "-lockfile=readonly", "-plugin-dir=/mirror",
             ),
-            call(
+            call.run(
                 env, "plan", "-input=false", "-json",
                 f"-out={open_tofu.FIRST_PLAN}",
             ),
-            call(env, "show", "-json", open_tofu.FIRST_PLAN),
-            call(
+            call.run(env, "show", "-json", open_tofu.FIRST_PLAN),
+            call.run(
                 env, "plan", "-input=false", "-json",
                 f"-var=router_ca_file={self.root}/unrelated.crt",
             ),
-            call(env, "apply", "-input=false", open_tofu.FIRST_PLAN),
-            call(
+            call.run(
+                env, "apply", "-input=false", open_tofu.FIRST_PLAN
+            ),
+            call.wait_for_rules(),
+            call.run(
                 env, "plan", "-input=false", "-json",
                 "-detailed-exitcode",
             ),
         ]
-        self.assertEqual(self.command.call_args_list, expected)
+        self.assertEqual(self.steps.mock_calls, expected)
 
         variables = self.root / "lab.auto.tfvars.json"
         self.assertEqual(json.loads(variables.read_text()), {
@@ -148,10 +155,12 @@ class ApplyTests(TestCase):
         ):
             with self.subTest(command=command, status=failure[0]):
                 replies = [*previous, failure]
-                self.command.reset_mock()
+                self.steps.reset_mock()
 
                 reason = self.result(*replies)
                 self.assertEqual(reason, expected)
+                if command == "apply":
+                    self.steps.wait_for_rules.assert_not_called()
                 self.assertEqual(
                     self.command.call_count, len(replies)
                 )

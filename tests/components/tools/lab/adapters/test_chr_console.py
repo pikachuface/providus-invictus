@@ -442,6 +442,12 @@ class ConsoleTests(TestCase):
         pem = GUEST_CERTIFICATE
         printed = pem.encode().replace(b"\n", b"\r\n")
         steps.append(command(read, printed))
+
+        wait = (
+            b":while ([:len [/ip/firewall/filter/find invalid]]>0) "
+            b"do={:delay 100ms}"
+        )
+        steps.append((wait + b"\r", wait + b"\r\n\r" + SHELL_PROMPT))
         dialogue = Dialogue(steps)
         with (
             patch("builtins.open", mock_open(read_data=script)),
@@ -451,14 +457,16 @@ class ConsoleTests(TestCase):
             ),
             patch.object(open_tofu, "apply") as apply,
         ):
-            apply.return_value = None
+            apply.side_effect = (
+                lambda hardware, password, pem, wait: wait()
+            )
             event, _ = dialogue.verify("applied")
 
         self.assertEqual(event, "applied")
         self.assertEqual(len(dialogue.steps), 0)
         self.assertEqual(apply.call_count, 1)
         expected = (hardware, router_password.hex(), pem)
-        self.assertEqual(apply.call_args.args, expected)
+        self.assertEqual(apply.call_args.args[:-1], expected)
 
     def test_only_one_public_certificate_can_reach_open_tofu(self):
         read = b":put [/file/get api.crt contents]"

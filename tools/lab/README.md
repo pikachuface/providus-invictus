@@ -6,7 +6,7 @@ interfaces or apply the home configuration to a disposable guest.
 
 **Use trusted code only.** The sandbox shares the workstation
 kernel. OpenTofu reads tracked router code and VLAN settings
-without device lists. Keep secrets, private data and live
+without your device lists. Keep secrets, private data and live
 networks out.
 
 <details open>
@@ -291,6 +291,8 @@ provisioning or physical recovery.
 
 Only [declared router inputs][apply-suite] reach OpenTofu.
 Add new files there or the [offline check][mounts] fails.
+[sandbox.py][sandbox] replaces your device lists with the made-up
+stand-ins in `LAB_DEVICES`.
 
 The worker logs in, identifies interfaces and runs
 [console.rsc][script] on a fresh CHR guest. [OpenTofu][tofu]
@@ -302,7 +304,8 @@ uses the real provider over [HTTPS][rest] through port 3.
 2. Trust a different certificate for the same address. The only
    error must be an unknown issuer on the router connection.
 3. Apply **exactly the saved plan** to the same guest.
-4. Plan again with the original certificate. The worker reports
+4. [Wait][delay] until no filter rule is marked `invalid`.
+5. Plan again with the original certificate. The worker reports
    `applied` only if OpenTofu proposes **no changes**.
 
 The [scenario][apply] also requires confirmed disposal. A pass
@@ -350,6 +353,15 @@ addresses. The lab withholds OpenTofu output by design.
     Router code that [tags Trusted][tags] on port 3 cuts OpenTofu
     off during apply. After a RouterOS upgrade, check
     [`CHR_PROMPT`][worker] first.
+
+    - **Could it be a new firewall rule?** Yes, if RouterOS keeps
+      it `invalid`, for example with a bridge port as
+      `in_interface`. Apply succeeds and the next plan is empty,
+      but the lab waits for the rule until the deadline.
+      An added accept rule can’t lock OpenTofu out. For a lockout,
+      check [`administration-from-trusted`][input] for TCP 443 to
+      `10.10.99.1`, then [replies and order][filter].
+
   - `reason=console failed` means CHR gave an [unexpected
     reply][replies] during login, identification or setup, or
     printed something while OpenTofu ran.
@@ -370,6 +382,8 @@ addresses. The lab withholds OpenTofu output by design.
        [the provider][provider] uses HTTPS.
     4. Match the `opentofu` account to `router_username` in
        [open_tofu.py][tofu]. Check its group has `api` and `rest-api`.
+    5. Check that each device named in a rule has a stand-in
+       under its VLAN in [`LAB_DEVICES`][sandbox].
 
   - `reason=plan differs` means the first plan lacks imports or
     additions, or proposes changes, replacements or deletions.
@@ -527,6 +541,12 @@ scenarios to check the actual runtime.
 [zip-provider]:
   https://github.com/terraform-routeros/terraform-provider-routeros/releases/tag/v1.99.1
 [tofu]: adapters/open_tofu.py
+[input]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/firewall/input.tf
+[filter]:
+  ../../infrastructure/network/sites/home/open-tofu/router-os/firewall/filter.tf
+[delay]:
+  ../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/README.md#firewall-rules-and-nat
 [rest]:
   ../../infrastructure/network/sites/home/open-tofu/router-os/README.md#why-rest
 [matches]: models/first_plan.py

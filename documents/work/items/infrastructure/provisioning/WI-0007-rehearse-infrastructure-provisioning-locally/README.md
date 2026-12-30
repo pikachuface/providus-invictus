@@ -12,8 +12,8 @@ MikroTik Cloud Hosted Router (CHR) and checks that the next
 plan proposes no changes. It connects over [REST][rest] because
 the provider can [wait forever][decision] over the binary API.
 A pass shows that RouterOS accepts the code, not that the code
-does what you meant. Recovery from an interrupted apply, reboots,
-other traffic and the RB5009 remain untested.
+does what you meant. This check excludes interrupted applies,
+reboots, other traffic and the RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -345,8 +345,19 @@ A wrong change passed too: enabling the WAN DHCP client.
 
 ## Next decision
 
-**Which comes first:** [recovery from an interrupted apply][proposals]
-or [packet checks][packets]? Neither has owner approval.
+On 2026-12-29 the owner agreed that a check with real traffic
+comes next in its own PR. Try both [allowed and denied
+connections][policy] in the lab.
+
+We planted ten policy mistakes. The offline test caught four
+and the lab caught one of those on disposable CHR 7.24.8.
+Only real traffic exposed the other six, including Personal
+reaching every VLAN and NAT on the wrong interface.
+
+[Interrupted apply recovery][proposals] can wait. We stopped
+OpenTofu at seven points during initial rule creation on CHR.
+Login remained available every time. We didn’t try to finish
+those applies.
 
 Keep hardware settings in HCL unless CHR reveals a reason to
 reconsider YAML. Live changes and production tests each need
@@ -408,7 +419,6 @@ guest for tools.
 [pending]:
   ../../../../../knowledge/guides/development/test-runner.md#check-a-pending-launch
 [handoff]: router-os.md#hand-over-to-opentofu
-[packets]: router-os.md#acceptance-checks
 [recovery]:
   ../../network/WI-0004-rebuild-the-home-network/recovery.md#prove-the-rebuild
 [offline lab tests]: ../../../../../../tests/components/tools/lab/
@@ -419,3 +429,4 @@ guest for tools.
 [hardware]: https://github.com/pikachuface/magnum-opus/pull/46
 [observation]: router-os.md#tagged-vlan-99-entering-port-4
 [network]: ../../network/WI-0004-rebuild-the-home-network/README.md
+[policy]: ../../network/WI-0004-rebuild-the-home-network/access.md
