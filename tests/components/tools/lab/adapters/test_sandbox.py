@@ -160,6 +160,8 @@ class SandboxTests(TestCase):
         ):
             module = Path(folder) / "main.tf"
             module.write_bytes(b"# Keep this comment.\n")
+            names = Path(folder) / "names.yaml"
+            names.write_text("domain: private.test\nnames: {}\n")
             vlan = Path(folder) / "trusted.yaml"
             vlan.write_text(
                 "# Café network\n\n"
@@ -175,6 +177,7 @@ class SandboxTests(TestCase):
             )
             inputs = {
                 module: "/work/open-tofu/router-os/main.tf",
+                names: "/work/names.yaml",
                 vlan: "/work/vlans/trusted.yaml",
                 servers: "/work/vlans/servers.yaml",
             }
@@ -212,6 +215,11 @@ class SandboxTests(TestCase):
 
             self.assertEqual(copies, {
                 inputs[module]: b"# Keep this comment.\n",
+                inputs[names]: (
+                    b"domain: home.test\nnames:\n"
+                    b"  servers: servers/gateway\n"
+                    b"  trusted: trusted/gateway\n"
+                ),
                 inputs[vlan]: b"vlan_id: 90\ngateway: 10.10.90.1\n",
                 inputs[servers]: (
                     b"vlan_id: 40\ngateway: 10.0.0.1\n"

@@ -21,7 +21,8 @@ class ConnectionTests(TestCase):
     def setUp(self):
         allowed = {
             "blue": {"internet": ["tcp 80", "tcp 81", "udp 53"]},
-            "lamp": {"router": ["udp 8080"]},
+            "lamp": {"own gateway": ["udp 53"],
+                     "router": ["udp 8080"]},
         }
         ranges = [("tcp", 80, 443), ("tcp", 8080, 8083)]
         text = "vlan_id: 7\ngateway: 10.0.7.1"
@@ -199,6 +200,52 @@ class ConnectionTests(TestCase):
             self.assertIn(f"lamp to internet {fault}", text)
             self.assertIn("lamp to internet open", text)
 
+    def test_open_router_reports_anything(self):
+        pair = f"internet to router {connections.WAN_ADDRESS}"
+        opened = {i: "open" for i, c in enumerate(self.checks)
+                  if c.pair == pair and c.service != "address"}
+        report = differences(self.checks, opened, set())
+        self.assertIn(f"{pair} open (anything)", report)
+
+    def test_aaaa_questions_follow_gateway_dns_access(self):
+        probes = [(c.source.name, c.target.address, c.allowed)
+                  for c in self.checks if c.service == "udp 53 AAAA"]
+        self.assertCountEqual(probes, [
+            ("blue", "10.0.7.1", False),
+            ("lamp", "10.0.7.1", True),
+            ("10.0.7.5", "10.0.7.1", False),
+            ("internet", connections.WAN_ADDRESS, False),
+        ])
+
+    def test_router_dns_answers(self):
+        dns = next(c for c in self.checks if not c.target.port
+                   and c.service == "udp 53" and c.allowed)
+        router = inet_aton(dns.target.address)
+        addresses = router + inet_aton(dns.source.address)
+        # DNS record: name pointer, A, IN, TTL and address length.
+        record = pack("!HHHIH", 0xc00c, 1, 1, 300, 4)
+        for service, query_type, error, answer, accepted in (
+            ("udp 53", 1, 0, record + router, True),
+            ("udp 53", 1, 0, record + bytes(4), False),
+            ("udp 53", 1, 0, b"", False),
+            ("udp 53 AAAA", 28, 0, b"", True),
+            ("udp 53 AAAA", 28, 2, b"", False),
+        ):
+            check = dns._replace(service=service)
+            network = packets.Network([check])
+            request = packets.request(0, check)
+            self.assertEqual(request[-4:-2], pack("!H", query_type))
+            # Tagged Ethernet, IP and UDP precede the DNS message.
+            frame = request[6:12] + request[:6] + request[12:18]
+            flags = pack("!HHH", 0x8100 | error, 1, bool(answer))
+            reply = request[46:48] + flags + request[54:] + answer
+            ports = pack("!HH", 53, packets.FIRST_PORT)
+            packet = packets._ipv4(addresses, packets.UDP, ports,
+                                   payload=reply)
+
+            network.receive(check.source.port, frame + packet)
+            self.assertEqual(not network.pending, accepted, service)
+
     def test_udp_answers_and_port_unreachable(self):
         check = next(c for c in self.checks if not c.target.port
                      and c.service == "udp 53" and not c.source.tag)
@@ -213,6 +260,15 @@ class ConnectionTests(TestCase):
             frame = bytes(12) + pack("!H", packets.IPV4)
             network.receive(check.source.port, frame + header + error)
             self.assertEqual(bool(network.violations), code == 3)
+
+        link = packets._mac(check.source) + frame[6:]
+        header[12:] = original[16:20] + original[12:16]
+        for peer in (None, "right"):
+            target = check.target._replace(port=peer)
+            probe = check._replace(allowed=True, target=target)
+            network = packets.Network([probe])
+            network.receive(probe.source.port, link + header + error)
+            self.assertIs((0, "reply") in network.pending, not peer)
 
         for payload in (b"reply", b"", b"?"):
             length = 8 + len(payload)
