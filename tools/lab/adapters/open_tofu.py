@@ -9,6 +9,7 @@ import sys
 
 from tools.lab.adapters.chr_console import Cancelled
 from tools.lab.models import first_plan
+from tools.lab.models.connections import WAN_ADDRESS, WAN_GATEWAY
 
 
 WORK = "/work"
@@ -91,8 +92,8 @@ def apply(
         "router_username": "opentofu",
         "hardware": hardware,
         "wan_ip_configuration": {
-            "address_cidr": "192.0.2.2/24",
-            "gateway": "192.0.2.1",
+            "address_cidr": f"{WAN_ADDRESS}/24",
+            "gateway": WAN_GATEWAY,
         },
     }))
     env = {

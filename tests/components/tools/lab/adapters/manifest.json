@@ -29,6 +29,7 @@
         "infrastructure/network/sites/home/vlans/work.yaml"
       ]
     },
+    "test_traffic.py": {},
     "test_worker.py": {}
   }
 }

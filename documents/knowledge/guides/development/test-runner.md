@@ -117,7 +117,8 @@ This runs four cases without the diskless suite or OpenTofu.
   tests/scenarios/infrastructure/network/router-os-console
 ```
 
-**OpenTofu on CHR** [applies the saved plan][apply] over port 3.
+**OpenTofu on CHR** [applies the saved plan][apply] over port 3
+and checks real traffic.
 
 ```sh
 ./bin/run-tests --scenarios \

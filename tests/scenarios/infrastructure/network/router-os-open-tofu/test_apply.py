@@ -4,10 +4,12 @@ from tests.scenarios.tools.lab.lifetime import rehearse
 
 class ApplyTests(Scenario):
     def test_first_run(self):
-        """RouterOS CHR - Refuse a wrong certificate, then apply"""
+        """RouterOS CHR - Apply the network and check real traffic"""
         self.require_scenarios()
 
-        with self.step("Apply the saved plan, then find no changes"):
+        with self.step(
+            "Require an empty plan, then check connections"
+        ):
             result = rehearse(self, console="applied")
             self.assertEqual(result.last, "applied")
             self.assertEqual(result.reason, "stop")

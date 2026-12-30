@@ -1,11 +1,12 @@
 import io
+import re
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, mock_open, patch
 
-from tools.lab.adapters import chr_console, open_tofu
+from tools.lab.adapters import chr_console, open_tofu, traffic
 from tools.lab.models.chr_interfaces import ROLES, addresses
 
 
@@ -448,6 +449,27 @@ class ConsoleTests(TestCase):
             b"do={:delay 100ms}"
         )
         steps.append((wait + b"\r", wait + b"\r\n\r" + SHELL_PROMPT))
+        steps.append(command(
+            chr_console.FILTER_RULES,
+            b"tcp|!80,90-92|10.0.0.5|10.0.1.0/24|\r\n||||"
+        ))
+        steps.append(command(
+            chr_console.NAT_RULES,
+            b"udp|7000||10.0.1.32/28|10.0.1.7\r\n"
+            b"|||10.0.1.10-10.0.1.20|"
+        ))
+
+        for request, table in zip(steps[-2:], (b"filter", b"nat")):
+            self.assertTrue(b"/" + table + b"/" in request[0])
+            self.assertTrue(request[0].endswith(b':put "||||"\r'))
+
+        # Wrapping changes the echo and invalidates the reply.
+        width = int(re.search(rb"(\d+)w", chr_console.LOGIN_NAME)[1])
+        longest = max(
+            len(request.removesuffix(b"\r")) for request, _ in steps
+        )
+        self.assertLessEqual(longest, width - len(b"[admin@CHR] > "))
+
         dialogue = Dialogue(steps)
         with (
             patch("builtins.open", mock_open(read_data=script)),
@@ -456,6 +478,7 @@ class ConsoleTests(TestCase):
                 side_effect=[router_password, admin_password],
             ),
             patch.object(open_tofu, "apply") as apply,
+            patch.object(traffic, "verify", return_value="") as check,
         ):
             apply.side_effect = (
                 lambda hardware, password, pem, wait: wait()
@@ -464,6 +487,17 @@ class ConsoleTests(TestCase):
 
         self.assertEqual(event, "applied")
         self.assertEqual(len(dialogue.steps), 0)
+        check.assert_called_once()
+        ranges, hosts = check.call_args.args[-2:]
+        self.assertEqual(ranges, [
+            ("tcp", 80, 80),
+            ("tcp", 90, 92),
+            ("udp", 7000, 7000),
+        ])
+        self.assertEqual(hosts, {
+            "10.0.0.5", "10.0.1.7", "10.0.1.10", "10.0.1.20",
+            "10.0.1.32", "10.0.1.47",
+        })
         self.assertEqual(apply.call_count, 1)
         expected = (hardware, router_password.hex(), pem)
         self.assertEqual(apply.call_args.args[:-1], expected)
@@ -486,7 +520,7 @@ class ConsoleTests(TestCase):
                 self.assert_refused(steps, "applied")
             apply.assert_not_called()
 
-    def test_console_log_spoils_success_but_keeps_a_tofu_reason(self):
+    def test_console_log_keeps_the_failure_reason(self):
         read = b":put [/file/get api.crt contents]"
         pem = GUEST_CERTIFICATE.encode()
         steps = identification() + [command(read, pem)]
@@ -494,15 +528,25 @@ class ConsoleTests(TestCase):
         with (
             patch("builtins.open", mock_open(read_data="")),
             patch.object(open_tofu, "apply") as apply,
+            patch.object(traffic, "verify") as check,
         ):
-            for result, expected in (
-                ("plan failed", "plan failed"),
-                (None, "console failed"),
+            for result, detail, expected in (
+                ("plan failed", "", "plan failed"),
+                (None, "blocked", "traffic differs: blocked"),
+                (None, "", "console failed"),
             ):
+                check.return_value = detail
                 apply.return_value = result
-                dialogue = Dialogue(steps, trailing_read=b"log")
+                requests = steps.copy()
+                if not result:
+                    requests.extend([
+                        command(chr_console.FILTER_RULES, b"||||"),
+                        command(chr_console.NAT_RULES, b"||||"),
+                    ])
+                dialogue = Dialogue(requests, trailing_read=b"log")
                 event, _ = dialogue.verify("applied")
                 self.assertEqual(event, expected)
+            self.assertEqual(check.call_count, 2)
 
     def test_setup_output_refuses_proof_before_planning(self):
         read = b":put [/file/get api.crt contents]"

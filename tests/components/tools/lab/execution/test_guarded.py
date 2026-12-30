@@ -234,16 +234,14 @@ class ConsoleTests(unittest.TestCase):
         replace(patch.object(sys, "pycache_prefix", root))
         replace(patch.object(controller, "ROOT", root))
         replace(patch.object(controller.lifetime, "_guard", Lock()))
-        # Only the supervisor and these substitutes exist here.
+        # Only the supervisor, worker and substitutes exist here.
         lab = root / "tools/lab"
-        execution = lab / "execution"
-        execution.mkdir(parents=True)
-        shutil.copyfile(
-            REPOSITORY / "tools/lab/execution/supervisor.py",
-            execution / "supervisor.py",
-        )
+        for path in ("execution/supervisor.py", "adapters/worker.py"):
+            destination = lab / path
+            destination.parent.mkdir(parents=True)
+            source = REPOSITORY / "tools/lab" / path
+            shutil.copyfile(source, destination)
         adapters = lab / "adapters"
-        adapters.mkdir()
         (adapters / "chr_image.py").write_text("""\
 from tempfile import TemporaryFile
 
@@ -454,6 +452,7 @@ class GuardedLaunchTests(unittest.TestCase):
             CONTROLLER,
             "tools/lab/execution/lifetime.py",
             "tools/lab/execution/supervisor.py",
+            "tools/lab/adapters/worker.py",
         ):
             destination = self.root / path
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -503,7 +502,6 @@ class GuardedLaunchTests(unittest.TestCase):
 
     def test_image_refusal_releases_the_grant_for_retry(self):
         adapters = self.root / "tools/lab/adapters"
-        adapters.mkdir()
         (adapters / "chr_image.py").write_text("""\
 from pathlib import Path
 

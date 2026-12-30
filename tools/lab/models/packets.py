@@ -1,0 +1,213 @@
+"""IPv4 frames for the isolated CHR cables.
+
+Each check's number travels as the ping ID or as the source port
+minus FIRST_PORT. CHR's NAT kept both, so a forwarded packet and
+its reply still identify the same check.
+"""
+
+from socket import inet_aton, inet_ntoa
+from struct import pack, unpack, unpack_from
+
+from .connections import INTERNET_HOST, WAN_GATEWAY, delivery_error
+
+
+VLAN, IPV4, ARP = 0x8100, 0x0800, 0x0806
+ICMP, TCP, UDP = 1, 6, 17
+SYN, RESET, ACK = 0x02, 0x04, 0x10
+ECHO, REPLY = 8, 0
+PORT_UNREACHABLE = bytes((3, 3))
+FIRST_PORT = 20000
+IPV4_NO_OPTIONS = 0x45
+IP_HEADER = 20
+TCP_HEADER = 20
+TTL = 64
+WINDOW = 1024
+ARP_REQUEST = pack("!HHBBH", 1, IPV4, 6, 4, 1)
+
+
+def _checksum(header):
+    total = sum(unpack(f"!{len(header) // 2}H", header))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return pack("!H", ~total & 0xFFFF)
+
+
+def _mac(device):
+    # Tagged and untagged probes can share an IP on the same cable.
+    # 06 is local and cannot clash with CHR's 02 addresses.
+    local = bytes([6, device.tag is not None])
+    return local + inet_aton(device.address)
+
+
+def _frame(device, destination, kind, packet):
+    header = destination + _mac(device)
+    if device.tag is not None:
+        header += pack("!HH", VLAN, device.tag)
+    return header + pack("!H", kind) + packet
+
+
+def _ipv4(addresses, protocol, identity, reply=False):
+    if protocol == ICMP:
+        kind = pack("!Bx", REPLY if reply else ECHO)
+        body = kind + _checksum(kind + identity) + identity
+    elif protocol == UDP:
+        # The request marker excludes unrelated UDP traffic.
+        payload = b"!" if reply else b"?"
+        body = identity + pack("!H2x", 8 + len(payload)) + payload
+    else:
+        # A reset acknowledges the SYN without opening a session.
+        flags = RESET | ACK if reply else SYN
+        header = identity + pack(
+            "!IIBBH", 0, int(reply), TCP_HEADER // 4 << 4,
+            flags, WINDOW,
+        )
+        pseudo = addresses + pack("!HH", TCP, TCP_HEADER)
+        body = header + _checksum(pseudo + header) + bytes(2)
+
+    length = IP_HEADER + len(body)
+    head = pack("!BxH4xBB", IPV4_NO_OPTIONS, length, TTL, protocol)
+    return head + _checksum(head + addresses) + addresses + body
+
+
+def request(number, check):
+    source, target = check.source, check.target
+    destination = source.router_mac
+    if target.port and source.vlan == target.vlan:
+        destination = _mac(target)
+    addresses = inet_aton(source.address) + inet_aton(target.address)
+    if check.service == "ping":
+        protocol = ICMP
+        identity = pack("!H2x", number)
+    else:
+        protocol_name, destination_port = check.service.split()
+        protocol = {"tcp": TCP, "udp": UDP}[protocol_name]
+        source_port = FIRST_PORT + number
+        identity = pack("!HH", source_port, int(destination_port))
+    packet = _ipv4(addresses, protocol, identity)
+    return _frame(source, destination, IPV4, packet)
+
+
+class Network:
+    def __init__(self, checks):
+        self.checks = checks
+        self.devices = {}
+        self.violations = {}
+        self.required = set()
+        for number, check in enumerate(checks):
+            d = check.source
+            self.devices[d.port, d.tag, inet_aton(d.address)] = d
+            if check.allowed:
+                self.required.add((number, "reply"))
+                if check.target.port:
+                    self.required.add((number, "delivery"))
+        self.pending = self.required.copy()
+
+    def receive(self, port, frame):
+        if len(frame) < 14:
+            return
+        dest, sender, kind = unpack_from("!6s6sH", frame)
+        packet = frame[14:]
+        tag = None
+        if kind == VLAN and len(packet) >= 4:
+            label, kind = unpack_from("!HH", packet)
+            tag = label & 0xFFF
+            packet = packet[4:]
+
+        if kind == ARP and packet.startswith(ARP_REQUEST):
+            return self._answer_arp(port, tag, sender, packet)
+        if kind == IPV4 and len(packet) >= IP_HEADER:
+            return self._answer_ipv4(port, tag, sender, dest, packet)
+
+    def _answer_arp(self, port, tag, sender, packet):
+        asked_ip, asker = packet[24:28], packet[8:18]
+        # Only the next hop is on the WAN link.
+        host = inet_aton(INTERNET_HOST)
+        if asked_ip == host:
+            return
+        ip = host if asked_ip == inet_aton(WAN_GATEWAY) else asked_ip
+        device = self.devices.get((port, tag, ip))
+        if device:
+            # Opcode 2, then our MAC and IP, then theirs.
+            reply = packet[:7] + b"\x02" + _mac(device) + asked_ip
+            return _frame(device, sender, ARP, reply + asker)
+
+    def _answer_ipv4(self, port, tag, sender, destination, packet):
+        version, length, protocol, source_ip, target_ip = unpack_from(
+            "!BxH5xB2x4s4s", packet
+        )
+        body = packet[IP_HEADER:length]
+        if len(body) < 8 or version != IPV4_NO_OPTIONS:
+            return
+        src, dst = inet_ntoa(source_ip), inet_ntoa(target_ip)
+        if protocol == ICMP and body[:2] == PORT_UNREACHABLE:
+            # Port unreachable quotes the IP header and UDP ports.
+            quoted = body[8:]
+            if len(quoted) < IP_HEADER + 8 or quoted[9] != UDP:
+                return
+            source_port, = unpack_from("!H", quoted, IP_HEADER)
+            number = source_port - FIRST_PORT
+            is_reply = True
+        elif protocol == ICMP and body[0] in (ECHO, REPLY):
+            number, = unpack_from("!H", body, 4)
+            is_reply = body[0] == REPLY
+            identity = body[4:8]
+            service = "ping"
+        else:
+            source_port, target_port = unpack_from("!HH", body)
+            if protocol == UDP:
+                number = target_port - FIRST_PORT
+                is_reply = False
+                if number in range(len(self.checks)):
+                    probe = self.checks[number]
+                    pair = probe.target.address, probe.source.address
+                    reply = f"udp {source_port}", (src, dst)
+                    is_reply = (probe.service, pair) == reply
+                if not is_reply and body[8:] != b"?":
+                    return
+            elif protocol == TCP and len(body) >= TCP_HEADER:
+                flags = body[13]
+                is_reply = bool(flags & (ACK | RESET))
+                if not is_reply and flags != SYN:
+                    return
+            else:
+                return
+            client_port = target_port if is_reply else source_port
+            number = client_port - FIRST_PORT
+            identity = pack("!HH", target_port, source_port)
+            name = "tcp" if protocol == TCP else "udp"
+            service = f"{name} {target_port}"
+
+        if number not in range(len(self.checks)):
+            return
+        check = self.checks[number]
+        device = self.devices.get((port, tag, target_ip))
+        if not check.allowed:
+            self.violations[number] = "open"
+        elif is_reply:
+            if device != check.source or destination != _mac(device):
+                return
+            login = not check.target.port and protocol == TCP
+            if login and flags != (SYN | ACK):
+                return
+            self.pending.discard((number, "reply"))
+        else:
+            # A port forward can change both the destination and
+            # service.
+            # A later correct copy cannot undo a wrong delivery.
+            fault = delivery_error(check, (src, dst, service))
+            if fault:
+                self.violations[number] = fault
+                return
+            target = check.target
+            if (port, tag) != (target.port, target.tag):
+                return  # Ignore copies flooded to another link.
+            if destination == _mac(target):
+                self.pending.discard((number, "delivery"))
+        # Replies stop here. Only requests need identity and service.
+        if is_reply:
+            return
+
+        if device and destination == _mac(device):
+            addresses = target_ip + source_ip
+            answer = _ipv4(addresses, protocol, identity, reply=True)
+            return _frame(device, sender, IPV4, answer)

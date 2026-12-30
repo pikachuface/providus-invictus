@@ -88,6 +88,7 @@ python3.13/encodings/latin_1.py
 python3.13/encodings/utf_8.py
 python3.13/enum.py
 python3.13/functools.py
+python3.13/ipaddress.py
 python3.13/json/__init__.py
 python3.13/json/decoder.py
 python3.13/json/encoder.py
@@ -96,7 +97,9 @@ python3.13/keyword.py
 python3.13/lib-dynload/_ctypes.cpython-313-x86_64-linux-gnu.so
 python3.13/lib-dynload/_json.cpython-313-x86_64-linux-gnu.so
 python3.13/lib-dynload/_posixsubprocess.cpython-313-x86_64-linux-gnu.so
+python3.13/lib-dynload/_socket.cpython-313-x86_64-linux-gnu.so
 python3.13/lib-dynload/_struct.cpython-313-x86_64-linux-gnu.so
+python3.13/lib-dynload/array.cpython-313-x86_64-linux-gnu.so
 python3.13/lib-dynload/fcntl.cpython-313-x86_64-linux-gnu.so
 python3.13/lib-dynload/math.cpython-313-x86_64-linux-gnu.so
 python3.13/lib-dynload/select.cpython-313-x86_64-linux-gnu.so
@@ -111,6 +114,7 @@ python3.13/re/_parser.py
 python3.13/reprlib.py
 python3.13/selectors.py
 python3.13/signal.py
+python3.13/socket.py
 python3.13/struct.py
 python3.13/subprocess.py
 python3.13/sysconfig/__init__.py

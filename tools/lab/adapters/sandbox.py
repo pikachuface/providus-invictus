@@ -27,16 +27,6 @@ VLAN_SETTING = re.compile(
     r"|dhcp_range:|  (start|end): [\w./]+"
 )
 
-# Use made-up addresses for devices the firewall needs. They can
-# stay the same when the real devices move.
-LAB_DEVICES = {
-    "servers.yaml": """devices:
-  vm-home-assistant:
-    ip_address: 10.10.40.254
-    address_assignment: static
-""",
-}
-
 
 def runtime_file(name):
     """Keep the original loader name but mount its checked target."""
@@ -92,10 +82,34 @@ def _network_settings(vlan_manifest):
     return "\n".join(kept) + "\n"
 
 
+def _vlan_copy(vlan, text):
+    from ..models import access, connections
+
+    settings = _network_settings(text)
+    devices = access.DEVICES.get(vlan)
+    if not devices:
+        return settings
+
+    _, gateway = connections.vlan_settings(settings)
+    settings += "devices:\n"
+    for name, number in devices.items():
+        address = connections.host_address(gateway, number)
+        settings += (
+            f"  {name}:\n"
+            f"    ip_address: {address}\n"
+            "    address_assignment: static\n"
+        )
+    return settings
+
+
 def open_plan_mounts(pins, directory, identity):
     """Open the tools and copy the router files for one guest."""
     from . import chr_image, open_tofu
+    from ..models import connections
 
+    inputs = plan_inputs()
+    vlans = {p.stem for p in inputs if p.suffix == ".yaml"}
+    connections.validate(vlans)
     tofu, archive = chr_image.open_tools(pins, directory, identity)
     provider = "registry.opentofu.org/terraform-routeros/routeros"
     archive_name = chr_image.PROVIDER_ARCHIVE.name
@@ -104,11 +118,10 @@ def open_plan_mounts(pins, directory, identity):
         ("--ro-bind-fd", tofu, open_tofu.TOFU),
         ("--ro-bind-fd", archive, package),
     ]
-    for path, target in plan_inputs().items():
+    for path, target in inputs.items():
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".yaml":
-            text = _network_settings(text)
-            text += LAB_DEVICES.get(path.name, "")
+            text = _vlan_copy(path.stem, text)
         copy = pins.enter_context(TemporaryFile())
         copy.write(text.encode())
         copy.seek(0)
@@ -197,6 +210,10 @@ def command(
             modules.extend([
                 "models/first_plan.py",
                 "adapters/open_tofu.py",
+                "models/access.py",
+                "models/connections.py",
+                "models/packets.py",
+                "adapters/traffic.py",
             ])
             argv.extend(["--tmpfs", "/tmp", "--tmpfs", WORK])
             for option, fd, target in mounts:

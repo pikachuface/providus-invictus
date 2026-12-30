@@ -8,13 +8,13 @@ from time import monotonic
 from .supervisor import (
     CANCELLATIONS,
     CLOSE_SECONDS,
-    CONSOLE_FAILURES,
     CONSOLE_GOALS,
     REAP_SECONDS,
     REFUSALS,
     REFUSAL_EXIT_CODE,
     RUN_SECONDS,
     Result,
+    console_failure,
 )
 
 
@@ -168,8 +168,8 @@ def _consistent_exit(result):
     if result.exit_code != 0:
         return False
     # Results omit the goal. Check the reasons for every console goal.
-    for reasons in CONSOLE_FAILURES.values():
-        if result.reason in reasons:
+    for goal in CONSOLE_GOALS:
+        if console_failure(goal, result.reason):
             return result.last == "verified"
     goals = ("ready", *CONSOLE_GOALS)
     if result.reason == "stop":

@@ -29,15 +29,16 @@ There is no separate recovery port.
 
 ## Resume the work
 
-**Next PR.** [Check real traffic in the lab][next].
+**Next decision.** Review the [system policy proposal][system]
+for WinBox and Telnet by MAC address and neighbour discovery.
+
 On 2026-12-29 the coordinator compared the [RouterOS root][root]
 and [mocked plan][wiring] with the [network design](access.md).
 The review found no gaps in essential switching or routing.
 [Factory adoption of the access point (AP)][adoption] remains
 a proposal.
 
-DHCP and DNS follow the traffic check. Each needs separate
-approval. Rehearse [recovery][lab]
+DHCP and DNS each need separate approval. Rehearse [recovery][lab]
 on an isolated RouterOS CHR VM on KVM before moving on to Proxmox,
 Talos Linux and Kubernetes.
 
@@ -126,8 +127,11 @@ for offline checks and disposable CHR guests only.
 On two CHR 7.24.8 guests all 697 connections matched the approved
 rules, also after OpenTofu had repaired six manual changes.
 We used ten stand-ins across seven VLANs and one on the internet
-side, which saw only the WAN address as the source. No committed
-test sends this traffic.
+side, which saw only the WAN address as the source.
+
+The [lab now checks traffic][traffic] after apply. See
+[Test the policy](access.md#test-the-policy) for the checks
+that still need real devices.
 
 **Why the lab waits.** RouterOS marks new rules `invalid` until
 they take effect, about 0.9 seconds after apply in the trial.
@@ -229,8 +233,8 @@ revision and any unverified behaviour with this work item.
       unresolved findings and obtain owner approval before rollout.
 
 [home]: ../../../../../../infrastructure/network/sites/home/
-[next]:
-  ../../provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/README.md#next-decision
+[system]: access.md#protect-the-router
+[traffic]: ../../../../../../tools/lab/README.md#check-traffic
 [apply]: ../../../../../../tools/lab/README.md#apply-the-saved-plan
 [validation]: https://github.com/pikachuface/magnum-opus/pull/29
 [fixtures]: https://github.com/pikachuface/magnum-opus/pull/43

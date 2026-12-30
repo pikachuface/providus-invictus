@@ -8,12 +8,12 @@ MikroTik Cloud Hosted Router (CHR) guests. No RB5009 was tested.
 
 - [First boot only](#first-boot-only)
 - [Identify the interfaces](#identify-the-interfaces)
-- [Connect three virtual cables](#connect-three-virtual-cables)
+- [Connect the virtual cables](#connect-the-virtual-cables)
 - [Prepare the same configuration](#prepare-the-same-configuration)
 - [Hand over to OpenTofu](#hand-over-to-opentofu)
   - [Why these choices?](#why-these-choices)
 - [Why REST?](#why-rest)
-- [Acceptance checks](#acceptance-checks)
+- [Why check traffic this way?](#why-check-traffic-this-way)
   - [Tagged VLAN 99 entering port 4](#tagged-vlan-99-entering-port-4)
   - [Failure and cleanup](#failure-and-cleanup)
 - [Where the code lives](#where-the-code-lives)
@@ -83,24 +83,12 @@ them. Neither TAP order nor an `ether1` label alone proves which
 adapter represents WAN. The check needs no lease, packet exchange
 or configuration writes.
 
-## Connect three virtual cables
+## Connect the virtual cables
 
-The [lab] gives each endpoint its own Linux
-[network namespace][namespaces] and temporary virtual Ethernet
-link (TAP). First boot uses just the three existing TAPs in
-port order 2, 3, 4. This says nothing about RouterOS factory
-interface names. OpenTofu uses only port 3. Packet
-checks on all three ports remain proposals.
+First boot and the console checks use three [open TAP handles],
+one per [network namespace][namespaces] on ports 2, 3 and 4.
+During apply, [all five cables][wiring] end inside the sandbox.
 
-| Port | Endpoint | Purpose |
-| --- | --- | --- |
-| 2 | Access point stand-in | Send and observe tagged traffic. |
-| 3 | Operator | Reach RouterOS over HTTPS from Trusted 90. |
-| 4 | Server stand-in | Check management and VM traffic. |
-
-QEMU receives [open TAP handles] so the clients need neither
-VMs nor a shared host network. Leave port 1 (WAN) and unused
-CHR ports disconnected.
 An [earlier lab][shim] let guests reach the host through the
 same link the host used to reach them.
 
@@ -114,8 +102,7 @@ Exclude inherited credentials and unrelated sockets.
 
 Limit privileges to setup. Run provisioning unprivileged.
 The [wiring checks][cases] cover an extra TAP and swapped
-handles before boot. Whether traffic stays confined when CHR
-permits forwarding remains untested. Never probe live systems.
+handles before boot. Never probe live systems.
 Namespaces share the workstation kernel. Use trusted code only.
 Keep secrets, private data and live networks out.
 
@@ -125,7 +112,7 @@ The supervisor copies only [declared][manifest] home site files.
 From tracked VLANs the [sandbox] accepts only the ID, subnet,
 gateway, dynamic DHCP switch and range. Put `devices` last.
 The filter drops whole comment lines and replaces device lists
-with made-up [stand-ins][sandbox]. An unexpected setting stops
+with made-up [stand-ins][devices]. An unexpected setting stops
 the launch.
 
 OpenTofu reads the [router code][root] in a temporary workspace
@@ -159,6 +146,7 @@ OpenTofu takes over the path the console opened.
 5. Apply the saved first plan to the same guest. [Wait][delay]
    until no filter rule is marked `invalid`, then plan again
    with the same state and inputs. Require no changes.
+6. [Check traffic][traffic] on that guest before disposal.
 
 ### Why these choices?
 
@@ -226,60 +214,31 @@ together. The account lacks the [`web` right for WebFig][rights].
 Revisit when the provider ships a fixed library or stops
 working with the installed RouterOS version.
 
-## Acceptance checks
+## Why check traffic this way?
 
-Later packet checks would run after apply and again after
-a clean second plan. Set expectations from
-[WI-0004][policy] independently of the code under test.
-Record the revision. From each endpoint, send tagged and
-untagged requests to the relevant VLAN gateways.
-Match replies and forwarded frames to their requests and check
-which tags appear on each link.
+The [traffic check][traffic] usually adds one to four seconds
+to the same guest’s run and saves another boot.
 
-| Port | Expected traffic | Reject |
-| --- | --- | --- |
-| 2 | Tagged 10, 20, 30, 50 and 99 only | Untagged, 40 and 90 |
-| 3 | Untagged Trusted 90 | Client-selected VLANs |
-| 4 | Untagged Management 99, tagged 30 and 40 | 10, 20, 50, 90 |
-
-Port 2 follows [PR #44][ap] at [`338781b`][new]. Require tagged
-admission only and no effective untagged membership, even on
-VLAN 1. In a disposable regression test, set `admit-all` and
-PVID 1. The check must fail even if no gateway replies. Keep
-[`10737b6`][old] as a separate baseline with untagged Personal.
-On port 3, distinguish priority tags (VID 0) from VLAN selection.
-
-Test both directions between ports 2 and 4. Keep VLAN 30 tagged
-at both ends. Send Management 99 tagged from port 2 and observe
-it untagged on port 4. Send it untagged from port 4 and observe
-it tagged on port 2. Verify tagged VLAN 40 reaches its gateway
-on port 4 and its broadcasts stay off port 2.
-
-For each prohibited frame, require all applicable evidence.
-
-1. Trace a unique broadcast to the intended CHR input interface.
-2. Check that effective admission rules and bridge membership,
-   including dynamic entries, together exclude the frame.
-3. Wherever another endpoint could receive it, verify no matching
-   broadcast arrives. Prove the receiving capture works with a
-   successful exchange before and after the attempt.
-
-A silent gateway proves nothing. Missing evidence or a failed
-control makes the result **inconclusive**.
+- **Separate [table][devices].** Deriving permissions from the
+  firewall would compare the rules with themselves. We still
+  try ports and addresses in CHR’s rules to catch omissions.
+- **[Build packets][packets].** Linux clients would each need
+  a network and extra privileges. The worker needs neither and
+  sees the receiving port, VLAN tag and source address.
+- **Share only port 3.** OpenTofu needs its TAP. QEMU hubs
+  on ports 2 and 4 lost packets under load.
+- **Send in groups.** Sending everything at once filled the
+  queues and lost the same connections every time.
+- **Retry.** Ports can take three seconds to start forwarding.
+  We need two good passes because CHR keeps only a few packets
+  while looking up a device’s MAC address.
 
 ### Tagged VLAN 99 entering port 4
 
-**Record the result first.** The [bridge] uses `admit-all` and
-PVID 99 on port 4. [Untagged output][membership] does not tell
-us whether the port accepts a Management frame already tagged
-on arrival.
-
-Confirm a unique broadcast tagged 99 enters CHR on port 4.
-Record whether it reaches port 2 tagged 99. Before and after,
-confirm an untagged Management exchange from port 4 succeeds
-with tag 99 visible on port 2. Missing evidence is inconclusive.
-Neither outcome decides policy. Check untagged Management and
-tagged VLANs 30 and 40 independently.
+On 2026-12-30, CHR 7.24.8 put tagged and untagged Management
+frames on port 4 in the same VLAN. The [bridge] keeps accepting
+tag 99 unless the owner decides otherwise. On ports 3, 4 and 8,
+the check skips tags matching the VLAN for untagged traffic.
 
 ### Failure and cleanup
 
@@ -306,14 +265,12 @@ The [lab] owns isolation, guest lifetime and cleanup. Its
 scenarios][cases], [first boot][boot], [console cases][console]
 and [apply case][scenario]. The [test runner][runner] requires
 [explicit opt-in][guide] to discover scenarios. Keep CI to
-offline checks with synthetic data. Packet checks would belong
-in `tests/scenarios/infrastructure/network/sites/home/`.
+offline checks with synthetic data.
 
 ## Proposed pull requests
 
-Steps [1][progress], [2][rest] and [3][apply] are complete.
-Step 5 needs separate owner approval. See [why traffic checks
-come first](README.md#next-decision).
+Steps [1][progress], [2][rest], [3][apply] and [4][results] are
+complete. Step 5 still needs [separate approval][next].
 
 1. **Open the path on port 3.** Plan against disposable CHR
    and reject a wrong certificate.
@@ -322,16 +279,13 @@ come first](README.md#next-decision).
 3. **[Apply exactly the saved plan][check]** and require the next
    plan to show no changes. We dropped the console comparison
    because that plan reads every managed object back from CHR.
-4. **[Check real traffic](#acceptance-checks).** Try [allowed
+4. **[Check real traffic](#why-check-traffic-this-way).** Try [allowed
    and denied connections][firewall] to and through CHR.
 5. **Finish an interrupted apply.** Stop OpenTofu during writes.
    Resume on the same guest and repeat the checks in step 3.
    Unrelated resources must survive. Report cleanup failures,
    require complete disposal and verify a fresh start.
    [WI-0004][recovery] covers physical recovery.
-
-Record [tagged Management on port 4](#tagged-vlan-99-entering-port-4)
-separately during [packet checks](#acceptance-checks).
 
 [open TAP handles]:
   https://www.qemu.org/docs/master/system/invocation.html
@@ -358,25 +312,23 @@ separately during [packet checks](#acceptance-checks).
   https://manual.mikrotik.com/docs/getting-started/installation-and-upgrade/install/chr-installation/
 [wan]:
   ../../../../../../infrastructure/network/sites/home/open-tofu/router-os/routing/addresses.tf
-[policy]:
-  ../../network/WI-0004-rebuild-the-home-network/access.md#connect-the-ports
 [firewall]: ../../network/WI-0004-rebuild-the-home-network/access.md
 [delay]:
   ../../network/WI-0004-rebuild-the-home-network/README.md#firewall-rules-and-nat
 [recovery]:
   ../../network/WI-0004-rebuild-the-home-network/recovery.md#prove-the-rebuild
-[ap]: https://github.com/pikachuface/magnum-opus/pull/44
-[new]:
-  https://github.com/pikachuface/magnum-opus/blob/338781b721f695907cf71cf195c6bc1901f3ebfb/infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf
-[old]:
-  https://github.com/pikachuface/magnum-opus/blob/10737b65a2ebb39c2d4516fe2ee55113fe8f1c39/infrastructure/network/sites/home/open-tofu/router-os/switching/bridge.tf
-[membership]: https://manual.mikrotik.com/docs/bridging-and-switching/
 [lock]:
   https://github.com/pikachuface/homelab/blob/7c4c0b859c005d2ccfa8c981944426b2611107d0/backlog/active/WI-0054-install-scenarios.md#L126-L146
 [runner]:
   ../../../development/test-runner/WI-0002-run-infrastructure-tests/README.md#scope
 [guide]:
   ../../../../../knowledge/guides/development/test-runner.md#choose-what-to-run
+[wiring]: ../../../../../../tools/lab/README.md#read-the-evidence
+[traffic]: ../../../../../../tools/lab/README.md#check-traffic
+[devices]: ../../../../../../tools/lab/models/access.py
+[packets]: ../../../../../../tools/lab/models/packets.py
+[results]: README.md#check-real-traffic
+[next]: README.md#next-decision
 [lab]: ../../../../../../tools/lab/README.md
 [image]: ../../../../../../tools/lab/README.md#prepare-the-chr-image
 [cleanup]: ../../../../../../tools/lab/README.md#trace-cleanup

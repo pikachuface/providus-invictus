@@ -237,13 +237,14 @@ Check that administration works independently of Wi-Fi and the servers.
 
 ## Test the policy
 
-In a future isolated lab, check the normal AP link on **port 2**.
-Verify that the bridge admits frames tagged 10, 20, 30, 50 and 99
-into their respective VLANs and rejects untagged frames and those
-tagged 40 or 90.
+The [lab][traffic] checks VLAN gateway access, IPv4 connections
+to and through CHR and source NAT. On **port 2** it plays the AP
+and checks which [tags](#connect-the-ports) get a gateway reply.
+It can’t tell you which tags the real AP sends or whether it
+isolates clients.
 
-Check routed firewall permissions separately. Use real clients
-and fresh connections for the following checks.
+With owner approval, check the [AP settings][ap-notes] and use
+real devices and fresh connections for the following checks.
 
 - On Personal, configure a Home Assistant automation, reach MQTT
   and submit a print. Verify that database, router and hypervisor
@@ -261,6 +262,7 @@ and fresh connections for the following checks.
   DNS resolver or echo responder is exposed. Verify the same
   boundaries cannot be crossed using IPv6.
 
+[traffic]: ../../../../../../tools/lab/README.md#check-traffic
 [rest]:
   ../../provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/router-os.md#why-rest
 [script]:

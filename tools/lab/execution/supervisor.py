@@ -10,6 +10,8 @@ from pathlib import Path
 from select import select
 from time import monotonic
 
+from tools.lab.adapters.worker import MAX_DIAGNOSTIC, MAX_LINE
+
 
 RUN_SECONDS = 10
 CONSOLE_SECONDS = 60
@@ -23,14 +25,13 @@ CONSOLE_FAILURES = {
         "wrong certificate accepted",
         "apply failed",
         "changes remain",
+        "traffic differs",
     ),
 }
 CONSOLE_GOALS = tuple(CONSOLE_FAILURES)
 # Allow the worker both guest waits (terminate, then kill) and exit.
 CLOSE_SECONDS = 5
 REAP_SECONDS = 2
-MAX_LINE = 64
-MAX_DIAGNOSTIC = 1024
 REFUSAL_EXIT_CODE = 1
 REFUSALS = ("refused swap", "refused extra-link")
 CANCELLATIONS = ("launcher lost", "deadline")
@@ -87,6 +88,18 @@ def require_chr_grant(directory, identity):
         raise RuntimeError("Invalid CHR disk grant device")
     if type(inode) is not int or inode <= 0:
         raise RuntimeError("Invalid CHR disk grant inode")
+
+
+def console_failure(goal, reason):
+    failure, separator, detail = reason.partition(": ")
+    if failure not in CONSOLE_FAILURES.get(goal, ()):
+        return False
+    if not separator:
+        return True
+    return (
+        failure == "traffic differs" and len(reason) <= MAX_LINE
+        and bool(detail) and detail.isascii() and detail.isprintable()
+    )
 
 
 def require_goal(console):
@@ -242,7 +255,7 @@ def _monitor(
 
         event = pending.event
         reason = line.decode("ascii", "replace")
-        if reason in CONSOLE_FAILURES.get(event, ()):
+        if console_failure(event, reason):
             line.clear()
             pending.event = None
             return reason
@@ -328,19 +341,15 @@ def _verify_cleanup(result, output, state):
         # CHR may see control EOF while waiting for the login prompt.
         # The same can happen during the dialogue, before the worker
         # reports either the requested goal or a refused proof.
-        endings = [(pending, "closed")]
-        if state.is_chr_guest and pending == state.goal:
-            endings.insert(0, ("closed",))
-            for reason in CONSOLE_FAILURES.get(pending, ()):
-                endings.append((reason, "closed"))
-
-        allowed = [
-            ("\n".join(events) + "\n").encode("ascii")
-            for events in endings
-        ]
-        if output not in allowed:
-            choices = [" then ".join(events) for events in endings]
-            raise ValueError("Expected " + " or ".join(choices))
+        at_goal = state.is_chr_guest and pending == state.goal
+        line, _, receipt = output.partition(b"\n")
+        event = line.decode("ascii", "replace")
+        accepted = event == pending or (
+            at_goal and console_failure(pending, event)
+        )
+        bare = at_goal and output == b"closed\n"
+        if not bare and not (accepted and receipt == b"closed\n"):
+            raise ValueError(f"Invalid shutdown awaiting {pending}")
 
         # A late ready confirms shutdown but cannot prove the guest
         # was live before cancellation.

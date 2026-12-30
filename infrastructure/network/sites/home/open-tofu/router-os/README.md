@@ -42,38 +42,51 @@ a separate proposal. The normal configuration has no such mode.
 **The [current rules][policy] haven’t been applied to the RB5009.**
 Doing so needs separate owner approval.
 
-To allow a connection, add one entry to
-[`input.tf`](firewall/input.tf) for traffic **to** the router
-or [`forward.tf`](firewall/forward.tf) for traffic **through** it.
-For a device rule, copy `home-assistant-to-home-automation`
-from the forward list and give it a unique `name`.
+To allow a connection, add a rule with a unique `name` in
+[`input.tf`](firewall/input.tf) for traffic **to** the router or
+[`forward.tf`](firewall/forward.tf) for traffic **through** it.
 
-- **From.** Set `in_interface` and `src_address` from the same VLAN.
-  Name a device as in `var.vlans.servers.devices.vm-home-assistant`,
-  or `devices["3d-printer"]` if its name starts with a digit.
-  Its [VLAN file](../../vlans/) must give it an `ip_address`.
-  The router doesn’t assign that address yet.
-- **To.** Set `out_interface` and `dst_address`. The copy still
-  points at all of Home Automation. If you omit both, a forwarding
-  rule allows **every destination**.
-- **Service.** Limit TCP or UDP with `protocol` and `dst_port`.
-  For ICMP use `protocol = "icmp"` and `icmp_options`.
-- **Format.** Write values as RouterOS stores them, like `"8:0"` for
-  ping, ports without spaces and one host without `/32`. Other
-  formats only fail during apply.
-- **Lab.** Every device a rule names needs a stand-in in
-  `LAB_DEVICES` in [sandbox.py][sandbox].
+- **From.** Match `in_interface` and `src_address` to one VLAN.
+- **To.** Set `out_interface` and `dst_address` for forwarding.
+  Omitting both allows **every destination**.
+- **Device.** Use `var.vlans.servers.devices.vm-home-assistant`
+  or `devices["3d-printer"]` for a leading digit. The [VLAN
+  file](../../vlans/) supplies `ip_address`. The router doesn’t
+  assign it yet.
+- **Service.** Set `protocol` and `dst_port` for TCP or UDP.
+  For ping use `protocol = "icmp"` and `icmp_options = "8:0"`.
+  Omit spaces between ports and `/32` on hosts. Other formats
+  can fail during apply.
 
-To see your rule before it reaches a router, set up the [offline
-checks][mocked] and run this command.
+In [access.py][access], add the connection to `ALLOWED`. To let
+Personal reach Home Assistant on TCP 8123, add
+`"vm-home-assistant": ["tcp 8123"]` under `personal`. Use device
+or VLAN names, or `every VLAN` as the source. Targets also include
+`internet`, `own gateway` and `router` (`10.10.99.1` only).
+The first time a rule names a device, give it a made-up last
+number under its VLAN in `DEVICES`, like `"vm-home-assistant": 254`.
+Avoid the DHCP range and 201–208.
+
+[Check the rule offline][mocked] for misspelled, empty or
+unused fields and duplicate names.
 
 ```sh
 offline_tofu test -verbose -filter=tests/topology.tftest.hcl
 ```
 
-Misspelled, empty or unused fields and duplicate names stop it.
-Neither these checks nor the [lab][apply] show that the right
-connections pass. No committed check sends traffic yet.
+[Prepare the lab][run], then run the [traffic check][traffic]
+from the repository root. The default run skips it.
+
+```sh
+./bin/run-tests --scenarios \
+  tests/scenarios/infrastructure/network/router-os-open-tofu
+```
+
+For the Home Assistant example, expect `blocked` without the rule
+and `open` without its `ALLOWED` entry. If you omit `dst_port`,
+the offline check passes but the lab reports other TCP ports open.
+A device missing from `DEVICES` stops the lab before boot if
+`ALLOWED` names it. Otherwise expect `plan failed`.
 
 On the router, `/ip/firewall/filter/print` shows each rule with its
 chain and entry name as the comment, for example
@@ -88,6 +101,11 @@ out on CHR.
 
 Rules took about a second to take effect on CHR, so wait a few
 seconds after apply before [testing a fresh login][recovery].
+
+**Rule changes affect only new connections.** The [first rule in
+each chain](firewall/filter.tf) accepts established and related
+traffic. On 2026-12-30 we removed a rule on CHR 7.24.8. A ping
+and a UDP exchange continued until CHR forgot the connections.
 
 ## Choose the router hardware
 
@@ -230,7 +248,9 @@ In `module.firewall`, check that NAT and internet rules use
 the same VLAN.
 
 [spare roles]: switching/ports.tf
-[sandbox]: ../../../../../../tools/lab/adapters/sandbox.py
+[access]: ../../../../../../tools/lab/models/access.py
+[run]: ../../../../../../tools/lab/README.md#choose-a-check
+[traffic]: ../../../../../../tools/lab/README.md#check-traffic
 [policy]:
   ../../../../../../documents/work/items/infrastructure/network/WI-0004-rebuild-the-home-network/access.md
 [moved]: https://opentofu.org/docs/language/modules/develop/refactoring/

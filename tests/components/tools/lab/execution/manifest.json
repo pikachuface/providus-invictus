@@ -4,7 +4,8 @@
       "inputs": [
         "tests/scenarios/tools/lab/lifetime.py",
         "tools/lab/execution/lifetime.py",
-        "tools/lab/execution/supervisor.py"
+        "tools/lab/execution/supervisor.py",
+        "tools/lab/adapters/worker.py"
       ]
     },
     "test_lifetime.py": {},

@@ -11,9 +11,9 @@ OpenTofu now [applies the saved plan][apply] on a disposable
 MikroTik Cloud Hosted Router (CHR) and checks that the next
 plan proposes no changes. It connects over [REST][rest] because
 the provider can [wait forever][decision] over the binary API.
-A pass shows that RouterOS accepts the code, not that the code
-does what you meant. This check excludes interrupted applies,
-reboots, other traffic and the RB5009.
+The lab [checks traffic][traffic] on that guest against a table
+from the [network plan][policy]. This excludes interrupted applies,
+reboots and the RB5009.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -27,6 +27,7 @@ reboots, other traffic and the RB5009.
   - [Separate failure checks](#separate-failure-checks)
 - [Switch OpenTofu to REST over HTTPS][rest]
 - [Apply the saved plan on CHR][apply]
+- [Check real traffic](#check-real-traffic)
 - [Next decision](#next-decision)
 - [Beyond RouterOS](#beyond-routeros)
 
@@ -343,19 +344,40 @@ disposal. The [earlier checks][rest] behaved as before.
 
 A wrong change passed too: enabling the WAN DHCP client.
 
+## Check real traffic
+
+On 2026-12-29 the owner chose a separate PR for the traffic check.
+Of ten mistakes on disposable CHR 7.24.8, offline tests caught
+four and the lab caught one of those. Only traffic exposed the
+other six, including Personal reaching every VLAN and misplaced NAT.
+
+On 2026-12-30 the owner approved the [traffic check][design].
+CHR 7.24.8 accepted 18 switching and firewall mistakes, including
+Home Automation missing on port 4. Offline tests caught 9, the
+previous lab none and the prototype all 18.
+
+**Results at `d0d25fb`.** We used clean or disposable copies
+and skipped nothing. Offline, 20 manifests, 319 component tests
+(209 lab), 378 runner self-tests and 38 OpenTofu tests passed.
+All 13 scenarios passed in 97 seconds. The apply case tried
+1,669 connections (207 allowed) in about a second.
+
+We repeated each of the 18 mistakes on a fresh guest, plus 15 more
+from the reviews, such as a missing default route, a rule without
+its port and a port forward. The lab named the affected connections
+every time. It also caught an open port missing from the table and
+a misspelled name in the table. The check passed when we opened
+a port and added its entry. We repeated the check 86 times
+on three guests without a false alarm.
+
 ## Next decision
 
-On 2026-12-29 the owner agreed that a check with real traffic
-comes next in its own PR. Try both [allowed and denied
-connections][policy] in the lab.
+Next, review the [WI-0004 system policy proposal][system] for
+WinBox and Telnet by MAC address and neighbour discovery.
 
-We planted ten policy mistakes. The offline test caught four
-and the lab caught one of those on disposable CHR 7.24.8.
-Only real traffic exposed the other six, including Personal
-reaching every VLAN and NAT on the wrong interface.
-
-[Interrupted apply recovery][proposals] can wait. We stopped
-OpenTofu at seven points during initial rule creation on CHR.
+[Interrupted apply recovery][proposals] still needs separate
+owner approval. We stopped OpenTofu at seven points during
+initial rule creation on CHR.
 Login remained available every time. We didn’t try to finish
 those applies.
 
@@ -363,9 +385,8 @@ Keep hardware settings in HCL unless CHR reveals a reason to
 reconsider YAML. Live changes and production tests each need
 explicit approval.
 
-The [port 4 policy decision][observation] awaits a tagged
-Management 99 observation. [WI-0004][network] still owns
-network policy and [physical recovery][recovery].
+[WI-0004][network] still owns network policy and
+[physical recovery][recovery].
 
 ## Beyond RouterOS
 
@@ -427,6 +448,9 @@ guest for tools.
 [isolation]: https://github.com/pikachuface/magnum-opus/pull/47
 [proposal]: https://github.com/pikachuface/magnum-opus/pull/45
 [hardware]: https://github.com/pikachuface/magnum-opus/pull/46
-[observation]: router-os.md#tagged-vlan-99-entering-port-4
+[design]: router-os.md#why-check-traffic-this-way
+[traffic]: ../../../../../../tools/lab/README.md#check-traffic
+[system]:
+  ../../network/WI-0004-rebuild-the-home-network/access.md#protect-the-router
 [network]: ../../network/WI-0004-rebuild-the-home-network/README.md
 [policy]: ../../network/WI-0004-rebuild-the-home-network/access.md
