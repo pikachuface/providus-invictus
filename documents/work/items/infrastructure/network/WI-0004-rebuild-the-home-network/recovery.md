@@ -9,6 +9,7 @@ handoff. The command does not exist yet.
 
 - [Start with a reset router](#start-with-a-reset-router)
 - [Keep recovery inputs available](#keep-recovery-inputs-available)
+  - [State backups](#state-backups)
 - [Recover the access point](#recover-the-access-point)
 - [Protect administrative access](#protect-administrative-access)
 - [Install stable updates](#install-stable-updates)
@@ -82,6 +83,34 @@ dependency checks, progress and reporting separable from RouterOS
 operations. Consider a shared launcher under [repository tooling][tools]
 when server provisioning needs it. Server installation scope and
 the interface of the command remain undecided.
+
+### State backups
+
+On 30 December 2026 the owner approved [local state backups][guide].
+Keep state on the workstation. OpenTofu builds the server and
+must repair the router offline. If the state and its backup are
+both lost, the router and servers keep running. Import their
+resources into a new state.
+
+The owner chose restic and Backblaze. State contains passwords,
+so restic encrypts it locally. We use Backblaze’s S3 interface
+[as restic recommends][s3]. A copy of older UniFi data took
+36 MB initially and about 0.1 MB per small change in a trial.
+With [10 GB free][pricing], we’ll keep every version for now.
+
+**Approved next steps.** OpenTofu will use Backblaze’s official
+provider to create the bucket and restricted keys. SOPS will hold
+the restic repository address, password and bucket-specific key.
+The owner will paste the master key from Vaultwarden when needed.
+It stays out of Git.
+
+Later on 30 December the owner approved `./bin/backup rotate` to
+create, save and test a new key before removing the old one.
+Future commands will upload the state folders they change even
+if they fail halfway through.
+
+**Proposal.** Give Velero a separate bucket and key for Kubernetes
+applications so the cluster can’t access workstation backups.
 
 ## Recover the access point
 
@@ -194,6 +223,9 @@ servers.
 [mirror]: https://opentofu.org/docs/cli/commands/providers/mirror/
 [backup]: https://manual.mikrotik.com/docs/getting-started/configuration-management/backup/
 [state]: https://opentofu.org/docs/language/state/
+[guide]: ../../../../../../infrastructure/backup/README.md
+[s3]: https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html#backblaze-b2
+[pricing]: https://www.backblaze.com/cloud-storage/pricing
 [tools]:
   ../../../../../knowledge/conventions/python-tools.md#follow-a-command
 [adoption]: https://help.ui.com/hc/en-us/articles/204909754-Remote-Adoption-Layer-3

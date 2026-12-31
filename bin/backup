@@ -1,0 +1,155 @@
+#!/bin/sh
+set -eu
+umask 077
+trap 'exit 130' INT TERM
+export LC_ALL=C
+CDPATH= cd -- "$(dirname -- "$0")/.."
+# Only the encrypted file decides where the backup goes.
+for key in $(env | sed -En 's/^((RESTIC|AWS)_\w*)=.*/\1/p'); do
+    unset "$key"
+done
+
+# SOPS supplies RESTIC_REPOSITORY, RESTIC_PASSWORD,
+# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+secrets_file=$PWD/secrets/infrastructure/backup/restic.enc.yaml
+state=.local/state
+probe_limit=25
+action=${1-}
+step=Arguments
+
+fail() { printf '%s [FAILED]\n%s\n' "$step" "$1" >&2; exit 1; }
+
+begin_step() {
+    if [ "$action" = check ]; then echo "$step [OK]"; fi
+    step=$1
+}
+
+run_restic() {
+    # SOPS uses a second shell. Pass only validated words.
+    sops exec-env --same-process "$secrets_file" "exec restic $*" </dev/null
+}
+
+usage='./bin/backup upload [FOLDER…]
+./bin/backup check
+./bin/backup download FOLDER [VERSION]'
+case $action in
+    upload) shift ;;
+    check) [ "$#" = 1 ] || fail "$usage"; shift ;;
+    download)
+        [ "$#" = 2 ] || [ "$#" = 3 ] || fail "$usage"
+        folder=$2
+        version=${3-latest}
+        case $version in
+            latest) ;;
+            ''|*[!0-9a-f]*) fail "$usage" ;;
+        esac
+        set -- "$folder" ;;
+    *) fail "$usage" ;;
+esac
+
+# Save /FOLDER without the checkout path so restore can select it.
+mkdir -p "$state"
+cd "./$state"
+if [ "$#" = 0 ]; then
+    for path in */; do
+        if [ -d "$path" ]; then set -- "$@" "${path%/}"; fi
+    done
+fi
+for name do
+    case $name in
+        ''|-*|*[!a-z0-9-]*)
+            fail "Bad folder name '$name'. Use a-z, 0-9 and -." ;;
+    esac
+    [ ! -L "$name" ] || fail "$name is a link. Use a folder."
+done
+if [ "$action" = download ] && [ -e "$folder" ]; then
+    step=Download
+    fail "Move $folder out of $state first."
+fi
+
+step='Required programs'
+for tool in restic sops timeout; do
+    command -v "$tool" >/dev/null || fail "Install $tool."
+done
+begin_step 'Decrypt secrets'
+[ -f "$secrets_file" ] || fail "Missing $secrets_file.
+See infrastructure/backup/README.md."
+sops exec-env "$secrets_file" true || fail "Check $secrets_file and your age key."
+if [ "$action" = upload ] && [ "$#" = 0 ]; then
+    echo 'No folders to save.'
+    exit 0
+fi
+
+begin_step 'Contact storage'
+probe_output=$(timeout --foreground -k 3 "$probe_limit" \
+    sops exec-env --same-process "$secrets_file" \
+    'exec restic cat config --no-lock' </dev/null 2>&1) || {
+    code=$?
+    printf '%s\n' "$probe_output" >&2
+    # Restic: 10 no repository, 12 wrong password. 124, 137: timeout.
+    case $code in
+        10) fail "No repository. Check the address in $secrets_file." ;;
+        12) begin_step Password; fail "Wrong password in $secrets_file." ;;
+        124|137) fail "No usable answer from the storage within \
+$probe_limit seconds. Nothing changed.
+Check the internet connection and any message above." ;;
+        *) fail "Check storage access." ;;
+    esac
+}
+begin_step Password
+
+if [ "$action" = upload ]; then
+    upload_status=0
+    for folder do
+        # Links inside a folder are saved as links, even broken ones.
+        if ! unreadable_files=$(find "$folder/" ! -type l ! -readable) ||
+            [ -n "$unreadable_files" ]; then
+            printf 'Missing or unreadable: %s\n%s\n' \
+                "$state/$folder" "$unreadable_files" >&2
+            upload_status=1
+        elif run_restic backup -q --tag "$folder" \
+            --group-by tags "$folder"; then
+            echo "Saved $state/$folder to backup storage."
+        else
+            code=$?
+            echo "Upload of $folder failed. See above." >&2
+            # Restic code 3: it saved a version without some files.
+            [ "$code" != 3 ] ||
+                echo 'Its latest version is incomplete.' >&2
+            upload_status=1
+        fi
+    done
+    exit "$upload_status"
+elif [ "$action" = download ]; then
+    step=Download
+    restore_dir=$(mktemp -d .restore.XXXXXXXX)
+    trap 'rm -rf -- "$restore_dir"' EXIT
+    run_restic restore -q "$version" --tag "$folder" \
+        --include "/$folder" --target "$restore_dir" ||
+        fail "Restore failed. Nothing changed. See above."
+    # Restic accepts a version with no matching folder.
+    [ -d "$restore_dir/$folder" ] ||
+        fail "Version $version holds no folder $folder."
+    mv -T "$restore_dir/$folder" "$folder"
+    echo "Restored $state/$folder from backup storage."
+    exit 0
+fi
+
+begin_step 'Backups for all folders'
+# Clear stale locks from dead runs before listing snapshots.
+run_restic unlock -q || fail "Could not clear stale locks. See above."
+if [ "$#" = 0 ]; then step="No local folders in $state"; fi
+for folder do
+    latest=$(run_restic snapshots -q --compact --latest 1 \
+        --tag "$folder")
+    [ -n "$latest" ] || fail "No backup for $folder. Upload it first."
+done
+versions=$(run_restic snapshots -q --group-by tags --compact)
+[ -n "$versions" ] || fail 'There are no saved versions.'
+begin_step 'Read all saved data'
+printf '%s\n' "$versions"
+run_restic check -q --read-data || {
+    [ "$?" != 11 ] || fail "Repository locked. Try again later."
+    fail "The backup may be damaged. Keep your local folders."
+}
+echo "$step [OK]"
