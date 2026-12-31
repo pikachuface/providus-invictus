@@ -48,12 +48,12 @@ infrastructure/network/sites/home/
 
 [`backup/open-tofu/`][storage] defines the Backblaze bucket and key.
 
-Keep **planned systems** independently deployable.
+Keep each system independently deployable.
 
 | Directory under `infrastructure/` | Configuration |
 | --- | --- |
-| `proxmox-server/` | Ansible and OpenTofu |
-| `personal-workstation/` | NixOS and Home Manager |
+| `proxmox-server/` (planned) | Ansible and OpenTofu |
+| [`personal-workstation/`][workstation] | Docker services. NixOS and Home Manager are planned. |
 
 **Planned description of the home**
 
@@ -112,6 +112,7 @@ From the repository root, use the launchers in [`bin/`][bin].
 | --- | --- |
 | `./bin/backup` | [Back up and restore `.local/state/`][backup] |
 | `./bin/run-tests` | [Run local tests][guide] |
+| `./bin/service` | [Workstation services][workstation] |
 | `./bin/trace` | [Trace a reviewed change][trace] |
 
 **Planned locations**
@@ -128,7 +129,7 @@ the same [runner][runner]. See [Run local tests][guide] for
 directory selection and report locations.
 
 - [Component tests][components] mirror the code they check.
-  The default run covers backup, Trace and the lab.
+  The default run covers backup, services, Trace and the lab.
 - [Runner self-tests][self] follow the same layout. Run them
   separately with `--self-test` so you can check the runner
   even when a component fails to import.
@@ -142,6 +143,7 @@ with the router configuration and run separately.
 [docs]: ../../../README.md
 [infra]: ../../../../infrastructure/
 [backup]: ../../../../infrastructure/backup/README.md
+[workstation]: ../../../../infrastructure/personal-workstation/README.md
 [storage]: ../../../../infrastructure/backup/open-tofu/
 [secrets]: ../../../../secrets/
 [tools]: ../../../../.config/mise.toml

@@ -34,8 +34,12 @@ or a [proposal](services.md). The RB5009 plan needs the 3D printer’s
 MAC address. Applying it needs separate owner approval.
 
 [State backups](recovery.md#state-backups) have worked with
-Backblaze since 31 December 2026. So far, `./bin/backup rotate` is
-the only command that uploads its changed state automatically.
+Backblaze since 31 December 2026. `./bin/backup rotate` uploads
+its state automatically. `./bin/service unifi` uploads controller
+data after shutdown only if UniFi started successfully.
+
+**First UniFi run pending.** The owner and coordinator will
+start [UniFi][adoption] together with the old controller’s data.
 
 On 2026-12-29 the coordinator compared the [RouterOS root][root]
 and [mocked plan][wiring] with the [network design](access.md).
@@ -224,8 +228,8 @@ Keep these ideas separate from the first working LAN.
   beside `sites/` remain a proposal. Route advertisements are unknown.
 - Public application isolation and individual Cloudflare Tunnel
   routes. No service is public by default.
-- UniFi environment provisioning and expansion of the bootstrap
-  tool to servers or bare metal.
+- Managing Wi-Fi networks with OpenTofu remains a proposal.
+- Expansion of the bootstrap tool to servers or bare metal.
 - Optional guest portal on the MikroTik. Guests scan a Wi-Fi QR
   code, see a playful “Nice try” page and enter an individual code.
   Explore binding it to the first device. A changing or copied MAC
