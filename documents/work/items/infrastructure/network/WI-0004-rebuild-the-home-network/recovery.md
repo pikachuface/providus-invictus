@@ -107,9 +107,9 @@ sets the address directly to keep a login token with the
 
 The **restic key** has `listBuckets`, `listFiles`, `readFiles` and
 `writeFiles` for this bucket only. Backblaze says `writeFiles`
-[allows hiding files by name][keys]. Releasing restic locks this
-way remains untested on Backblaze. Without `deleteFiles`, a leaked
-key can’t permanently erase earlier versions.
+[allows hiding files by name][keys], and restic released its locks
+this way on the first run. Without `deleteFiles`, a leaked key
+can’t permanently erase earlier versions.
 
 SOPS encrypts the repository address, key and random password.
 `rotate` keeps the password to read old backups and revokes
@@ -117,10 +117,13 @@ the old key only after the new one passes its test.
 The `open-tofu` backup includes the bucket and key state at
 `.local/state/open-tofu/backup/terraform.tfstate`.
 
-On 31 December 2026 the coordinator tested setup,
-rotation, interruptions at several steps and a stale checkout
-with the real provider, SOPS and restic.
-**Backblaze was simulated locally. The live service is untested.**
+On 31 December 2026 the coordinator tested setup, rotation,
+interruptions at several steps and a stale checkout with the real
+provider, SOPS and restic against a local imitation of Backblaze.
+The owner then ran the setup on Backblaze. `./bin/backup check`
+passed, and `open-tofu` restored into another folder matched
+the original.
+**Replacing a key on Backblaze itself is still untested.**
 
 Future commands will upload the state folders they change even
 if they fail halfway through.

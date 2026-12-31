@@ -33,9 +33,9 @@ There is no separate recovery port.
 or a [proposal](services.md). The RB5009 plan needs the 3D printer’s
 MAC address. Applying it needs separate owner approval.
 
-**Next for [state backups](recovery.md#state-backups).** The owner
-runs `./bin/backup rotate` against Backblaze for the first time.
-The bucket, key and restic repository don’t exist there yet.
+[State backups](recovery.md#state-backups) have worked with
+Backblaze since 31 December 2026. So far, `./bin/backup rotate` is
+the only command that uploads its changed state automatically.
 
 On 2026-12-29 the coordinator compared the [RouterOS root][root]
 and [mocked plan][wiring] with the [network design](access.md).
