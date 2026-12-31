@@ -46,6 +46,8 @@ infrastructure/network/sites/home/
 - [VLAN manifests][vlans] describe the networks and their devices.
 - [RouterOS configuration][router] selects the manifests to use.
 
+[`backup/open-tofu/`][storage] defines the Backblaze bucket and key.
+
 Keep **planned systems** independently deployable.
 
 | Directory under `infrastructure/` | Configuration |
@@ -140,6 +142,7 @@ with the router configuration and run separately.
 [docs]: ../../../README.md
 [infra]: ../../../../infrastructure/
 [backup]: ../../../../infrastructure/backup/README.md
+[storage]: ../../../../infrastructure/backup/open-tofu/
 [secrets]: ../../../../secrets/
 [tools]: ../../../../.config/mise.toml
 [profile]: ../../../../.config/arcanum.toml
