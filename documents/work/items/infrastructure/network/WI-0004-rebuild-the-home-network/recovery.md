@@ -98,14 +98,30 @@ so restic encrypts it locally. We use Backblaze’s S3 interface
 36 MB initially and about 0.1 MB per small change in a trial.
 With [10 GB free][pricing], we’ll keep every version for now.
 
-**Approved next steps.** OpenTofu will use Backblaze’s official
-provider to create the bucket and restricted keys. SOPS will hold
-the restic repository address, password and bucket-specific key.
-The owner will paste the master key from Vaultwarden when needed.
-It stays out of Git.
+On 30 and 31 December 2026 the owner approved `./bin/backup rotate`.
+OpenTofu uses Backblaze’s official provider for the private
+bucket `providus-invictus-workstation` and its restic key.
+Backblaze assigns one region per account, so [`main.tf`][storage]
+sets the address directly to keep a login token with the
+[master key’s privileges][setup] out of state.
 
-Later on 30 December the owner approved `./bin/backup rotate` to
-create, save and test a new key before removing the old one.
+The **restic key** has `listBuckets`, `listFiles`, `readFiles` and
+`writeFiles` for this bucket only. Backblaze says `writeFiles`
+[allows hiding files by name][keys]. Releasing restic locks this
+way remains untested on Backblaze. Without `deleteFiles`, a leaked
+key can’t permanently erase earlier versions.
+
+SOPS encrypts the repository address, key and random password.
+`rotate` keeps the password to read old backups and revokes
+the old key only after the new one passes its test.
+The `open-tofu` backup includes the bucket and key state at
+`.local/state/open-tofu/backup/terraform.tfstate`.
+
+On 31 December 2026 the coordinator tested setup,
+rotation, interruptions at several steps and a stale checkout
+with the real provider, SOPS and restic.
+**Backblaze was simulated locally. The live service is untested.**
+
 Future commands will upload the state folders they change even
 if they fail halfway through.
 
@@ -224,6 +240,9 @@ servers.
 [backup]: https://manual.mikrotik.com/docs/getting-started/configuration-management/backup/
 [state]: https://opentofu.org/docs/language/state/
 [guide]: ../../../../../../infrastructure/backup/README.md
+[setup]: ../../../../../../infrastructure/backup/README.md#set-it-up-once
+[storage]: ../../../../../../infrastructure/backup/open-tofu/main.tf
+[keys]: https://www.backblaze.com/docs/cloud-storage-s3-compatible-app-keys
 [s3]: https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html#backblaze-b2
 [pricing]: https://www.backblaze.com/cloud-storage/pricing
 [tools]:
