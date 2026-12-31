@@ -2,7 +2,8 @@
 
 Use Backblaze to recover state you can’t rebuild from Git.
 
-[Set up storage](#set-it-up-once) before your first backup.
+The storage has been [set up](#set-it-up-once) since
+31 December 2026.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -96,8 +97,8 @@ file if it changed. Retry in the same checkout and never run two
 - **Test backup key** — Nothing was removed. Check the connection,
   wait a few minutes and run `./bin/backup rotate` again. If it
   fails the same way twice, stop and keep the output.
-- **Check repository** — On first setup, `repository is already locked`
-  can mean the key can’t remove locks. Stop and keep the output.
+- **Check repository** — `repository is already locked` most likely
+  means that another command is running. Wait for it, then retry.
 - **You answered `no`** — Run `./bin/backup rotate` again when ready.
 - **Save final state** — Any old key is already gone. Retry only
   `./bin/backup upload open-tofu`.
