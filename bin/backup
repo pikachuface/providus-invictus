@@ -5,7 +5,8 @@ trap 'exit 130' INT TERM
 export LC_ALL=C
 CDPATH= cd -- "$(dirname -- "$0")/.."
 # Only the encrypted file decides where the backup goes.
-for key in $(env | sed -En 's/^((RESTIC|AWS)_\w*)=.*/\1/p'); do
+# Inherited B2_ credentials or TF_ options could override the account or skip approval.
+for key in $(env | sed -En 's/^((RESTIC|AWS|B2|TF)_\w*)=.*/\1/p'); do
     unset "$key"
 done
 
@@ -29,10 +30,20 @@ run_restic() {
     sops exec-env --same-process "$secrets_file" "exec restic $*" </dev/null
 }
 
+probe_repository() {
+    timeout --foreground -k 3 "$2" sops exec-env --same-process "$1" \
+        'exec restic cat config --no-lock' </dev/null 2>&1
+}
+
 usage='./bin/backup upload [FOLDER…]
 ./bin/backup check
-./bin/backup download FOLDER [VERSION]'
+./bin/backup download FOLDER [VERSION]
+./bin/backup rotate'
 case $action in
+    rotate)
+        [ "$#" = 1 ] || fail "$usage"
+        . ./infrastructure/backup/rotate.sh
+        exit 0 ;;
     upload) shift ;;
     check) [ "$#" = 1 ] || fail "$usage"; shift ;;
     download)
@@ -81,9 +92,7 @@ if [ "$action" = upload ] && [ "$#" = 0 ]; then
 fi
 
 begin_step 'Contact storage'
-probe_output=$(timeout --foreground -k 3 "$probe_limit" \
-    sops exec-env --same-process "$secrets_file" \
-    'exec restic cat config --no-lock' </dev/null 2>&1) || {
+probe_output=$(probe_repository "$secrets_file" "$probe_limit") || {
     code=$?
     printf '%s\n' "$probe_output" >&2
     # Restic: 10 no repository, 12 wrong password. 124, 137: timeout.

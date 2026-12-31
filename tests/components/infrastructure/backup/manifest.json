@@ -1,0 +1,5 @@
+{
+  "files": {
+    "test_rotate.py": {"inputs": ["bin/backup", "infrastructure/backup/rotate.sh"]}
+  }
+}
