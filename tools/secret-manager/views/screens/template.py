@@ -9,6 +9,10 @@ from models.entries import SecretError
 from views.screens.dialogs import Confirm
 
 
+# A completed deletion starts a fresh list. None keeps an interrupted new entry unselected.
+FIRST_ROW = 0
+
+
 class Template(Screen):
     BINDINGS = [
         Binding("ctrl+s", "save", "Save", priority=True),
@@ -80,7 +84,7 @@ class Template(Screen):
     def action_delete(self):
         self.clear_error()
         if self.previous:
-            question = Confirm(f"Delete {self.previous} and its value?")
+            question = Confirm(f"Delete {self.previous} and its value from {self.file.name}?")
             self.app.push_screen(question, self.delete_if_confirmed)
 
     def delete_if_confirmed(self, confirmed):
@@ -90,4 +94,4 @@ class Template(Screen):
             except SecretError as error:
                 self.dismiss((self.previous, str(error)))
             else:
-                self.dismiss((None, message))
+                self.dismiss((FIRST_ROW, message))

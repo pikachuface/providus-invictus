@@ -6,14 +6,23 @@ from textual.containers import Horizontal, Vertical
 from textual.content import Content
 from textual.screen import Screen
 from textual.widgets import OptionList, Static
-from textual.widgets.option_list import Option
+from textual.widgets.option_list import Option, OptionDoesNotExist
 
 from adapters.files import discover, load
 from execution.save import ReloadRequired, create, read_value, require_writable, set_random, set_value
 from models.entries import SecretError
 from views.feedback.errors import location
 from views.screens.dialogs import Confirm, Prompt
-from views.screens.template import Template
+from views.screens.template import FIRST_ROW, Template
+
+
+def select(option_list, requested):
+    if isinstance(requested, str):
+        try:
+            requested = option_list.get_option_index(requested)
+        except OptionDoesNotExist:
+            requested = None
+    option_list.highlighted = requested
 
 
 class Secrets(App):
@@ -79,7 +88,7 @@ class Browser(Screen):
         label = Content(description).truncate(self.description_width, ellipsis=True, pad=True)
         return f"{prefix}{name:{self.name_width}} {label.plain} {state}"
 
-    def reload(self, selected=None, entry=None, message=""):
+    def reload(self, selected=FIRST_ROW, entry=FIRST_ROW, message=""):
         self.catalog = {}
         options = []
         for name in discover(self.app.root):
@@ -97,11 +106,13 @@ class Browser(Screen):
 
         with self.file_list.prevent(OptionList.OptionHighlighted):
             self.file_list.set_options(options)
-            if options:
-                index = self.file_list.get_option_index(selected) if selected in self.catalog else 0
-                self.file_list.highlighted = index
+            select(self.file_list, selected)
         self.open_file(entry)
-        if entry is not None and self.file and self.selected_entry is None:
+        if isinstance(selected, str) and self.file_list.highlighted is None:
+            self.file_list.focus()
+            message = f"{selected} is gone. Select another file or press n to create one."
+            self.hint = message
+        elif isinstance(entry, str) and self.file and self.selected_entry is None:
             message = (
                 f"{selected} changed on disk and was loaded again. Nothing was saved. "
                 f"{entry} is gone. Select an entry or press t to add one."
@@ -109,7 +120,7 @@ class Browser(Screen):
         if message:
             self.message.update(message)
 
-    def open_file(self, selected=None):
+    def open_file(self, selected=FIRST_ROW):
         self.expanded = self.shown = self.shown_value = None
         self.file = None
         self.entry_list.clear_options()
@@ -123,10 +134,7 @@ class Browser(Screen):
             self.resize_columns()
             with self.entry_list.prevent(OptionList.OptionHighlighted):
                 self.entry_list.add_options(Option(self.row(name), id=name) for name in self.file.states)
-                if selected is None:
-                    self.entry_list.highlighted = 0
-                elif selected in self.file.states:
-                    self.entry_list.highlighted = self.entry_list.get_option_index(selected)
+                select(self.entry_list, selected)
             self.hint = self.file.template.get("description", "")
             if self.file.readable_warning:
                 self.hint = self.file.readable_warning
@@ -193,6 +201,8 @@ class Browser(Screen):
         key = event.key
         if key in ("e", "g", "s", "enter") and self.selected_entry is None:
             return
+        if key == "t" and self.file is None:
+            return
         was_shown = self.shown
         self.hide()
         self.message.update(self.hint)
@@ -207,7 +217,7 @@ class Browser(Screen):
                 self.app.push_screen(Prompt("New file · e.g. network/wifi", "create"), self.new_file)
             elif key == "slash":
                 self.app.push_screen(Prompt("Search files, names and descriptions", "search"), self.search)
-            elif self.file and key == "t":
+            elif key == "t":
                 self.open_template_form()
             elif key == "e":
                 self.ask_new_value()
@@ -235,7 +245,7 @@ class Browser(Screen):
 
     def ask_new_value(self):
         require_writable(self.file)
-        question = f"New value for {self.selected_entry}"
+        question = f"New value for {self.selected_entry} in {self.file.name}"
         if read_value(self.file, self.selected_entry):
             question += " · Replaces the current value"
         self.app.push_screen(Prompt(question, "save", password=True), self.after_value)
@@ -245,7 +255,7 @@ class Browser(Screen):
         if self.file.states[self.selected_entry] in ("missing", "empty"):
             self.change_value(set_random)
         else:
-            question = Confirm(f"Replace the value of {self.selected_entry}?")
+            question = Confirm(f"Replace the value of {self.selected_entry} in {self.file.name}?")
             self.app.push_screen(question, self.after_random)
 
     def after_template(self, result):
@@ -281,23 +291,23 @@ class Browser(Screen):
         except SecretError as error:
             self.message.update(str(error))
         else:
-            self.reload(name, message=message)
             self.entry_list.focus()
+            self.reload(name, message=message)
 
     def search(self, query):
         if not query:
             return
         for name, file in self.catalog.items():
             if query.casefold() in name.casefold():
-                self.reload(name)
                 self.entry_list.focus()
+                self.reload(name)
                 return
             if isinstance(file, SecretError):
                 continue
             for entry in file.states:
                 description = file.entries.get(entry, {}).get("description", "")
                 if query.casefold() in f"{entry} {description}".casefold():
-                    self.reload(name, entry)
                     self.entry_list.focus()
+                    self.reload(name, entry)
                     return
         self.message.update("No match.")

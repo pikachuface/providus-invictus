@@ -51,7 +51,7 @@ class TemplateTests(Trial):
             }
 
     @observes({
-        "named_entry": True,
+        "named_entry_and_file": True,
         "mentions_value": True,
         "decline_kept_value": True,
         "only_selected_deleted": True,
@@ -70,7 +70,7 @@ class TemplateTests(Trial):
             rows = [entries.render_line(y).text for y in range(entries.size.height)]
             self.assertTrue(any("KEEP" in row for row in rows))
             return {
-                "named_entry": "ACCOUNT" in question,
+                "named_entry_and_file": "Delete ACCOUNT and its value from network/wifi?" in question,
                 "mentions_value": "value" in question,
                 "decline_kept_value": declined,
                 "only_selected_deleted": (
@@ -124,7 +124,7 @@ class TemplateTests(Trial):
                     self.assertIn("ACCOUNT", notice)
                     self.assertIn("Ctrl+D", notice)
                     await pilot.press("up", "t", "ctrl+d")
-                    self.assertIn("Delete ACCOUNT", visible(app.screen))
+                    self.assertIn("Delete ACCOUNT and its value from network/wifi?", visible(app.screen))
                     await pilot.press("y")
 
                 file = load(self.root, "network/wifi")
@@ -151,7 +151,7 @@ class TemplateTests(Trial):
             self.assertTrue(self.decrypt() == {"KEEP": self.other})
 
             await pilot.press("t", "ctrl+d")
-            self.assertIn("Delete ACCOUNT", visible(app.screen))
+            self.assertIn("Delete ACCOUNT and its value from network/wifi?", visible(app.screen))
             await pilot.press("y")
             return {
                 "old_entry_removed": list(load(self.root, "network/wifi").entries) == ["KEEP"],
@@ -168,7 +168,7 @@ class TemplateTests(Trial):
             self.encrypt({"KEEP": self.other, "ACCOUNT": self.secret})
             async with run_screen(self.root) as (app, pilot):
                 await pilot.press("down", "t", "ctrl+d")
-                self.assertIn("Delete ACCOUNT", visible(app.screen))
+                self.assertIn("Delete ACCOUNT and its value from network/wifi?", visible(app.screen))
                 await pilot.press("y")
                 notice = str(app.screen.query_one("#message").content)
                 path = self.encrypted.relative_to(self.root)

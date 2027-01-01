@@ -258,6 +258,7 @@ class BrowserTests(Trial):
             palette_disabled = app.screen is browser
             await pilot.press("e", *self.secret)
             self.assertTrue(app.focused.value == self.secret)
+            self.assertIn("New value for PASSWORD in network/wifi", visible(app.screen))
             self.assertIn("Enter save", visible(app.screen))
             rendered = app.focused.render_line(0).text
             masked = bool(rendered.strip()) and self.secret not in rendered
@@ -277,7 +278,9 @@ class BrowserTests(Trial):
         self.template.write_text("secrets:\n  ACCOUNT: {description: Login, random_length: 27}\n")
         self.encrypt({"ACCOUNT": self.secret})
         async with run_screen(self.root) as (app, pilot):
-            await pilot.press("g", "n")
+            await pilot.press("g")
+            self.assertIn("Replace the value of ACCOUNT in network/wifi?", visible(app.screen))
+            await pilot.press("n")
             unchanged = self.decrypt()["ACCOUNT"] == self.secret
             await pilot.press("g", "y")
             password = self.decrypt()["ACCOUNT"]
@@ -388,7 +391,8 @@ class BrowserTests(Trial):
         async with run_screen(self.root) as (app, pilot):
             await pilot.press("e")
             blank = app.focused.value == ""
-            warning = "replace" in visible(app.screen).lower()
+            question = " ".join(visible(app.screen).split())
+            warning = "New value for ACCOUNT in network/wifi · Replaces the current value" in question
             await pilot.press("enter", "down", "e", "enter")
             unchanged = self.encrypted.stat().st_ino == original.st_ino
             self.assertTrue(self.decrypt() == {"ACCOUNT": self.secret})
@@ -401,13 +405,22 @@ class BrowserTests(Trial):
                 "replacement_saved": self.decrypt() == {"ACCOUNT": self.other},
             }
 
-    @observes(["show", "edit", "save", "random", "template", "delete"])
+    @observes(["show", "edit", "save", "random", "template", "delete", "file removed"])
     async def test_changed_files_reload_immediately(self):
+        self.describe("ACCOUNT")
+        self.encrypt({"ACCOUNT": self.other})
+        survivor = self.encrypted
+        original = survivor.stat()
+
+        self.template = self.template.with_name("dev.yaml")
+        self.encrypted = self.encrypted.with_name("dev.enc.yaml")
         self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
         results = []
         async with run_screen(self.root) as (app, pilot):
             browser = app.screen
+            files = browser.query_one("#files")
+            entries = browser.query_one("#entries")
             for action, start, finish in (
                 ("show", (), ("s",)),
                 ("edit", (), ("e",)),
@@ -418,11 +431,13 @@ class BrowserTests(Trial):
             ):
                 if start:
                     await pilot.press(*start)
+                    self.assertIn("network/dev", visible(app.screen), action)
                 added = "EXTERNAL_" + action.upper()
                 self.describe("ACCOUNT", added)
                 await pilot.press(*finish)
                 self.assertIs(app.screen, browser, action)
-                self.assertEqual(browser.query_one("#entries").highlighted_option.id, "ACCOUNT", action)
+                self.assertEqual(files.highlighted_option.id, "network/dev", action)
+                self.assertEqual(entries.highlighted_option.id, "ACCOUNT", action)
                 text = visible(browser)
                 self.assertIn(added, text, action)
                 self.assertNotIn(self.secret, text)
@@ -430,4 +445,92 @@ class BrowserTests(Trial):
                 notice = ("changed on disk", "loaded again", "nothing was saved")
                 if all(part in text.lower() for part in notice):
                     results.append(action)
+
+            self.template.unlink()
+            self.encrypted.unlink()
+            await pilot.press("e")
+            self.assertIsNone(files.highlighted, "Reload selected network/wifi after network/dev disappeared")
+            self.assertIsNone(entries.highlighted)
+            self.assertNotIn("ACCOUNT", visible(browser))
+            notice = str(browser.query_one("#message").content)
+            self.assertIn("network/dev is gone", notice)
+            self.assertIn("Select another file", notice)
+            self.assertIn("press n", notice)
+            for key in ("e", "g", "s", "t", "enter"):
+                await pilot.press(key)
+                self.assertIs(app.screen, browser, key)
+                self.assertIsNone(files.highlighted, key)
+                self.assertIsNone(entries.highlighted, key)
+                self.assertEqual(str(browser.query_one("#message").content), notice, key)
+                self.assertNotIn(self.other, visible(browser), key)
+
+            await pilot.press("down", "right", "s")
+            self.assertEqual(files.highlighted_option.id, "network/wifi")
+            self.assertEqual(entries.highlighted_option.id, "ACCOUNT")
+            self.assertIn(self.other, visible(browser))
+            self.assertEqual(survivor.stat().st_ino, original.st_ino)
+            self.assertEqual(survivor.stat().st_mtime_ns, original.st_mtime_ns)
+            results.append("file removed")
         return results
+
+    @observes({"empty_file": True, "new_entry": True})
+    async def test_interrupted_new_entry_reopens_blank(self):
+        results = {}
+        for case, names in (("empty_file", ()), ("new_entry", ("OLD",))):
+            self.describe(*names)
+            async with run_screen(self.root) as (app, pilot):
+                await pilot.press("t")
+                if names:
+                    await pilot.press("ctrl+n")
+                await pilot.press(*"NEW", "tab", *"Login")
+
+                self.describe("KEEP")
+                await pilot.press("ctrl+s")
+                self.assertIsNone(app.screen.query_one("#entries").highlighted, case)
+                self.assertIn("Nothing was saved", visible(app.screen))
+                await pilot.press("t")
+                results[case] = app.screen.query_one("#name").value == ""
+        return results
+
+    @observes({"entry_gone": True, "file_gone": True, "last_file_gone": True, "quit": True})
+    async def test_search_does_not_redirect_a_vanished_match(self):
+        self.describe("ACCOUNT", "OLD")
+        other = self.template.with_name("work.yaml")
+        other.write_text("secrets: {ACCOUNT: {description: Login}}")
+        async with run_screen(self.root) as (app, pilot):
+            browser = app.screen
+            files = browser.query_one("#files")
+            entries = browser.query_one("#entries")
+            message = browser.query_one("#message")
+
+            self.describe("ACCOUNT")
+            await pilot.press("/", *"old", "enter")
+            self.assertEqual(files.highlighted_option.id, "network/wifi")
+            self.assertIsNone(entries.highlighted)
+            entry_gone = "OLD is gone" in str(message.content)
+
+            self.template.unlink()
+            await pilot.press("/", *"account", "enter")
+            self.assertIsNone(files.highlighted)
+            self.assertIsNone(entries.highlighted)
+            file_gone = "network/wifi is gone" in str(message.content)
+
+            await pilot.press("/", *"account", "enter")
+            self.assertEqual(files.highlighted_option.id, "network/work")
+            self.assertEqual(entries.highlighted_option.id, "ACCOUNT")
+
+            other.unlink()
+            await pilot.press("/", *"work", "enter")
+            self.assertIsNone(files.highlighted)
+            self.assertIsNone(entries.highlighted)
+            last_file_gone = "network/work is gone" in str(message.content)
+            await pilot.press("n")
+            self.assertIn("Enter create", visible(app.screen))
+            await pilot.press("escape", "q")
+
+        return {
+            "entry_gone": entry_gone,
+            "file_gone": file_gone,
+            "last_file_gone": last_file_gone,
+            "quit": app.return_code == 0,
+        }
