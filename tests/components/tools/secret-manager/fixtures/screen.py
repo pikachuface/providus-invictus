@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 
@@ -21,3 +22,13 @@ def visible(screen):
         if isinstance(widget, (Input, Static, OptionList)):
             lines.extend(widget.render_line(y).text for y in range(widget.size.height))
     return "\n".join(lines)
+
+
+async def move_and_press(app, pilot, key):
+    from textual.events import Key
+
+    # Pilot.press waits for idle between keys. Let the move start but queue the next key immediately.
+    app.post_message(Key("down", None))
+    await asyncio.sleep(0)
+    app.post_message(Key(key, key))
+    await pilot.pause()

@@ -1,10 +1,85 @@
 import os
 
-from ...fixtures.screen import run_screen, visible
+from ...fixtures.screen import move_and_press, run_screen, visible
 from ...fixtures.trial import Trial, observes
 
 
 class BrowserTests(Trial):
+    @observes({"dev_untouched": True, "prod_edited": True})
+    async def test_down_and_edit_in_one_batch_follow_input_order(self):
+        from textual.events import Key
+
+        dev = self.prepare_file_switch()
+        async with run_screen(self.root) as (app, pilot):
+            await pilot.press("left")
+            app.post_message(Key("down", None))
+            app.post_message(Key("e", "e"))
+            await pilot.pause()
+            self.assertIn("PASSWORD in network/prod", visible(app.screen))
+            await pilot.press("x", "enter")
+            return {
+                "dev_untouched": self.decrypt(dev) == {"PASSWORD": self.secret, "KEEP": "dev"},
+                "prod_edited": self.decrypt() == {"PASSWORD": "x", "KEEP": "prod"},
+            }
+
+    @observes({"edit": True, "random": True})
+    async def test_value_changes_follow_the_question_after_a_file_switch(self):
+        results = {}
+        for action, key, answer in (("edit", "e", ("x", "enter")), ("random", "g", ("y",))):
+            dev = self.prepare_file_switch()
+            async with run_screen(self.root) as (app, pilot):
+                browser = app.screen
+                files = browser.query_one("#files")
+                entries = browser.query_one("#entries")
+                await pilot.press("left")
+                await move_and_press(app, pilot, key)
+                self.assertEqual(files.highlighted_option.id, "network/prod")
+                self.assertIn("PASSWORD in network/prod", visible(app.screen), action)
+
+                # A later selection change behind the prompt must not redirect the answer.
+                files.action_cursor_up()
+                await pilot.pause()
+                entries.action_cursor_down()
+                await pilot.pause()
+                self.assertEqual(files.highlighted_option.id, "network/dev")
+                self.assertEqual(entries.highlighted_option.id, "KEEP")
+                await pilot.press(*answer)
+
+                self.assertTrue(
+                    self.decrypt(dev) == {"PASSWORD": self.secret, "KEEP": "dev"},
+                    f"{action} changed dev after asking about prod",
+                )
+                self.assertEqual(files.highlighted_option.id, "network/prod")
+                self.assertEqual(entries.highlighted_option.id, "PASSWORD")
+                values = self.decrypt()
+                self.assertEqual(values["KEEP"], "prod")
+                if action == "edit":
+                    results[action] = values["PASSWORD"] == "x"
+                else:
+                    results[action] = values["PASSWORD"] not in ("", self.other, self.secret)
+        return results
+
+    @observes({"file": True, "entry": True})
+    async def test_show_follows_the_highlighted_row(self):
+        self.prepare_file_switch()
+        async with run_screen(self.root) as (app, pilot):
+            entries = app.screen.query_one("#entries")
+            await pilot.press("left")
+            await move_and_press(app, pilot, "s")
+            self.assertEqual(app.screen.query_one("#files").highlighted_option.id, "network/prod")
+            self.assertEqual(entries.highlighted_option.id, "PASSWORD")
+            text = visible(app.screen)
+            self.assertNotIn(self.secret, text)
+            shown_in_prod = self.other in text and self.other in entries.highlighted_option.prompt
+
+            await pilot.press("right")
+            await move_and_press(app, pilot, "s")
+            self.assertEqual(entries.highlighted_option.id, "KEEP")
+            text = visible(app.screen)
+            self.assertNotIn(self.other, text)
+            shown_in_keep = "prod" in text.split() and "prod" in entries.highlighted_option.prompt
+            return {"file": shown_in_prod, "entry": shown_in_keep}
+
     @observes({"states": ["missing", "empty", "••••••"], "key_help": True, "other_causes": True})
     async def test_states_without_key(self):
         self.describe("ACCOUNT", "BLANK", "MISSING")

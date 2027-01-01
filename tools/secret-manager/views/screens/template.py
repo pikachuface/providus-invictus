@@ -1,3 +1,5 @@
+from functools import partial
+
 from textual import on
 from textual.binding import Binding
 from textual.containers import Horizontal
@@ -83,15 +85,16 @@ class Template(Screen):
 
     def action_delete(self):
         self.clear_error()
-        if self.previous:
-            question = Confirm(f"Delete {self.previous} and its value from {self.file.name}?")
-            self.app.push_screen(question, self.delete_if_confirmed)
+        file, entry = self.file, self.previous
+        if entry:
+            question = Confirm(f"Delete {entry} and its value from {file.name}?")
+            self.app.push_screen(question, partial(self.delete_if_confirmed, file, entry))
 
-    def delete_if_confirmed(self, confirmed):
+    def delete_if_confirmed(self, file, entry, confirmed):
         if confirmed:
             try:
-                message = delete_entry(self.file, self.previous)
+                message = delete_entry(file, entry)
             except SecretError as error:
-                self.dismiss((self.previous, str(error)))
+                self.dismiss((entry, str(error)))
             else:
                 self.dismiss((FIRST_ROW, message))

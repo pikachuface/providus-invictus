@@ -91,9 +91,22 @@ class Trial(unittest.TestCase):
         )
         self.encrypted.write_bytes(data.stdout)
 
-    def decrypt(self):
+    def prepare_file_switch(self):
+        self.template = self.template.with_name("dev.yaml")
+        self.encrypted = self.encrypted.with_name("dev.enc.yaml")
+        self.describe("PASSWORD", "KEEP")
+        self.encrypt({"PASSWORD": self.secret, "KEEP": "dev"})
+        dev = self.encrypted
+
+        self.template = self.template.with_name("prod.yaml")
+        self.encrypted = self.encrypted.with_name("prod.enc.yaml")
+        self.describe("PASSWORD", "KEEP")
+        self.encrypt({"PASSWORD": self.other, "KEEP": "prod"})
+        return dev
+
+    def decrypt(self, path=None):
         return json.loads(subprocess.check_output(
-            ["sops", "decrypt", "--output-type", "json", self.encrypted]
+            ["sops", "decrypt", "--output-type", "json", path or self.encrypted]
         ))
 
     def check_privacy(self, *additional):

@@ -1,3 +1,4 @@
+from functools import partial
 from textwrap import fill
 
 from rich.text import Text
@@ -49,6 +50,9 @@ class Browser(Screen):
     # Textual finds on_ methods by name. When a screen calls dismiss(result),
     # Textual passes that result to the callback supplied to push_screen.
     AUTO_FOCUS = "#entries"
+    # Use bindings like the list's arrow keys. on_key runs before a pending Down binding.
+    ENTRY_KEYS = ("e", "g", "s", "t")
+    BINDINGS = [(key, f"entry('{key}')", "") for key in ENTRY_KEYS]
 
     def compose(self):
         yield Static("Secrets", classes="title")
@@ -69,6 +73,9 @@ class Browser(Screen):
         )
 
     def on_mount(self):
+        # A queued OptionHighlighted message can arrive after the next key.
+        self.watch(self.file_list, "highlighted", self.open_file)
+        self.watch(self.entry_list, "highlighted", self.clear_feedback)
         self.reload()
         # A scrollbar changes the available width even when the terminal stays the same size.
         self.watch(self.entry_list, "virtual_size", self.resize_columns)
@@ -104,10 +111,9 @@ class Browser(Screen):
                 mark = "!"
             options.append(Option(f"{mark} {name}", id=name))
 
-        with self.file_list.prevent(OptionList.OptionHighlighted):
-            self.file_list.set_options(options)
-            select(self.file_list, selected)
-        self.open_file(entry)
+        self.file_list.set_options(options)
+        select(self.file_list, selected)
+        select(self.entry_list, entry)
         if isinstance(selected, str) and self.file_list.highlighted is None:
             self.file_list.focus()
             message = f"{selected} is gone. Select another file or press n to create one."
@@ -120,7 +126,7 @@ class Browser(Screen):
         if message:
             self.message.update(message)
 
-    def open_file(self, selected=FIRST_ROW):
+    def open_file(self):
         self.expanded = self.shown = self.shown_value = None
         self.file = None
         self.entry_list.clear_options()
@@ -132,9 +138,8 @@ class Browser(Screen):
         else:
             self.file = self.catalog[option.id]
             self.resize_columns()
-            with self.entry_list.prevent(OptionList.OptionHighlighted):
-                self.entry_list.add_options(Option(self.row(name), id=name) for name in self.file.states)
-                select(self.entry_list, selected)
+            self.entry_list.add_options(Option(self.row(name), id=name) for name in self.file.states)
+            select(self.entry_list, FIRST_ROW)
             self.hint = self.file.template.get("description", "")
             if self.file.readable_warning:
                 self.hint = self.file.readable_warning
@@ -178,15 +183,12 @@ class Browser(Screen):
     def on_screen_suspend(self):
         self.hide()
 
-    def on_option_list_option_highlighted(self, event):
+    def clear_feedback(self):
         self.hide()
         self.message.update(self.hint)
-        if event.control is self.file_list:
-            self.open_file()
 
     def on_option_list_option_selected(self, event):
-        self.hide()
-        self.message.update(self.hint)
+        self.clear_feedback()
         if event.control is self.file_list:
             self.entry_list.focus()
             return
@@ -199,87 +201,91 @@ class Browser(Screen):
 
     def on_key(self, event):
         key = event.key
-        if key in ("e", "g", "s", "enter") and self.selected_entry is None:
+        if key in self.ENTRY_KEYS or key == "enter":
             return
-        if key == "t" and self.file is None:
+        self.clear_feedback()
+        if key == "q":
+            self.app.exit()
+        elif key == "left":
+            self.file_list.focus()
+        elif key == "right":
+            self.entry_list.focus()
+        elif key == "n":
+            self.app.push_screen(Prompt("New file · e.g. network/wifi", "create"), self.new_file)
+        elif key == "slash":
+            self.app.push_screen(Prompt("Search files, names and descriptions", "search"), self.search)
+
+    def action_entry(self, key):
+        file, entry = self.file, self.selected_entry
+        if file is None or (entry is None and key != "t"):
             return
         was_shown = self.shown
-        self.hide()
-        self.message.update(self.hint)
+        self.clear_feedback()
         try:
-            if key == "q":
-                self.app.exit()
-            elif key == "left":
-                self.file_list.focus()
-            elif key == "right":
-                self.entry_list.focus()
-            elif key == "n":
-                self.app.push_screen(Prompt("New file · e.g. network/wifi", "create"), self.new_file)
-            elif key == "slash":
-                self.app.push_screen(Prompt("Search files, names and descriptions", "search"), self.search)
-            elif key == "t":
-                self.open_template_form()
+            if key == "t":
+                self.open_template_form(file, entry)
             elif key == "e":
-                self.ask_new_value()
+                self.ask_new_value(file, entry)
             elif key == "g":
-                self.ask_random_password()
+                self.ask_random_password(file, entry)
             elif key == "s" and not was_shown:
-                self.show_value()
+                self.show_value(file, entry)
         except ReloadRequired as error:
-            self.reload(self.file.name, self.selected_entry, str(error))
+            self.reload(file.name, entry, str(error))
         except SecretError as error:
             self.message.update(str(error))
 
-    def show_value(self):
-        value = read_value(self.file, self.selected_entry)
+    def show_value(self, file, entry):
+        value = read_value(file, entry)
         if not value:
-            self.message.update(f"{self.selected_entry} has no value yet. Press e to enter one.")
+            self.message.update(f"{entry} has no value yet. Press e to enter one.")
             return
-        self.shown = self.selected_entry
+        self.shown = entry
         self.shown_value = value
-        self.redraw(self.shown)
+        self.redraw(entry)
 
-    def open_template_form(self):
-        require_writable(self.file)
-        self.app.push_screen(Template(self.file, self.selected_entry), self.after_template)
+    def open_template_form(self, file, entry):
+        require_writable(file)
+        self.app.push_screen(Template(file, entry), partial(self.after_template, file))
 
-    def ask_new_value(self):
-        require_writable(self.file)
-        question = f"New value for {self.selected_entry} in {self.file.name}"
-        if read_value(self.file, self.selected_entry):
+    def ask_new_value(self, file, entry):
+        require_writable(file)
+        question = f"New value for {entry} in {file.name}"
+        if read_value(file, entry):
             question += " · Replaces the current value"
-        self.app.push_screen(Prompt(question, "save", password=True), self.after_value)
+        prompt = Prompt(question, "save", password=True)
+        self.app.push_screen(prompt, partial(self.after_value, file, entry))
 
-    def ask_random_password(self):
-        require_writable(self.file)
-        if self.file.states[self.selected_entry] in ("missing", "empty"):
-            self.change_value(set_random)
+    def ask_random_password(self, file, entry):
+        require_writable(file)
+        if file.states[entry] in ("missing", "empty"):
+            self.change_value(file, entry, set_random)
         else:
-            question = Confirm(f"Replace the value of {self.selected_entry} in {self.file.name}?")
-            self.app.push_screen(question, self.after_random)
+            question = Confirm(f"Replace the value of {entry} in {file.name}?")
+            self.app.push_screen(question, partial(self.after_random, file, entry))
 
-    def after_template(self, result):
+    def after_template(self, file, result):
         if result:
             entry, message = result
-            self.reload(self.file.name, entry, message)
+            self.reload(file.name, entry, message)
 
-    def after_value(self, value):
+    def after_value(self, file, entry, value):
         # A multiline paste makes the prompt return an error in place of the value.
         if isinstance(value, SecretError):
             self.message.update(str(value))
         elif value:
-            self.change_value(set_value, value)
+            self.change_value(file, entry, set_value, value)
 
-    def after_random(self, confirmed):
+    def after_random(self, file, entry, confirmed):
         if confirmed:
-            self.change_value(set_random)
+            self.change_value(file, entry, set_random)
 
-    def change_value(self, operation, *args):
+    def change_value(self, file, entry, operation, *args):
         try:
-            message = operation(self.file, self.selected_entry, *args)
+            message = operation(file, entry, *args)
         except SecretError as error:
             message = str(error)
-        self.reload(self.file.name, self.selected_entry, message)
+        self.reload(file.name, entry, message)
 
     def new_file(self, name):
         if name is None:

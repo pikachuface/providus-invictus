@@ -1,7 +1,7 @@
 import os
 from unittest.mock import patch
 
-from ...fixtures.screen import run_screen, visible
+from ...fixtures.screen import move_and_press, run_screen, visible
 from ...fixtures.trial import Trial, observes
 
 
@@ -87,6 +87,57 @@ class TemplateTests(Trial):
             replace(source, target)
 
         return patch("os.replace", fail_template)
+
+    @observes({"only_prod_renamed": True, "renamed_entry_selected": True})
+    async def test_template_save_returns_to_the_file_named_in_the_form(self):
+        dev = self.prepare_file_switch()
+        async with run_screen(self.root) as (app, pilot):
+            browser = app.screen
+            files = browser.query_one("#files")
+            await pilot.press("left")
+            await move_and_press(app, pilot, "t")
+            self.assertIn("Template entry · network/prod", visible(app.screen))
+            self.assertEqual(app.focused.value, "PASSWORD")
+
+            files.action_cursor_up()
+            await pilot.pause()
+            await pilot.press(*"RENAMED", "ctrl+s")
+            self.assertEqual(files.highlighted_option.id, "network/prod")
+            self.assertTrue(self.decrypt(dev) == {"PASSWORD": self.secret, "KEEP": "dev"})
+            return {
+                "only_prod_renamed": self.decrypt() == {"RENAMED": self.other, "KEEP": "prod"},
+                "renamed_entry_selected": browser.query_one("#entries").highlighted_option.id == "RENAMED",
+            }
+
+    @observes({"dev_untouched": True, "prod_deleted": True})
+    async def test_partial_delete_retries_in_the_file_named_in_the_question(self):
+        from adapters.files import load
+
+        dev = self.prepare_file_switch()
+        async with run_screen(self.root) as (app, pilot):
+            browser = app.screen
+            await pilot.press("left")
+            await move_and_press(app, pilot, "t")
+            await pilot.press("ctrl+d")
+            question = "Delete PASSWORD and its value from network/prod?"
+            self.assertIn(question, visible(app.screen))
+
+            browser.query_one("#files").action_cursor_up()
+            await pilot.pause()
+            with self.fail_template_replacement():
+                await pilot.press("y")
+            self.assertIn("Value deleted", visible(browser))
+            self.assertTrue(self.decrypt() == {"KEEP": "prod"})
+            self.assertTrue(self.decrypt(dev) == {"PASSWORD": self.secret, "KEEP": "dev"})
+
+            await pilot.press("t", "ctrl+d")
+            self.assertIn(question, visible(app.screen))
+            await pilot.press("y")
+            prod = load(self.root, "network/prod")
+            return {
+                "dev_untouched": self.decrypt(dev) == {"PASSWORD": self.secret, "KEEP": "dev"},
+                "prod_deleted": self.decrypt() == {"KEEP": "prod"} and list(prod.entries) == ["KEEP"],
+            }
 
     @observes({"listed": True, "unlisted": True, "no_template": True})
     async def test_partial_rename_selects_the_moved_value_for_recovery(self):
