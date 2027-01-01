@@ -2,7 +2,7 @@ import os
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, BrokenBarrierError
 from unittest.mock import patch
 
 from ..fixtures.trial import Trial, observes
@@ -13,7 +13,7 @@ class SaveTests(Trial):
         return {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in self.files.rglob("*")
                 if p.is_file()}
 
-    @observes([True, "missing", True])
+    @observes({"created": True, "password_state": "missing", "other_key_refused": True})
     def test_first_save_uses_checkout_recipient(self):
         from adapters.files import load
         from execution.save import set_value
@@ -31,18 +31,26 @@ class SaveTests(Trial):
         current = load(self.root, file.name)
         os.environ["SOPS_AGE_KEY_FILE"] = str(other)
         rejected = subprocess.run(["sops", "decrypt", self.encrypted], capture_output=True)
-        return [self.encrypted.is_file(), current.states["PASSWORD"], rejected.returncode != 0]
+        return {
+            "created": self.encrypted.is_file(),
+            "password_state": current.states["PASSWORD"],
+            "other_key_refused": rejected.returncode != 0,
+        }
 
-    @observes([True, True, "empty"])
+    @observes({
+        "rename_kept_siblings": True,
+        "delete_kept_siblings": True,
+        "blank_state": "empty",
+    })
     def test_rename_delete_and_set(self):
         from adapters.files import load
-        from execution.save import delete_entry, edit_entry, set_value
+        from execution.save import delete_entry, save_template_entry, set_value
 
         self.describe("USER", "wan.ip", "BLANK")
         self.encrypt({"USER": self.secret, "wan": {"ip": self.other}, "BLANK": ""})
         file = load(self.root, "network/wifi")
 
-        edit_entry(file, "wan.gateway", {"description": "Address"}, previous="USER")
+        save_template_entry(file, "wan.gateway", {"description": "Address"}, previous="USER")
         renamed = self.decrypt() == {"wan": {"gateway": self.secret, "ip": self.other}, "BLANK": ""}
         file = load(self.root, file.name)
         self.assertEqual(list(file.entries), ["wan.gateway", "wan.ip", "BLANK"])
@@ -54,12 +62,21 @@ class SaveTests(Trial):
 
         set_value(file, "wan.ip", self.secret)
         self.assertEqual(self.decrypt(), {"wan": {"ip": self.secret}, "BLANK": ""})
-        return [renamed, deleted, load(self.root, file.name).states["BLANK"]]
+        return {
+            "rename_kept_siblings": renamed,
+            "delete_kept_siblings": deleted,
+            "blank_state": load(self.root, file.name).states["BLANK"],
+        }
 
-    @observes([True, True, True, True])
+    @observes({
+        "file_comment": True,
+        "name_comment": True,
+        "field_comment": True,
+        "values_untouched": True,
+    })
     def test_template_comments_and_order(self):
         from adapters.files import load
-        from execution.save import edit_entry
+        from execution.save import save_template_entry
 
         self.template.write_text("""# Sample
 secrets:
@@ -73,19 +90,23 @@ secrets:
         file = load(self.root, "network/wifi")
         self.key.unlink()
 
-        edit_entry(file, "SECOND", {"description": "changed"}, previous="SECOND")
+        save_template_entry(file, "SECOND", {"description": "changed"}, previous="SECOND")
         current = load(self.root, file.name)
         self.assertEqual(current.entries["SECOND"]["description"], "changed")
         self.assertEqual(list(current.entries), ["FIRST", "SECOND"])
         self.assertEqual(before.st_ino, self.encrypted.stat().st_ino)
-        return [comment in self.template.read_text() for comment in ("# Sample", "# name", "# explain")] + [
-            before.st_mtime_ns == self.encrypted.stat().st_mtime_ns
-        ]
+        template = self.template.read_text()
+        return {
+            "file_comment": "# Sample" in template,
+            "name_comment": "# name" in template,
+            "field_comment": "# explain" in template,
+            "values_untouched": before.st_mtime_ns == self.encrypted.stat().st_mtime_ns,
+        }
 
-    @observes(8)
+    @observes({"originals_intact": True})
     def test_collisions_and_reserved_names(self):
         from adapters.files import load
-        from execution.save import edit_entry, set_value
+        from execution.save import save_template_entry, set_value
         from models.entries import SecretError
 
         self.describe("USER", "EMPTY")
@@ -93,18 +114,14 @@ secrets:
         file = load(self.root, "network/wifi")
         before = self.originals()
 
-        refused = 0
         for name in ("EMPTY", "wan.ip", "wan", "USER.ip", "A_unencrypted", "A_unencrypted.ip"):
-            with self.assertRaises(SecretError):
-                edit_entry(file, name, {"description": "new"}, previous="USER")
-            refused += 1
+            with self.assertRaises(SecretError, msg=f"Rename to {name} was accepted"):
+                save_template_entry(file, name, {"description": "new"}, previous="USER")
         for name in ("wan", "USER.ip"):
-            with self.assertRaises(SecretError):
+            with self.assertRaises(SecretError, msg=f"Setting {name} was accepted"):
                 set_value(file, name, self.other)
-            refused += 1
 
-        self.assertEqual(self.originals(), before)
-        return refused
+        return {"originals_intact": self.originals() == before}
 
     @observes(["error", "killed", "full"])
     def test_preparation_failure(self):
@@ -144,7 +161,7 @@ exec "{real}" "$@"
         self.assertEqual(self.decrypt(), {"USER": self.secret, "OTHER": self.other})
         return failures + ["full"]
 
-    @observes([True, True])
+    @observes({"file_created": True, "acknowledged_edits_kept": True})
     def test_concurrent_saves(self):
         from adapters.files import load
         from execution.save import set_value
@@ -164,9 +181,12 @@ exec "{real}" "$@"
 
         with ThreadPoolExecutor(2) as pool:
             saved = set(pool.map(save, ["FIRST", "SECOND"])) - {None}
-        return [bool(saved), self.decrypt() == dict.fromkeys(saved, self.secret)]
+        return {
+            "file_created": bool(saved),
+            "acknowledged_edits_kept": self.decrypt() == dict.fromkeys(saved, self.secret),
+        }
 
-    @observes([True, True, True])
+    @observes({"external_value": True, "external_template": True, "late_edit": True})
     def test_editor_changes_survive(self):
         from adapters.files import load
         from execution.save import set_value
@@ -195,38 +215,45 @@ exec "{real}" "$@"
         with patch("os.fsync", edit_during_save), self.assertRaises(SecretError):
             set_value(file, "USER", self.secret)
         self.assertEqual(self.decrypt(), {"USER": self.other})
-        return [value, template, "LATER" in self.template.read_text()]
+        return {
+            "external_value": value,
+            "external_template": template,
+            "late_edit": "LATER" in self.template.read_text(),
+        }
 
-    @observes(8)
-    def test_read_only(self):
+    @observes({"with_template": True, "without_template": True})
+    def test_backup_cannot_be_edited(self):
         from adapters.files import load
-        from execution.save import delete_entry, edit_entry, set_value, set_random
+        from execution.save import delete_entry, save_template_entry, set_value, set_random
         from models.entries import SecretError
 
         self.encrypted = self.files / "backup/restic.enc.yaml"
         self.template = self.files / "backup/.templates/restic.yaml"
         self.template.parent.mkdir(parents=True)
         self.encrypt({"PASSWORD": self.secret})
-        refused = 0
 
+        unchanged = {}
         for with_template in (False, True):
             if with_template:
                 self.describe("PASSWORD")
             file = load(self.root, "backup/restic")
             before = self.originals()
-            for operation in (
-                lambda: set_value(file, "PASSWORD", self.other),
-                lambda: set_random(file, "PASSWORD"),
-                lambda: edit_entry(file, "NEW", {"description": "changed"}, previous="PASSWORD"),
-                lambda: delete_entry(file, "PASSWORD"),
-            ):
-                with self.assertRaisesRegex(SecretError, "bin/backup rotate"):
+            for action, operation in {
+                "edit": lambda: set_value(file, "PASSWORD", self.other),
+                "random": lambda: set_random(file, "PASSWORD"),
+                "rename": lambda: save_template_entry(
+                    file, "NEW", {"description": "changed"}, previous="PASSWORD",
+                ),
+                "delete": lambda: delete_entry(file, "PASSWORD"),
+            }.items():
+                with self.assertRaisesRegex(SecretError, "bin/backup rotate",
+                                            msg=f"{action} accepted with template={with_template}"):
                     operation()
-                refused += 1
-            self.assertEqual(before, self.originals())
-        return refused
+            label = "with_template" if with_template else "without_template"
+            unchanged[label] = self.originals() == before
+        return unchanged
 
-    @observes([True, True])
+    @observes({"editor_won": True, "no_copy_left": True})
     def test_new_template_never_replaces_late_arrival(self):
         from execution.save import create
         from models.entries import SecretError
@@ -239,9 +266,12 @@ exec "{real}" "$@"
 
         with patch("os.link", create_just_before_publish), self.assertRaises(SecretError):
             create(self.root, "network/wifi")
-        return ["EDITOR" in self.template.read_text(), list(self.originals()) == [self.template]]
+        return {
+            "editor_won": "EDITOR" in self.template.read_text(),
+            "no_copy_left": list(self.originals()) == [self.template],
+        }
 
-    @observes([True, True])
+    @observes({"plaintext_refused": True, "stale_values_refused": True})
     def test_successful_but_incorrect_encryption(self):
         from adapters.files import load
         from execution.save import set_value
@@ -263,9 +293,12 @@ exec "{real}" "$@"
         with patch("execution.save.encrypt", return_value=self.encrypted.read_bytes()):
             with self.assertRaises(SecretError):
                 set_value(file, "USER", self.other)
-        return [clear, self.originals() == before]
+        return {
+            "plaintext_refused": clear,
+            "stale_values_refused": self.originals() == before,
+        }
 
-    @observes([True, True])
+    @observes({"values_empty": True, "template_empty": True})
     def test_delete_last_value(self):
         from adapters.files import load
         from execution.save import delete_entry
@@ -275,9 +308,12 @@ exec "{real}" "$@"
         file = load(self.root, "network/wifi")
 
         delete_entry(file, "ACCOUNT")
-        return [self.decrypt() == {}, load(self.root, file.name).entries == {}]
+        return {
+            "values_empty": self.decrypt() == {},
+            "template_empty": load(self.root, file.name).entries == {},
+        }
 
-    @observes([True, True])
+    @observes({"next_comment_kept": True, "deleted_comment_gone": True})
     def test_comments_above_surviving_entry(self):
         from adapters.files import load
         from execution.save import delete_entry
@@ -292,12 +328,15 @@ exec "{real}" "$@"
         delete_entry(load(self.root, "network/wifi"), "FIRST")
 
         result = self.template.read_text()
-        return ["# Keep this with SECOND" in result, "belongs to FIRST" not in result]
+        return {
+            "next_comment_kept": "# Keep this with SECOND" in result,
+            "deleted_comment_gone": "belongs to FIRST" not in result,
+        }
 
     @observes(["new", "old"])
     def test_edit_one_of_two_shared_descriptions(self):
         from adapters.files import load
-        from execution.save import edit_entry
+        from execution.save import save_template_entry
 
         self.template.write_text("""secrets:
   FIRST: &common
@@ -305,12 +344,12 @@ exec "{real}" "$@"
   SECOND: *common
 """)
         file = load(self.root, "network/wifi")
-        edit_entry(file, "FIRST", {"description": "new"}, previous="FIRST")
+        save_template_entry(file, "FIRST", {"description": "new"}, previous="FIRST")
 
         current = load(self.root, file.name)
         return [fields["description"] for fields in current.entries.values()]
 
-    @observes([True, True])
+    @observes({"files_unchanged": True, "group_kept": True})
     def test_empty_group_cannot_be_overwritten(self):
         from adapters.files import load
         from execution.save import set_value
@@ -323,4 +362,137 @@ exec "{real}" "$@"
 
         with self.assertRaises(SecretError):
             set_value(file, "wan", self.other)
-        return [self.originals() == before, self.decrypt()["wan"] == {}]
+        return {
+            "files_unchanged": self.originals() == before,
+            "group_kept": self.decrypt()["wan"] == {},
+        }
+
+    @observes({"copy_prepared": False, "originals_intact": True})
+    def test_readable_value_that_looks_encrypted_never_reaches_disk(self):
+        from adapters.files import load
+        from adapters.writes import prepare
+        from execution.save import set_value
+        from models.entries import SecretError
+
+        self.describe("USER")
+        self.encrypt({"USER": self.secret})
+        file = load(self.root, "network/wifi")
+        before = self.originals()
+        with (self.root / ".sops.yaml").open("a") as config:
+            config.write("    unencrypted_suffix: USER\n")
+
+        with patch("execution.save.prepare", wraps=prepare) as copy:
+            with self.assertRaises(SecretError) as caught:
+                set_value(file, "USER", "ENC[example]")
+        for part in ("network/wifi", ".sops.yaml", "Nothing was saved"):
+            self.assertIn(part, str(caught.exception))
+        return {"copy_prepared": copy.called, "originals_intact": self.originals() == before}
+
+    @observes({"comment": True, "number": True, "timestamp": True})
+    def test_non_text_files_allow_show_and_description_only(self):
+        from adapters.files import load
+        from execution.save import delete_entry, read_value, save_template_entry, set_value
+        from models.entries import SecretError
+
+        protected = {}
+        for kind, extra in (
+            ("comment", "# Private note"),
+            ("number", "OTHER: 12.0"),
+            ("timestamp", "OTHER: 2026-03-01T10:00:00Z"),
+        ):
+            self.describe("USER")
+            self.encrypt_document(f'USER: "{self.secret}"\n{extra}\n', "yaml")
+            file = load(self.root, "network/wifi")
+            self.assertTrue(read_value(file, "USER") == self.secret, kind)
+            save_template_entry(file, "USER", {"description": "changed"}, previous="USER")
+            file = load(self.root, file.name)
+            self.assertEqual(file.entries["USER"]["description"], "changed")
+            before = self.originals()
+
+            with self.assertRaisesRegex(SecretError, "sops edit", msg=kind):
+                set_value(file, "USER", self.other)
+            with self.assertRaisesRegex(SecretError, "sops edit", msg=kind):
+                delete_entry(file, "USER")
+            with self.assertRaisesRegex(SecretError, "sops edit", msg=kind):
+                save_template_entry(file, "NEW", {"description": "new"}, previous="USER")
+            protected[kind] = self.originals() == before
+        return protected
+
+    @observes({"details": True, "random_length": True, "rename": True})
+    def test_clearing_last_field_keeps_comment_above_next_entry(self):
+        from adapters.files import load
+        from execution.save import save_template_entry
+
+        kept = {}
+        for action, field, name in (
+            ("details", "details: optional", "FIRST"),
+            ("random_length", "random_length: 15", "FIRST"),
+            ("rename", "details: |\n      optional", "RENAMED"),
+        ):
+            self.template.write_text(f"""secrets:
+  FIRST:
+    description: old
+    {field}
+  # Keep with SECOND
+  SECOND:
+    description: next
+""")
+            file = load(self.root, "network/wifi")
+            save_template_entry(file, name, {"description": "updated"}, previous="FIRST")
+            current = load(self.root, file.name)
+            self.assertEqual(list(current.entries), [name, "SECOND"])
+            self.assertEqual(current.entries[name], {"description": "updated"})
+            lines = [line.strip() for line in self.template.read_text().splitlines()]
+            kept[action] = lines[lines.index("SECOND:") - 1] == "# Keep with SECOND"
+            self.assertLessEqual(lines.count("# Keep with SECOND"), 1)
+        return kept
+
+    @observes({"saved": True, "can_reopen": True})
+    def test_first_save_survives_failed_cleanup(self):
+        from adapters.files import load
+        from execution.save import set_value
+
+        self.describe("USER")
+        file = load(self.root, "network/wifi")
+        with patch("pathlib.Path.unlink", side_effect=PermissionError):
+            set_value(file, "USER", self.secret)
+
+        return {
+            "saved": self.decrypt() == {"USER": self.secret},
+            "can_reopen": load(self.root, file.name).ready,
+        }
+
+    @observes({"one_writer_saved": True, "all_acknowledged_edits_kept": True})
+    def test_concurrent_edits_keep_every_acknowledged_change(self):
+        from adapters.files import load
+        from execution.save import ReloadRequired, set_value
+
+        self.describe("FIRST", "SECOND")
+        self.encrypt({"FIRST": "old", "SECOND": "old"})
+        file = load(self.root, "network/wifi")
+        changes = {"FIRST": self.secret, "SECOND": self.other}
+        replace = os.replace
+        both_ready = Barrier(2, timeout=1)
+
+        def replace_together(source, target):
+            # With the lock, only one writer can reach replacement before the first save ends.
+            try:
+                both_ready.wait()
+            except BrokenBarrierError:
+                pass
+            replace(source, target)
+
+        def edit(name):
+            try:
+                set_value(file, name, changes[name])
+                return name
+            except ReloadRequired:
+                return None
+
+        with patch("os.replace", replace_together), ThreadPoolExecutor(2) as pool:
+            saved = set(pool.map(edit, changes)) - {None}
+        expected = {key: changes[key] if key in saved else "old" for key in changes}
+        return {
+            "one_writer_saved": len(saved) == 1,
+            "all_acknowledged_edits_kept": self.decrypt() == expected,
+        }

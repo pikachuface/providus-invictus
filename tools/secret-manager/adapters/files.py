@@ -7,7 +7,7 @@ from ruamel.yaml import YAML, YAMLError
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.nodes import MappingNode
 
-from models.entries import HIDDEN, SecretError, states, validate_template
+from models.entries import ENCRYPTED, SecretError, states, validate_template
 
 
 @dataclass
@@ -16,7 +16,8 @@ class SecretFile:
     name: str
     template_path: Path
     encrypted_path: Path
-    originals: tuple[bytes | None, bytes | None]
+    template_bytes: bytes | None
+    encrypted_bytes: bytes | None
     template: dict
     states: dict[str, str]
     groups: set[str]
@@ -27,14 +28,27 @@ class SecretFile:
 
     @property
     def read_only(self):
+        # Only backup rotate checks the new key against OpenTofu state.
         return self.name == "backup/restic"
 
     @property
+    def readable_warning(self):
+        for name, state in self.states.items():
+            if state == "not encrypted":
+                return (
+                    f"{self.name} · {name} is readable in the file, so SOPS refuses the whole file. "
+                    "Remove that line in an editor, then add it with t and e. Replace it if pushed."
+                )
+        return ""
+
+    @property
     def ready(self):
-        return bool(self.entries) and all(self.states[key] == HIDDEN for key in self.entries)
+        if not self.entries or self.readable_warning:
+            return False
+        return all(self.states[key] == ENCRYPTED for key in self.entries)
 
 
-def infrastructure(root):
+def secrets_directory(root):
     directory = root / "secrets/infrastructure"
     if directory.parent.is_symlink() or directory.is_symlink():
         raise SecretError("Links in secrets/infrastructure are not allowed.")
@@ -42,7 +56,7 @@ def infrastructure(root):
 
 
 def discover(root):
-    directory = infrastructure(root)
+    directory = secrets_directory(root)
     names = set()
     for path in directory.rglob("*.yaml"):
         if path.parent.name == ".templates":
@@ -65,11 +79,12 @@ def read(path, root):
         info = path.lstat()
     except FileNotFoundError:
         return None
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise SecretError("Expected a regular file without links.")
+    if not stat.S_ISREG(info.st_mode):
+        raise SecretError("Expected a regular file. Symbolic links are not allowed.")
     return path.read_bytes()
 
 
+# ruamel reports a position. Walk the template to identify the entry and field.
 def duplicate_field(node, position, depth=0):
     if isinstance(node, MappingNode) and depth <= 2:
         for key, value in node.value:
@@ -80,14 +95,16 @@ def duplicate_field(node, position, depth=0):
                 return f"{key.value}.{field}"
 
 
-def parse_template(data):
+def parse_template(data, path):
     try:
         template = YAML().load(data)
     except DuplicateKeyError as error:
         field = duplicate_field(YAML().compose(data), error.problem_mark.index)
         raise SecretError(f"Duplicate template field {field}.") from None
-    except (YAMLError, ValueError, TypeError):
-        raise SecretError("Invalid template YAML.") from None
+    except (YAMLError, ValueError, TypeError) as error:
+        mark = getattr(error, "problem_mark", None)
+        line = f" at line {mark.line + 1}" if mark else ""
+        raise SecretError(f"Invalid template YAML in {path}{line}.") from None
     validate_template(template)
     return template
 
@@ -122,20 +139,22 @@ def encrypted_document(data):
 
 def load(root, name):
     if not all(re.fullmatch(r"[\w-][\w.-]*", part) for part in name.split("/")):
-        raise SecretError("Use a relative file name such as network/wifi.")
-    path = infrastructure(root) / name
+        raise SecretError("Use letters, digits, - and _, with / between folders, such as network/wifi.")
+    path = secrets_directory(root) / name
     template_path = path.parent / ".templates" / f"{path.name}.yaml"
     encrypted_path = path.parent / f"{path.name}.enc.yaml"
     try:
-        template = read(template_path, root)
-        encrypted = read(encrypted_path, root)
-        description = parse_template(template) if template is not None else {"secrets": {}}
-        document = encrypted_document(encrypted) if encrypted is not None else {}
+        template_bytes = read(template_path, root)
+        encrypted_bytes = read(encrypted_path, root)
+        template = {"secrets": {}}
+        if template_bytes is not None:
+            template = parse_template(template_bytes, template_path.relative_to(root))
+        document = encrypted_document(encrypted_bytes) if encrypted_bytes is not None else {}
         groups = {key for key, value in document.items() if isinstance(value, dict)}
-        status = states(description["secrets"], flatten(document))
+        status = states(template["secrets"], flatten(document))
         return SecretFile(
-            root, name, template_path, encrypted_path, (template, encrypted),
-            description, status, groups,
+            root, name, template_path, encrypted_path, template_bytes, encrypted_bytes,
+            template, status, groups,
         )
     except SecretError as error:
         raise SecretError(f"{name} · {error}") from None

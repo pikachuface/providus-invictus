@@ -43,6 +43,12 @@ class EntryTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(entries.SecretError):
                 entries.validate_template({"secrets": {name: {"description": "Example"}}})
 
+    def test_invalid_names_explain_how_to_fix_them(self):
+        with self.assertRaisesRegex(entries.SecretError, "API_TOKEN"):
+            entries.validate_name("")
+        with self.assertRaisesRegex(entries.SecretError, "digits"):
+            entries.validate_name("1USER")
+
     def test_random_password(self):
         password = entries.random_password(31)
 

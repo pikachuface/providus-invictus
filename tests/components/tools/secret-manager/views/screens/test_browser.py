@@ -5,27 +5,142 @@ from ...fixtures.trial import Trial, observes
 
 
 class BrowserTests(Trial):
-    @observes(["missing", "empty", "••••••", "not encrypted", "SOPS_AGE_KEY_FILE"])
+    @observes({"states": ["missing", "empty", "••••••"], "key_help": True, "other_causes": True})
     async def test_states_without_key(self):
         from command import application
 
-        self.describe("ACCOUNT", "BLANK", "MISSING", "PLAIN")
+        self.describe("ACCOUNT", "BLANK", "MISSING")
         self.encrypt({"ACCOUNT": self.secret, "BLANK": ""})
         self.key.unlink()
-        with self.encrypted.open("a") as output:
-            output.write("PLAIN: readable\n")
         app = application(self.root)
 
         async with app.run_test(size=(80, 24)) as pilot:
             before = visible(app.screen)
-            self.assertNotIn("readable", before)
+            self.assertNotIn(self.secret, before)
             await pilot.press("s")
-            after = visible(app.screen)
-            return [state for state in ("missing", "empty", "••••••", "not encrypted") if state in before] + [
-                word for word in ("SOPS_AGE_KEY_FILE",) if word in after
-            ]
+            after = " ".join(visible(app.screen).split())
+            return {
+                "states": [state for state in ("missing", "empty", "••••••") if state in before],
+                "key_help": "~/.config/sops/age/keys.txt" in after and "SOPS_AGE_KEY_FILE" in after,
+                "other_causes": "hand edit" in after and "merge conflict" in after,
+            }
 
-    @observes([True, True, True, True])
+    @observes({"readable_entry": True, "file_refused": True, "repair": True, "no_key_advice": True})
+    async def test_readable_entry_explains_why_other_values_cannot_be_shown(self):
+        from command import application
+
+        self.describe("ACCOUNT", "PLAIN")
+        self.encrypt({"ACCOUNT": self.secret})
+        with self.encrypted.open("a") as output:
+            output.write("PLAIN: exposed-text\n")
+
+        app = application(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            self.assertIn("not encrypted", visible(app.screen))
+            await pilot.press("s")
+            text = " ".join(visible(app.screen).split())
+            self.assertNotIn("exposed-text", text)
+            self.assertNotIn(self.secret, text)
+            return {
+                "readable_entry": "PLAIN is readable" in text,
+                "file_refused": "SOPS refuses the whole file" in text,
+                "repair": "editor" in text and "t and e" in text,
+                "no_key_advice": "SOPS_AGE_KEY_FILE" not in text,
+            }
+
+    @observes({"error_mark": True, "named_on_selection": True, "repair": True, "private": True})
+    async def test_unlisted_readable_entry_warns_on_selection_without_a_key(self):
+        from command import application
+
+        self.template.with_name("first.yaml").write_text("secrets: {}\n")
+        self.describe("TOKEN")
+        self.encrypt({"TOKEN": self.secret})
+        with self.encrypted.open("a") as output:
+            output.write("PLAIN: typed-by-hand\n")
+        self.key.unlink()
+
+        app = application(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            before = visible(app.screen)
+            self.assertNotIn("PLAIN is readable", before)
+            await pilot.press("left", "down")
+            selected = " ".join(visible(app.screen).split())
+            self.assertIn("not encrypted", selected)
+            return {
+                "error_mark": "! network/wifi" in before,
+                "named_on_selection": "PLAIN is readable" in selected,
+                "repair": "editor" in selected and "t and e" in selected,
+                "private": "typed-by-hand" not in selected and self.secret not in selected,
+            }
+
+    @observes({"saved": True, "cleared": True, "missing": True, "empty": True})
+    async def test_value_feedback_lasts_until_next_action(self):
+        from command import application
+
+        self.describe("USER", "MISSING", "BLANK")
+        self.encrypt({"USER": self.secret, "BLANK": ""})
+        app = application(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.press("g", "y")
+            message = f"Saved USER. Commit and push {self.encrypted.relative_to(self.root)}."
+            saved = message in visible(app.screen)
+            await pilot.press("enter")
+            cleared = "Saved USER" not in visible(app.screen)
+
+            await pilot.press("down", "s")
+            missing = "MISSING has no value yet. Press e" in visible(app.screen)
+            await pilot.press("down", "s")
+            return {
+                "saved": saved,
+                "cleared": cleared,
+                "missing": missing,
+                "empty": "BLANK has no value yet. Press e" in visible(app.screen),
+            }
+
+    @observes({"mark_first": True, "keys": True, "legend": True, "broken_file_selected": True})
+    async def test_marks_navigation_and_search_for_invalid_file(self):
+        from command import application
+
+        self.describe("USER")
+        (self.template.parent / "very-long-file-name.yaml").write_text("secrets: {BAD: {typo: abc}}")
+        app = application(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.press("/", *"wifi", "enter")
+            before = visible(app.screen)
+            await pilot.press("/")
+            self.assertIn("Enter search", visible(app.screen))
+            await pilot.press(*"very-long", "enter")
+            return {
+                "mark_first": "! network/very" in before,
+                "keys": all(label in before for label in ("←", "→", "n new file")),
+                "legend": all(label in before for label in ("✓ ready", "✗ incomplete", "! error")),
+                "broken_file_selected": "typo" in visible(app.screen),
+            }
+
+    @observes({"description": True, "details": True})
+    async def test_wrapped_description_and_details_keep_their_indent(self):
+        from command import application
+
+        self.template.write_text(f"""secrets:
+  USER:
+    description: {'first ' * 10}description-end
+    details: {'second ' * 9}details-end
+""")
+        app = application(self.root)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.press("enter")
+            lines = visible(app.screen).splitlines()
+            return {
+                "description": any(line.startswith("    ") and "description-end" in line for line in lines),
+                "details": any(line.startswith("    ") and "details-end" in line for line in lines),
+            }
+
+    @observes({
+        "found_name": True,
+        "literal_description": True,
+        "details": True,
+        "length": True,
+    })
     async def test_details_search_and_bad_file(self):
         from command import application
 
@@ -49,8 +164,12 @@ class BrowserTests(Trial):
 
             await pilot.press("enter")
             expanded = visible(app.screen)
-            return [name in before, "[red]Literal" in before,
-                    "Pair devices again." in expanded, "26 characters" in expanded]
+            return {
+                "found_name": name in before,
+                "literal_description": "[red]Literal" in before,
+                "details": "Pair devices again." in expanded,
+                "length": "26 characters" in expanded,
+            }
 
     @observes(["move", "edit", "template", "search"])
     async def test_hide_on_move_or_dialog(self):
@@ -74,8 +193,8 @@ class BrowserTests(Trial):
                 self.assertNotIn(self.secret, visible(browser))
         return hidden
 
-    @observes([True, True, True])
-    async def test_logging_and_value_edit(self):
+    @observes({"palette_disabled": True, "masked": True, "no_log": True, "saved": True})
+    async def test_typed_value_is_saved_and_never_logged(self):
         from command import application
 
         self.describe("PASSWORD")
@@ -86,13 +205,23 @@ class BrowserTests(Trial):
             browser = app.screen
             await pilot.press("ctrl+p")
             palette_disabled = app.screen is browser
-            await pilot.press("e", *self.secret, "enter")
+            await pilot.press("e", *self.secret)
+            self.assertTrue(app.focused.value == self.secret)
+            self.assertIn("Enter save", visible(app.screen))
+            rendered = app.focused.render_line(0).text
+            masked = bool(rendered.strip()) and self.secret not in rendered
+            await pilot.press("enter")
             await pilot.pause()
             self.assertNotIn(self.secret, visible(app.screen))
 
-        return [palette_disabled, not log.exists(), self.decrypt() == {"PASSWORD": self.secret}]
+        return {
+            "palette_disabled": palette_disabled,
+            "masked": masked,
+            "no_log": not log.exists(),
+            "saved": self.decrypt() == {"PASSWORD": self.secret},
+        }
 
-    @observes([True, 27, True])
+    @observes({"decline_kept_value": True, "length": 27, "alphanumeric": True})
     async def test_random_replacement(self):
         from command import application
 
@@ -105,9 +234,13 @@ class BrowserTests(Trial):
             await pilot.press("g", "y")
             password = self.decrypt()["ACCOUNT"]
             self.check_privacy(password)
-            return [unchanged, len(password), password.isalnum()]
+            return {
+                "decline_kept_value": unchanged,
+                "length": len(password),
+                "alphanumeric": password.isalnum(),
+            }
 
-    @observes([True, True, True])
+    @observes({"existing_refused": True, "paste_refused": True, "values_kept": True})
     async def test_multiline_edit(self):
         from command import application
 
@@ -126,9 +259,13 @@ class BrowserTests(Trial):
             await pilot.pause()
             pasted = "single-line" in visible(app.screen)
             await pilot.press("enter")
-        return [existing, pasted, self.decrypt() == original]
+        return {
+            "existing_refused": existing,
+            "paste_refused": pasted,
+            "values_kept": self.decrypt() == original,
+        }
 
-    @observes([True, True, True])
+    @observes({"read_only_hint": True, "shown": True, "hidden_on_move": True})
     async def test_switch_files_and_read_only_hint(self):
         from command import application
 
@@ -147,9 +284,13 @@ class BrowserTests(Trial):
             shown = self.secret in visible(app.screen)
 
             await pilot.press("left", "up")
-            return [read_only, shown, self.secret not in visible(app.screen)]
+            return {
+                "read_only_hint": read_only,
+                "shown": shown,
+                "hidden_on_move": self.secret not in visible(app.screen),
+            }
 
-    @observes([True, True, True])
+    @observes({"narrow_ellipsis": True, "wide_description": True, "password_fits": True})
     async def test_columns_follow_file_and_terminal_width(self):
         from command import application
 
@@ -190,13 +331,18 @@ class BrowserTests(Trial):
             await pilot.press("left", "down", "right")
             wifi = line(password)
             self.assertTrue(wifi.endswith("missing"))
-            return [
-                "… missing" in narrow,
-                description in wide,
-                password + " Home automation key" in wifi,
-            ]
+            return {
+                "narrow_ellipsis": "… missing" in narrow,
+                "wide_description": description in wide,
+                "password_fits": password + " Home automation key" in wifi,
+            }
 
-    @observes([True, True, True, True])
+    @observes({
+        "starts_blank": True,
+        "replace_warning": True,
+        "empty_unchanged": True,
+        "replacement_saved": True,
+    })
     async def test_replacement_starts_empty(self):
         from command import application
 
@@ -214,7 +360,12 @@ class BrowserTests(Trial):
             self.assertTrue(self.decrypt() == {"ACCOUNT": self.secret})
 
             await pilot.press("up", "e", "end", *self.other, "enter")
-            return [blank, warning, unchanged, self.decrypt() == {"ACCOUNT": self.other}]
+            return {
+                "starts_blank": blank,
+                "replace_warning": warning,
+                "empty_unchanged": unchanged,
+                "replacement_saved": self.decrypt() == {"ACCOUNT": self.other},
+            }
 
     @observes(["show", "edit", "save", "random", "template", "delete"])
     async def test_changed_files_reload_immediately(self):
@@ -244,7 +395,7 @@ class BrowserTests(Trial):
                 self.assertIn(added, text, action)
                 self.assertNotIn(self.secret, text)
                 self.assertTrue(self.decrypt() == {"ACCOUNT": self.secret})
-                notice = ("changed on disk", "loaded again", "wasn't saved")
+                notice = ("changed on disk", "loaded again", "nothing was saved")
                 if all(part in text.lower() for part in notice):
                     results.append(action)
         return results

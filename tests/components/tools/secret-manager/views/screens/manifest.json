@@ -4,14 +4,16 @@
       "inputs": [
         "bin/secrets",
         "tools/secret-manager/pyproject.toml",
-        "tools/secret-manager/uv.lock"
+        "tools/secret-manager/uv.lock",
+        "tools/secret-manager/views/screens/secrets.tcss"
       ]
     },
     "test_template.py": {
       "inputs": [
         "bin/secrets",
         "tools/secret-manager/pyproject.toml",
-        "tools/secret-manager/uv.lock"
+        "tools/secret-manager/uv.lock",
+        "tools/secret-manager/views/screens/secrets.tcss"
       ]
     }
   }

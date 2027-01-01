@@ -81,10 +81,13 @@ class Trial(unittest.TestCase):
         self.template.write_text(json.dumps({"secrets": entries}))
 
     def encrypt(self, values):
+        self.encrypt_document(json.dumps(values), "json")
+
+    def encrypt_document(self, document, input_type):
         data = subprocess.run(
-            ["sops", "encrypt", "--input-type", "json", "--output-type", "yaml",
+            ["sops", "encrypt", "--input-type", input_type, "--output-type", "yaml",
              "--filename-override", self.encrypted.relative_to(self.root)],
-            input=json.dumps(values).encode(), check=True, capture_output=True,
+            input=document.encode(), check=True, capture_output=True,
         )
         self.encrypted.write_bytes(data.stdout)
 

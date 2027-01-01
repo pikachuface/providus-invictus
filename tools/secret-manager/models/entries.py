@@ -7,15 +7,17 @@ class SecretError(Exception):
     """A message safe to display, even when the underlying error contains a value."""
 
 
-HIDDEN = "••••••"
+ENCRYPTED = "••••••"
 
 
 def validate_name(name):
+    if name == "":
+        raise SecretError("Enter a name, such as API_TOKEN.")
     if not isinstance(name, str) or name.count(".") > 1:
         raise SecretError("Expected NAME or GROUP.NAME.")
     for part in name.split("."):
         if not re.fullmatch("[a-zA-Z_][a-zA-Z_0-9]*", part):
-            raise SecretError(f"{name} is not a valid environment name.")
+            raise SecretError(f"{name} · Use letters, digits and _. Start with a letter or _.")
         if part == "sops" or part.endswith("_unencrypted"):
             raise SecretError(f"{name} is reserved by SOPS.")
 
@@ -64,7 +66,7 @@ def states(names, stored):
         elif value == "":
             result[name] = "empty"
         elif isinstance(value, str) and value.startswith("ENC[") and value.endswith("]"):
-            result[name] = HIDDEN
+            result[name] = ENCRYPTED
         else:
             result[name] = "not encrypted"
     return result
@@ -74,7 +76,7 @@ def random_password(length):
     return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(length))
 
 
-def single_line(value):
+def require_single_line(value):
     if not isinstance(value, str) or "\0" in value or value.splitlines() not in ([], [value]):
         raise SecretError("Only single-line text values can be edited.")
     return value

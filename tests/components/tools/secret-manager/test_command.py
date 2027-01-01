@@ -7,8 +7,8 @@ from .fixtures.trial import Trial, observes
 
 
 class CommandTests(Trial):
-    @observes([True, True, True, True])
-    def test_terminal_and_dependencies(self):
+    @observes({"terminal": True, "uv": True, "sops": True, "key": True})
+    def test_missing_terminal_tool_or_key_is_named(self):
         self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
 
@@ -22,14 +22,19 @@ class CommandTests(Trial):
         path = os.environ["PATH"]
         (self.home / "uv").symlink_to(shutil.which("uv"))
         no_sops = str(self.home)
-        terminal = error(path=path)
-        uv = error(path="/nonexistent")
-        sops = error(*command, path=no_sops)
+        no_terminal_message = error(path=path)
+        no_uv_message = error(path="/nonexistent")
+        no_sops_message = error(*command, path=no_sops)
         self.key.unlink()
-        key = error(*command, path=path)
-        return ["terminal" in terminal, "uv" in uv, "sops" in sops, "sops_age_key_file" in key]
+        no_key_message = error(*command, path=path)
+        return {
+            "terminal": "terminal" in no_terminal_message,
+            "uv": "uv" in no_uv_message,
+            "sops": "sops" in no_sops_message,
+            "key": "sops_age_key_file" in no_key_message,
+        }
 
-    @observes([True, True, True])
+    @observes({"failed": True, "value_private": True, "location": True})
     def test_crash_after_show(self):
         self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
@@ -57,10 +62,14 @@ Browser.on_key = show_then_crash
             os.write(master, b"s")
             screen, tail = read_until(master).split(b"CRASH-MARKER", 1)
             self.assertIn(self.secret.encode(), screen)
-        return [process.returncode != 0, self.secret.encode() not in tail,
-                b"RuntimeError" in tail and b"__main__.py" in tail]
+            self.assertIn(b"keep values private", b" ".join(tail.split()))
+        return {
+            "failed": process.returncode != 0,
+            "value_private": self.secret.encode() not in tail,
+            "location": b"RuntimeError" in tail and b"__main__.py" in tail,
+        }
 
-    @observes([True, True, True])
+    @observes({"failed": True, "value_private": True, "location": True})
     def test_crash_after_terminal_closes(self):
         main = self.root / "tools/secret-manager/__main__.py"
         main.write_text("""
@@ -78,10 +87,13 @@ Secrets.run = fail_after_close
         env = {**os.environ, "TRIAL": self.secret}
         with terminal([self.launcher], env=env) as (process, master):
             output = read_until(master)
-        return [process.returncode != 0, self.secret.encode() not in output,
-                b"RuntimeError" in output and b"__main__.py" in output]
+        return {
+            "failed": process.returncode != 0,
+            "value_private": self.secret.encode() not in output,
+            "location": b"RuntimeError" in output and b"__main__.py" in output,
+        }
 
-    @observes([True, True])
+    @observes({"failed": True, "value_private": True})
     def test_driver_panic_is_private(self):
         main = self.root / "tools/secret-manager/__main__.py"
         main.write_text("""
@@ -96,4 +108,7 @@ Secrets.on_mount = fail
         env = {**os.environ, "TRIAL": self.secret}
         with terminal([self.launcher], env=env) as (process, master):
             output = read_until(master)
-        return [process.returncode != 0, self.secret.encode() not in output]
+        return {
+            "failed": process.returncode != 0,
+            "value_private": self.secret.encode() not in output,
+        }

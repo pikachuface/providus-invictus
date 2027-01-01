@@ -6,6 +6,7 @@ from models.entries import SecretError
 
 
 def sops(file, operation, data, *options):
+    # SOPS_AGE_RECIPIENTS and other overrides could bypass the checkout's .sops.yaml.
     environment = {
         name: value for name, value in os.environ.items()
         if not name.startswith("SOPS_") or name in ("SOPS_AGE_KEY_FILE", "SOPS_AGE_KEY")
@@ -18,9 +19,14 @@ def sops(file, operation, data, *options):
     except FileNotFoundError:
         raise SecretError("Install SOPS with mise install sops and put it on PATH.") from None
     if result.returncode:
+        if operation == "encrypt":
+            raise SecretError(f"{file.name} · SOPS could not encrypt. Check .sops.yaml.")
+        if file.readable_warning:
+            raise SecretError(file.readable_warning)
         raise SecretError(
-            f"{file.name} · SOPS could not {operation}. Check .sops.yaml and set "
-            "SOPS_AGE_KEY_FILE to your age identity file."
+            f"{file.name} · SOPS could not decrypt it. Check your age key "
+            "(~/.config/sops/age/keys.txt or SOPS_AGE_KEY_FILE). "
+            "A hand edit or a merge conflict can also cause this."
         )
     return result.stdout
 

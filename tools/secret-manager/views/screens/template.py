@@ -1,9 +1,10 @@
+from textual import on
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.screen import Screen
 from textual.widgets import Input, Static, TextArea
 
-from execution.save import ReloadRequired, delete_entry, edit_entry
+from execution.save import ReloadRequired, delete_entry, save_template_entry
 from models.entries import SecretError
 from views.screens.dialogs import Confirm
 
@@ -39,12 +40,17 @@ class Template(Screen):
         yield Static(id="error", markup=False)
         yield Static("Ctrl+S save    Ctrl+N new entry    Ctrl+D delete    Esc back", classes="keys")
 
+    @on(Input.Changed)
+    @on(TextArea.Changed)
+    def clear_error(self):
+        self.query_one("#error", Static).update("")
+
     def action_new(self):
         self.previous = None
         for field in self.query(Input):
             field.value = ""
         self.query_one(TextArea).text = ""
-        self.query_one("#error", Static).update("")
+        self.clear_error()
         self.query_one("#name").focus()
 
     def action_save(self):
@@ -61,15 +67,16 @@ class Template(Screen):
         if details:
             fields["details"] = details
         try:
-            edit_entry(self.file, name, fields, self.previous)
+            message = save_template_entry(self.file, name, fields, self.previous)
         except ReloadRequired as error:
             self.dismiss((name, str(error)))
         except SecretError as error:
             self.query_one("#error", Static).update(str(error))
         else:
-            self.dismiss((name, ""))
+            self.dismiss((name, message))
 
     def action_delete(self):
+        self.clear_error()
         if self.previous:
             question = Confirm(f"Delete {self.previous} and its value?")
             self.app.push_screen(question, self.delete_if_confirmed)
@@ -77,8 +84,8 @@ class Template(Screen):
     def delete_if_confirmed(self, confirmed):
         if confirmed:
             try:
-                delete_entry(self.file, self.previous)
+                message = delete_entry(self.file, self.previous)
             except SecretError as error:
                 self.dismiss((self.previous, str(error)))
             else:
-                self.dismiss((None, ""))
+                self.dismiss((None, message))

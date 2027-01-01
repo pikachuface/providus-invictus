@@ -1,6 +1,6 @@
 import fcntl
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -12,6 +12,7 @@ from ruamel.yaml.scalarstring import LiteralScalarString
 
 @contextmanager
 def locked(root):
+    # A lock on a replaced file would protect only the old copy.
     # The checkout directory survives both replacements. No lock file to clean up.
     directory = os.open(root, os.O_DIRECTORY)
     try:
@@ -24,37 +25,42 @@ def locked(root):
 @contextmanager
 def prepare(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, delete=False) as output:
-        copy = Path(output.name)
-        try:
+    output = NamedTemporaryFile(dir=path.parent, delete=False)
+    copy = Path(output.name)
+    try:
+        with output:
             if isinstance(content, bytes):
                 output.write(content)
             else:
                 YAML().dump(content, output)
             output.flush()
             os.fsync(output.fileno())
-            yield copy
-        finally:
+        yield copy
+    finally:
+        # A leftover temporary name cannot undo a successful replacement.
+        with suppress(OSError):
             copy.unlink(missing_ok=True)
 
 
-def publish(copy, path, original):
+def move_into_place(copy, path, original):
     if original is None:
         # Atomic creation fails if another writer just created the file.
         os.link(copy, path)
-        copy.unlink()
     else:
         os.replace(copy, path)
 
 
-def update_entry(entries, name, fields, previous):
+def update_entry(entries, name, fields, previous, original):
     if previous in entries and name != previous:
         position = list(entries).index(previous)
         entries.insert(position, name, entries.pop(previous))
+        # ruamel stores comments separately, indexed by the old entry name.
         if previous in entries.ca.items:
             entries.ca.items[name] = entries.ca.items.pop(previous)
     # YAML aliases may share this description with another entry.
     entry = entries[name] = deepcopy(entries.get(name, CommentedMap()))
+    if entry and next(reversed(entry)) not in fields:
+        keep_following_comment(entries, list(entries).index(name) + 1, original)
     for field in list(entry):
         if field not in fields:
             del entry[field]
@@ -68,6 +74,10 @@ def remove_entry(entries, name, original):
         return
     position = list(entries).index(name)
     del entries[name]
+    keep_following_comment(entries, position, original)
+
+
+def keep_following_comment(entries, position, original):
     if position == len(entries):
         return
 

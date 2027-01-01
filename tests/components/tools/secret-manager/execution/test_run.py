@@ -1,4 +1,6 @@
+import errno
 import os
+import resource
 import signal
 import subprocess
 
@@ -13,8 +15,8 @@ class RunTests(Trial):
             capture_output=True, **options,
         )
 
-    @observes({"exit": 0, "extras": True, "private": True})
-    def test_exact_value_and_environment(self):
+    @observes({"exit": 0, "arguments": True, "extras": True, "private": True})
+    def test_command_receives_exact_arguments_value_and_environment(self):
         from adapters.files import load
         from execution.save import set_value
 
@@ -22,6 +24,7 @@ class RunTests(Trial):
         value = self.secret + " '\" $ % ü  "
         self.encrypt({"EXTRA": self.other, "PATH": "/unused"})
         set_value(load(self.root, "network/wifi"), "ACCOUNT", value)
+        # A broken Textual import must not stop a command from starting.
         (self.root / "tools/secret-manager/textual.py").write_text("raise ImportError()")
         program = self.home / "observe"
         program.write_text("""#!/bin/sh
@@ -33,17 +36,21 @@ set -eu
 [ "$OTHER" = kept ]
 IFS= read -r expected
 [ "$ACCOUNT" = "$expected" ]
-[ "$1" = '$HOME' ]
+printf '%s\\0' "$@"
 """)
         program.chmod(0o700)
 
         result = self.command(
-            "observe", "$HOME", input=value + "\n",
+            "observe", "--", "-1", "", "two words", "$HOME", input=value + "\n",
             env={**os.environ, "OTHER": "kept", "PATH": f"{self.home}:{os.environ['PATH']}"},
         )
         output = result.stdout + result.stderr
-        return {"exit": result.returncode, "extras": "EXTRA" in result.stderr,
-                "private": self.secret not in output and self.other not in output}
+        return {
+            "exit": result.returncode,
+            "arguments": result.stdout.split("\0") == ["--", "-1", "", "two words", "$HOME", ""],
+            "extras": "EXTRA" in result.stderr and "template" in result.stderr,
+            "private": self.secret not in output and self.other not in output,
+        }
 
     @observes(["BLANK", "MISSING"])
     def test_missing_and_empty(self):
@@ -54,15 +61,20 @@ IFS= read -r expected
         result = self.command("touch", "started", env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.home / "started").exists())
+        self.assertIn("./bin/secrets", result.stderr)
         return [name for name in ("BLANK", "MISSING") if name in result.stderr]
 
-    @observes([True, True, True])
+    @observes({"failed": True, "named_blank": True, "command_blocked": True})
     def test_empty_alone_blocks_command(self):
         self.describe("BLANK")
         self.encrypt({"BLANK": ""})
 
         result = self.command("touch", "started")
-        return [result.returncode != 0, "BLANK" in result.stderr, not (self.home / "started").exists()]
+        return {
+            "failed": result.returncode != 0,
+            "named_blank": "BLANK" in result.stderr,
+            "command_blocked": not (self.home / "started").exists(),
+        }
 
     @observes(["template", "group", "group"])
     def test_no_template_or_group(self):
@@ -74,10 +86,12 @@ IFS= read -r expected
             result = self.command("touch", "started")
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((self.home / "started").exists())
+            if not names:
+                self.assertIn("./bin/secrets", result.stderr)
             reasons.extend(word for word in ("template", "group") if word in result.stderr.lower())
         return reasons
 
-    @observes([7, True, True])
+    @observes({"exit": 7, "same_process": True, "SIGPIPE": True, "SIGXFSZ": True})
     def test_terminal_process_and_signals(self):
         self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
@@ -88,15 +102,61 @@ IFS= read -r expected
             os.write(master, b"yes\n")
             reply = read_until(master)
 
-        pipe = self.command("sh", "-c", "kill -PIPE $$; exit 1")
-        return [process.returncode, f"{process.pid} yes".encode() in reply,
-                pipe.returncode == -signal.SIGPIPE]
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        result = {"exit": process.returncode, "same_process": f"{process.pid} yes".encode() in reply}
+        for name in ("PIPE", "XFSZ"):
+            command = ["sh", "-c", f"kill -{name} $$; exit 83"]
+            direct = subprocess.run(command)
+            self.assertEqual(direct.returncode, -getattr(signal, "SIG" + name))
+            result["SIG" + name] = self.command(*command).returncode == direct.returncode
+        return result
 
-    @observes([True, True])
+    @observes({"zero": True, "false": True})
+    def test_zero_and_false_need_text_instead_of_a_missing_value(self):
+        self.describe("ACCOUNT")
+        wrong_type = {}
+        for label, value in (("zero", 0), ("false", False)):
+            self.encrypt({"ACCOUNT": value})
+            result = self.command("true")
+            self.assertNotEqual(result.returncode, 0)
+            wrong_type[label] = "ACCOUNT" in result.stderr and "text" in result.stderr
+        return wrong_type
+
+    @observes({"missing": True, "permissions": True, "interpreter": True, "too_long": True})
+    def test_launch_errors_name_command_and_reason_without_arguments(self):
+        self.describe("ACCOUNT")
+        self.encrypt({"ACCOUNT": self.secret})
+        program = self.home / "observe"
+        program.write_text("#!/no/such/interpreter\n")
+
+        def reports(command, reason):
+            result = self.command(command, self.other)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(self.other, result.stderr)
+            self.assertNotIn(self.secret, result.stderr)
+            return str(command) in result.stderr and os.strerror(reason) in result.stderr
+
+        missing = reports("absent-program", errno.ENOENT)
+        permissions = reports(program, errno.EACCES)
+        program.chmod(0o700)
+        interpreter = reports(program, errno.ENOENT)
+
+        self.encrypt({"ACCOUNT": self.secret * 6000})
+        return {
+            "missing": missing,
+            "permissions": permissions,
+            "interpreter": interpreter,
+            "too_long": reports("true", errno.E2BIG),
+        }
+
+    @observes({"explained_group": True, "command_blocked": True})
     def test_empty_group_is_still_a_group(self):
         self.describe("USER")
         self.encrypt({"USER": self.secret, "wan": {}})
 
         result = self.command("touch", "started")
         self.assertNotEqual(result.returncode, 0)
-        return ["group" in result.stderr.lower(), not (self.home / "started").exists()]
+        return {
+            "explained_group": "group" in result.stderr.lower(),
+            "command_blocked": not (self.home / "started").exists(),
+        }
