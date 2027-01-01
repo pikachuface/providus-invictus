@@ -15,6 +15,7 @@ to a command without ever saving them unencrypted.
 - [Templates](#templates)
 - [Commands](#commands)
 - [Design](#design)
+- [Save without losing anything](#save-without-losing-anything)
 - [Keep values private](#keep-values-private)
 - [Outcomes to verify](#outcomes-to-verify)
 - [Left out](#left-out)
@@ -42,8 +43,9 @@ All on 1 January 2027, word for word.
 > and then Details which would be opned and you could see exactly what it
 > does (normaly hidden not sure how it would fit otherwise)
 
-The owner then approved the screens below, the template format and
-installing Textual with uv: “Yeah sounds good, lets get to it.”
+The owner then approved the screens below, the template format,
+deleting a value together with its entry and installing Textual
+with uv: “Yeah sounds good, lets get to it.”
 
 The [UniFi setup](../../../infrastructure/network/WI-0004-rebuild-the-home-network/README.md)
 waits for this tool. Creating its `wifi.enc.yaml` is the first real use.
@@ -67,6 +69,9 @@ Values stay hidden. **Enter** opens the details of an entry.
  ─────────────────┴────────────────────────────────────────────────────────
  Enter details   e edit   g random   s show   t template   / search   q quit
 ```
+
+**n** adds a new file. It asks for a name such as `network/wifi` and
+creates an empty template.
 
 **t** opens the template entry. The screen reminds you that
 templates aren’t encrypted.
@@ -109,14 +114,25 @@ secrets:
     random_length: 20
 ```
 
-- `description` is required. `details` and `random_length` are optional.
+- An entry needs a `description`. Its `details` and `random_length`
+  are optional, and so is the `description` of the file.
 - Every entry is required by the component that uses the file.
 - A name must work as an environment variable. One dot selects
   a value inside a group, as in `wan_ip_configuration.gateway`.
-- Reject unknown fields and duplicate names. A `value:` field typed
-  by hand then fails before anyone commits it.
-- Saving from the screen keeps comments, order and the formatting
-  of entries it didn’t change.
+- Names ending in `_unencrypted` and the name `sops` are refused.
+  SOPS stores the first in clear text and keeps its own data in the second.
+- Unknown fields and duplicate names are errors. The tool shows
+  file, entry and field, and the other files still work.
+- Templates are public to everyone who can read the repository. Git
+  doesn’t check them.
+- The first save may normalise indentation. Comments stay, except
+  those beside an entry you delete.
+
+**Files another command writes.** `./bin/backup rotate` replaces
+`backup/restic` and checks it against its own state. Changing that
+password by hand would lock the owner out of every older backup.
+Its template therefore says `managed_by: ./bin/backup rotate`.
+The tool shows such a file and refuses to change its values.
 
 ## Commands
 
@@ -126,14 +142,17 @@ secrets:
 | `./bin/secrets run network/wifi -- COMMAND` | Start the command with these secrets as environment variables |
 
 `run` names every missing or empty entry and exits without starting
-the command. It passes the entries listed in the template. If the
-encrypted file holds others, it names them in a warning. A file
-with groups can’t be passed on, and `run` says so.
+the command. An inherited variable never fills a gap. It passes the
+entries listed in the template. If the encrypted file holds others,
+it names them in a warning. A file with groups can’t be passed on,
+and `run` says so. The same goes for a file without a template.
 
 The command replaces the tool’s process in the folder you called it
-from. It keeps its terminal, signals and exit status.
+from, without a shell in between. It keeps its terminal, signals and
+exit status and otherwise sees your usual environment.
 
-File names are relative to `secrets/infrastructure/`.
+File names are relative to `secrets/infrastructure/` and can’t lead
+outside it. Links are refused.
 
 ## Design
 
@@ -143,7 +162,7 @@ Follow [Python repository tools](../../../../../knowledge/conventions/python-too
 | --- | --- |
 | `models/` | Template rules, entry states, random passwords |
 | `adapters/` | Find files, read and write templates, call SOPS |
-| `execution/` | Set, rename, delete and run |
+| `execution/` | The save routine and `run` |
 | `views/screens/` | Textual screens |
 
 The command is `bin/secrets`, the folder is `secret-manager`.
@@ -157,48 +176,76 @@ what they mean. The encrypted file holds the values. The tool keeps
 no state of its own.
 
 **States without decrypting.** SOPS leaves names and empty values
-readable. The screens read `missing`, `empty` or *has a value*
-straight from the encrypted file, so browsing needs no age key.
+readable. The screens read each state from the encrypted file, so
+browsing needs no age key.
+
+| In the encrypted file | Shown as |
+| --- | --- |
+| Nothing | `missing` |
+| `""` | `empty` |
+| `ENC[…]` | `••••••` |
+| Anything else | `not encrypted` |
+
 An entry that only the encrypted file has is shown as `no template`.
 **t** then opens the form with its name filled in.
-
-**Change one value at a time.** `sops set --value-stdin` changes
-a value in place and works on the current file. The first value of
-a new file goes through `sops encrypt --filename-override`, which
-applies `.sops.yaml`. Write the result to a temporary file beside
-the target and rename it.
-
-**Rename without losing a value.** Write the value under the new
-name, remove the old name, then change the template. An interruption
-can leave both names, never neither. Refuse a name that’s taken.
-
-**Delete.** Ask first and name the entry. Remove the value, then
-the template entry.
 
 **Random passwords** use letters and digits from Python’s `secrets`.
 Ask before replacing an existing value.
 
-**Template changed elsewhere.** Before saving, compare the file with
-the version you opened. If it changed, keep it and say so.
-
 **Installing Textual.** `tools/secret-manager/` holds `pyproject.toml` and
 `uv.lock`. The launcher runs `uv sync --locked` into `.cache/` and
-starts that Python directly. With `uv run`, the command started by
+starts that Python directly. `uv` joins the tools in `.config/mise.toml`. With `uv run`, the command started by
 `run` would inherit the tool’s own Python on its `PATH`.
 Textual draws the screens. `ruamel.yaml` keeps comments in templates.
+
+## Save without losing anything
+
+Setting, renaming and deleting share **one routine**. SOPS reported
+success for a value it stored in clear text, cut a file short when
+a write failed and lost entries when two programs saved at once.
+So the tool never lets SOPS touch the real file.
+
+1. Take a lock, so that two copies of the tool can’t save together.
+2. Stop if the encrypted file or the template changed since it was
+   opened. Keep the other change and say so.
+3. Decrypt the current values in memory and work out the expected result.
+4. Let SOPS change a private copy beside the original, always with
+   this checkout’s `.sops.yaml`.
+5. Check the copy. Every value is encrypted, and decrypting it gives
+   exactly the expected result. This also proves that the owner’s key
+   can read it.
+6. Replace the original in one step, then the template.
+
+If anything fails, the original stays and the copy goes. A new file
+follows the same steps and never replaces one that appeared meanwhile.
+
+A rename changes both names in the same copy. If the computer stops
+before the template follows, the value is safe under its new name
+and shown as `no template`.
+
+An editor or `sops edit` doesn’t know the lock. Step 2 catches what
+they saved earlier, but not in the same instant.
 
 ## Keep values private
 
 - Pass values to SOPS through standard input, never as arguments.
-- Decrypt only for **s**, a rename and `run`. Keep the result in memory.
+- Remove inherited `SOPS_*` settings except the ones that locate the
+  age key. `SOPS_AGE_RECIPIENTS` would override who can read the file.
+- Decrypt only to show, save or pass on a value. Keep it in memory.
 - Hide a shown value when the selection moves, another screen opens
   or the entry changes.
-- Turn off Textual’s command palette. It offers a screenshot that
-  would save a shown value to disk.
-- **A crash must not print a value.** Textual 8.2.8 prints local
-  variables with its tracebacks. In a trial the value of a password
-  field appeared three times.
+- **A crash must not print a value.** Textual prints local variables
+  with its tracebacks, also after the screen has closed. Report only
+  the kind of error and where it happened.
+- Remove `TEXTUAL_*` settings before importing Textual and turn off
+  its command palette. They can log every key or save a screenshot.
+- Open the screens only in a terminal. Textual draws on standard
+  error, which could be redirected to a file.
+- Show names, descriptions and values as plain text, never as markup.
 - No command prints a value. Errors name the file and entry only.
+
+The tool can’t protect a value from a recorded terminal or from the
+command that receives it.
 
 ## Outcomes to verify
 
@@ -208,22 +255,30 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | Start | Action | Expected |
 | --- | --- | --- |
 | Template without an encrypted file | Open | Every entry is `missing` |
-| Same | Set one value | New file, encrypted by the `.sops.yaml` rule, others still `missing` |
+| Same | Set one value | New file, readable with the key in `.sops.yaml`, others still `missing` |
+| Encrypted file without a template | Describe one entry | New template with this entry |
 | No age key | Open | All states shown. Showing a value reports the missing key |
-| Value with quotes, `$`, `%`, `ü` | `run` | The command receives exactly these characters |
-| One entry missing, one empty | `run` | Both named, the command never starts |
-| Command that exits with 7 | `run` | Exit status 7 |
-| Command that asks a question | `run` in a terminal | It sees a terminal and the answer |
-| Value shown | Move, edit, open the template, crash | No longer on screen, not in the crash output |
+| Value with quotes, `$`, `%`, `ü`, spaces at the end | Set, then `run` | The command receives exactly these characters |
+| One entry missing, one empty, both set in the caller’s environment | `run` | Both named, the command never starts |
+| Command that exits with 7, or asks a question | `run` in a terminal | Same exit status, sees a terminal and the answer |
+| Value shown | Move, edit, open the template, crash | Hidden, and not in the output after a crash |
+| `TEXTUAL_LOG` set | Enter a value | No log |
 | Existing value | Random, decline | Value unchanged |
-| Entry with a value | Rename | Same value under the new name, old name gone |
-| Same | Stop after the first step | Value still there |
+| Entry with a value | Rename, delete | Only this entry changes. Others decrypt to the same values |
+| Same | SOPS fails or is killed halfway, or the disk is full | Original unchanged, no copy left behind |
+| Two copies of the tool | Save at the same time | Both entries saved, or one refused |
+| File changed in an editor meanwhile | Save | Refused, the other change survives |
+| `SOPS_AGE_RECIPIENTS` set to another key | Save | Encrypted for the key in `.sops.yaml` |
+| Name ending in `_unencrypted` | Save | Refused, nothing written |
+| Value with several lines, existing or pasted | Edit | Refused as a whole |
+| `backup/restic` | Edit, random, rename, delete | Refused, names `./bin/backup rotate` |
 | Template with comments | Edit another entry | Comments and order unchanged |
-| Template edited in an editor meanwhile | Save | Refused, the other edit survives |
 | Typo in a field name | Open | File, entry and field named. Other files still work |
-| Any of the above | Search the checkout and temporary folders | No value in clear text |
+| Any of the above | Search the checkout, home and temporary folders | No value in clear text |
 
-Run all of it with `./bin/run-tests`. A missing tool fails the run.
+Run all of it with `./bin/run-tests`. Its Python has no Textual, so
+the tests start the tool’s own Python. Each of them must report what
+it observed. A missing tool, a skipped check or no result fails the run.
 
 ## Left out
 
@@ -232,6 +287,10 @@ Run all of it with `./bin/run-tests`. A missing tool fails the run.
 - **Creating commits.** The owner commits the changed files.
 - **Passing groups on.** Only the ISP file has one and nothing reads
   it automatically yet.
+- **Filtering the command’s environment** or reserving names like `PATH`.
+  Templates are reviewed like code, and the command already runs with
+  the owner’s environment today.
+- **Blocking copy and paste.** Copying a shown password is the owner’s choice.
 - Moving `bin/backup` to `run`. It works and has its own checks.
 
 ## Alternatives
