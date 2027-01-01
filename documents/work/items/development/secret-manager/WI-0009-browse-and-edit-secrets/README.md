@@ -52,7 +52,7 @@ with uv. “Yeah sounds good, lets get to it.”
 
 ## What was checked
 
-On 1 January 2027 the coordinator checked revision `9dd6aed3` on Linux.
+On 1 January 2027 the coordinator checked revision `f236179c` on Linux.
 The [secret manager tests][tests] used made-up values, real SOPS
 and throwaway age keys in temporary checkouts.
 
@@ -63,7 +63,7 @@ and throwaway age keys in temporary checkouts.
 | `./bin/run-tests --verify` | 26 manifests verified |
 
 Neither test run had failures, errors or skips. The tests caught
-all ten mistakes the developer planted in a disposable copy.
+all eleven mistakes the developer planted in a disposable copy.
 The coordinator also used the tool in a real terminal with
 made-up secrets at 80 and 120 columns.
 
