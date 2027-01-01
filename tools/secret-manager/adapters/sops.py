@@ -22,7 +22,7 @@ def sops(file, operation, data, *options):
         if operation == "encrypt":
             raise SecretError(f"{file.name} · SOPS could not encrypt. Check .sops.yaml.")
         if file.readable_warning:
-            raise SecretError(file.readable_warning)
+            raise SecretError(f"SOPS could not decrypt the file. {file.readable_warning}")
         raise SecretError(
             f"{file.name} · SOPS could not decrypt it. Check your age key "
             "(~/.config/sops/age/keys.txt or SOPS_AGE_KEY_FILE). "

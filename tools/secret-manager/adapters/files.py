@@ -36,8 +36,9 @@ class SecretFile:
         for name, state in self.states.items():
             if state == "not encrypted":
                 return (
-                    f"{self.name} · {name} is readable in the file, so SOPS refuses the whole file. "
-                    "Remove that line in an editor, then add it with t and e. Replace it if pushed."
+                    f"{self.name} · {name} is readable in the file. Don't commit it. "
+                    "If you added that line by hand, remove it and enter the value with e. "
+                    "Otherwise restore an earlier version of the file. Replace the secret if you pushed it."
                 )
         return ""
 
@@ -124,8 +125,8 @@ def flatten(values):
         else:
             result[name] = value
     for name, value in result.items():
-        if isinstance(value, list):
-            raise SecretError(f"{name} is a list. Lists are not supported. Use sops edit.")
+        if value is None or isinstance(value, list):
+            raise SecretError(f"{name} · Lists and null values are not supported. Use sops edit.")
     return result
 
 

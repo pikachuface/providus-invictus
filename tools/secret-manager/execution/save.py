@@ -140,18 +140,20 @@ def save_template_entry(file, name, fields, previous=None):
         put(values, name, remove(values, previous))
 
     move = previous != name and file.states.get(previous, "missing") != "missing"
+    partial_message = f"Value moved to {name}. Press t to describe it."
+    if previous in file.entries:
+        partial_message += f" To remove the old entry, select {previous}, press t, then Ctrl+D."
     return save(
         file, name, template=template, change_values=rename if move else None,
-        partial_message=(
-            f"Value moved to {name}, but the template still says {previous}. "
-            f"Press t on {name} to describe it, then delete {previous} with Ctrl+D."
-        ),
+        partial_message=partial_message,
     )
 
 
 def delete_entry(file, name):
-    template = deepcopy(file.template)
-    remove_entry(template["secrets"], name, file.template_bytes)
+    template = None
+    if name in file.entries:
+        template = deepcopy(file.template)
+        remove_entry(template["secrets"], name, file.template_bytes)
 
     def delete(values):
         remove(values, name)

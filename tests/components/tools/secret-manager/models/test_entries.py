@@ -6,8 +6,14 @@ entries = import_module("tools.secret-manager.models.entries")
 
 class EntryTests(unittest.TestCase):
     def test_states_without_a_key(self):
-        names = ["ABSENT", "BLANK", "SET", "PLAIN", "NUMBER"]
-        stored = {"BLANK": "", "SET": "ENC[example]", "PLAIN": "text", "NUMBER": 4}
+        names = ["ABSENT", "BLANK", "SET", "PLAIN", "NUMBER", "MARKER"]
+        stored = {
+            "BLANK": "",
+            "SET": "ENC[future-cipher,data:AA==,iv:AA==,tag:AA==,type:str]",
+            "PLAIN": "text",
+            "NUMBER": 4,
+            "MARKER": "ENC[example]",
+        }
 
         self.assertEqual(entries.states(names, stored), {
             "ABSENT": "missing",
@@ -15,6 +21,7 @@ class EntryTests(unittest.TestCase):
             "SET": "••••••",
             "PLAIN": "not encrypted",
             "NUMBER": "not encrypted",
+            "MARKER": "not encrypted",
         })
 
     def test_template(self):

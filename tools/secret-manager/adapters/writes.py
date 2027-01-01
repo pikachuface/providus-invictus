@@ -70,8 +70,6 @@ def update_entry(entries, name, fields, previous, original):
 
 
 def remove_entry(entries, name, original):
-    if name not in entries:
-        return
     position = list(entries).index(name)
     del entries[name]
     keep_following_comment(entries, position, original)

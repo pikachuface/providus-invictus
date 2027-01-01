@@ -142,7 +142,10 @@ printf '%s\\0' "$@"
             wrong_type[label] = "ACCOUNT" in result.stderr and "text" in result.stderr
         return wrong_type
 
-    @observes({"missing": True, "permissions": True, "interpreter": True, "too_long": True})
+    @observes({
+        "missing": True, "permissions": True, "interpreter": True,
+        "directory": True, "not_directory": True, "too_long": True,
+    })
     def test_launch_errors_name_command_and_reason_without_arguments(self):
         self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
@@ -160,12 +163,16 @@ printf '%s\\0' "$@"
         permissions = reports(program, errno.EACCES)
         program.chmod(0o700)
         interpreter = reports(program, errno.ENOENT)
+        directory = reports("./", errno.EACCES)
+        not_directory = reports("./observe/nope", errno.ENOTDIR)
 
         self.encrypt({"ACCOUNT": self.secret * 6000})
         return {
             "missing": missing,
             "permissions": permissions,
             "interpreter": interpreter,
+            "directory": directory,
+            "not_directory": not_directory,
             "too_long": reports("true", errno.E2BIG),
         }
 

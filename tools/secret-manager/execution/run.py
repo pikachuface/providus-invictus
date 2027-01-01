@@ -36,9 +36,11 @@ def replace_process_with(root, name, command):
 
     program = command[0]
     # Let execve report permission errors for a file found on the caller's PATH.
-    executable = shutil.which(program) or shutil.which(program, mode=os.F_OK)
-    if not executable:
-        raise SecretError(f"Command not found · {program} · {os.strerror(errno.ENOENT)}.")
+    executable = program
+    if "/" not in program:
+        executable = shutil.which(program) or shutil.which(program, mode=os.F_OK)
+        if not executable:
+            raise SecretError(f"Command not found · {program} · {os.strerror(errno.ENOENT)}.")
 
     # The command should start with the defaults Python changed on startup.
     for signal_name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):

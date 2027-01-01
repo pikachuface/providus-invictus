@@ -8,6 +8,9 @@ class SecretError(Exception):
 
 
 ENCRYPTED = "••••••"
+SOPS_VALUE = re.compile(
+    r"ENC\[[^,\]\s]+,data:[A-Za-z0-9+/=]+,iv:[A-Za-z0-9+/=]+,tag:[A-Za-z0-9+/=]+,type:\w+\]"
+)
 
 
 def validate_name(name):
@@ -65,7 +68,7 @@ def states(names, stored):
             result[name] = "missing"
         elif value == "":
             result[name] = "empty"
-        elif isinstance(value, str) and value.startswith("ENC[") and value.endswith("]"):
+        elif isinstance(value, str) and SOPS_VALUE.fullmatch(value):
             result[name] = ENCRYPTED
         else:
             result[name] = "not encrypted"

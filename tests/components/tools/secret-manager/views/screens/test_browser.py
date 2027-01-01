@@ -22,24 +22,79 @@ class BrowserTests(Trial):
                 "other_causes": "hand edit" in after and "merge conflict" in after,
             }
 
-    @observes({"readable_entry": True, "file_refused": True, "repair": True, "no_key_advice": True})
-    async def test_readable_entry_explains_why_other_values_cannot_be_shown(self):
+    @observes({"failure_first": True, "same_advice": True, "both_values_accessible": True})
+    async def test_handwritten_line_can_be_removed_and_value_entered_again(self):
         self.describe("ACCOUNT", "PLAIN")
         self.encrypt({"ACCOUNT": self.secret})
+        line = "PLAIN: typed-by-hand\n"
         with self.encrypted.open("a") as output:
-            output.write("PLAIN: exposed-text\n")
+            output.write(line)
 
         async with run_screen(self.root) as (app, pilot):
-            self.assertIn("not encrypted", visible(app.screen))
+            warning = str(app.screen.query_one("#message").content)
+            self.assertIn("PLAIN is readable", warning)
+            self.assertIn("by hand", warning)
+            self.assertIn("remove it", warning)
+            self.assertIn("with e", warning)
+            self.assertNotIn("SOPS", warning)
             await pilot.press("s")
-            text = " ".join(visible(app.screen).split())
-            self.assertNotIn("exposed-text", text)
-            self.assertNotIn(self.secret, text)
+            failure = str(app.screen.query_one("#message").content)
+            self.assertNotIn("typed-by-hand", failure)
+            self.assertNotIn(self.secret, failure)
+            self.assertNotIn("SOPS_AGE_KEY_FILE", failure)
+
+        self.encrypted.write_text(self.encrypted.read_text().removesuffix(line))
+        async with run_screen(self.root) as (app, pilot):
+            await pilot.press("down", "e", *self.other, "enter")
+
+        return {
+            "failure_first": failure.startswith("SOPS could not decrypt"),
+            "same_advice": failure.endswith(warning),
+            "both_values_accessible": self.decrypt() == {"ACCOUNT": self.secret, "PLAIN": self.other},
+        }
+
+    @observes({"still_decrypts": True, "restored": True, "warning_cleared": True})
+    async def test_sops_readable_entry_advises_restoring_an_earlier_version(self):
+        self.describe("ACCOUNT")
+        self.encrypt({"ACCOUNT": self.secret})
+        earlier = self.encrypted.read_bytes()
+        self.encrypt({"ACCOUNT": self.secret, "NOTE_unencrypted": "deliberately-readable"})
+
+        async with run_screen(self.root) as (app, pilot):
+            warning = str(app.screen.query_one("#message").content)
+            self.assertIn("NOTE_unencrypted is readable", warning)
+            self.assertIn("Don't commit", warning)
+            self.assertIn("by hand", warning)
+            self.assertIn("Otherwise restore an earlier version", warning)
+            self.assertIn("Replace the secret", warning)
+            self.assertIn("pushed", warning)
+            self.assertNotIn("SOPS", warning)
+            self.assertNotIn("deliberately-readable", warning)
+            await pilot.press("s")
+            shown = self.secret in visible(app.screen)
+
+        self.encrypted.write_bytes(earlier)
+        async with run_screen(self.root) as (app, pilot):
             return {
-                "readable_entry": "PLAIN is readable" in text,
-                "file_refused": "SOPS refuses the whole file" in text,
-                "repair": "editor" in text and "t and e" in text,
-                "no_key_advice": "SOPS_AGE_KEY_FILE" not in text,
+                "still_decrypts": shown,
+                "restored": self.decrypt() == {"ACCOUNT": self.secret},
+                "warning_cleared": "✓ network/wifi" in visible(app.screen),
+            }
+
+    @observes({"error_mark": True, "readable": True, "private": True})
+    async def test_existing_readable_marker_never_looks_ready(self):
+        self.describe("USER")
+        with (self.root / ".sops.yaml").open("a") as config:
+            config.write("    unencrypted_suffix: USER\n")
+        self.encrypt({"USER": "ENC[example]"})
+        self.key.unlink()
+
+        async with run_screen(self.root) as (app, pilot):
+            text = visible(app.screen)
+            return {
+                "error_mark": "! network/wifi" in text,
+                "readable": "not encrypted" in text and "USER is readable" in text,
+                "private": "ENC[example]" not in text,
             }
 
     @observes({"error_mark": True, "named_on_selection": True, "repair": True, "private": True})
@@ -60,7 +115,7 @@ class BrowserTests(Trial):
             return {
                 "error_mark": "! network/wifi" in before,
                 "named_on_selection": "PLAIN is readable" in selected,
-                "repair": "editor" in selected and "t and e" in selected,
+                "repair": "by hand" in selected and "restore" in selected,
                 "private": "typed-by-hand" not in selected and self.secret not in selected,
             }
 

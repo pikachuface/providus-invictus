@@ -78,8 +78,7 @@ class TemplateTests(Trial):
                 ),
             }
 
-    @observes(["no template", "missing"])
-    async def test_partial_save_reloads_both_files(self):
+    def fail_template_replacement(self):
         replace = os.replace
 
         def fail_template(source, target):
@@ -87,28 +86,100 @@ class TemplateTests(Trial):
                 raise PermissionError()
             replace(source, target)
 
-        outcomes = []
-        for action, state in ((("N", "E", "W", "ctrl+s"), "no template"), (("ctrl+d", "y"), "missing")):
-            self.describe("ACCOUNT", "KEEP")
-            self.encrypt({"ACCOUNT": self.secret, "KEEP": self.other})
+        return patch("os.replace", fail_template)
+
+    @observes({"listed": True, "unlisted": True, "no_template": True})
+    async def test_partial_rename_selects_the_moved_value_for_recovery(self):
+        from adapters.files import load
+
+        recovered = {}
+        for case in ("listed", "unlisted", "no_template"):
+            if case == "listed":
+                self.describe("KEEP", "ACCOUNT")
+            elif case == "unlisted":
+                self.describe("KEEP")
+            else:
+                self.template.unlink(missing_ok=True)
+            self.encrypt({"KEEP": self.other, "ACCOUNT": self.secret})
             async with run_screen(self.root) as (app, pilot):
+                await pilot.press("down", "t", *"NEW")
+                if case != "listed":
+                    await pilot.press("tab", *"Login")
+                with self.fail_template_replacement(), patch("os.link", side_effect=PermissionError):
+                    await pilot.press("ctrl+s")
+
+                notice = str(app.screen.query_one("#message").content)
+                self.assertIn("moved to NEW", notice)
+                self.assertIn("Press t", notice)
+                self.assertIn("no template", visible(app.screen))
+                self.assertTrue(self.decrypt() == {"KEEP": self.other, "NEW": self.secret})
+                if case != "listed":
+                    self.assertNotIn("ACCOUNT", notice)
+                    self.assertNotIn("Ctrl+D", notice)
+
                 await pilot.press("t")
-                with patch("os.replace", fail_template):
-                    await pilot.press(*action)
-                    await pilot.pause()
-                result = visible(app.screen)
-                notice = " ".join(result.split())
-                self.assertIn("Ctrl+D", notice)
-                self.assertIn("ACCOUNT", notice)
-                self.assertIn("moved to NEW" if state == "no template" else "deleted", notice)
-                if state in result:
-                    outcomes.append(state)
-                values = {"KEEP": self.other}
-                if state == "no template":
-                    values["NEW"] = self.secret
-                    self.assertIn("NEW", result)
-                self.assertEqual(self.decrypt(), values)
-        return outcomes
+                self.assertEqual(app.focused.value, "NEW")
+                await pilot.press("tab", *"Login", "ctrl+s")
+                if case == "listed":
+                    self.assertIn("ACCOUNT", notice)
+                    self.assertIn("Ctrl+D", notice)
+                    await pilot.press("up", "t", "ctrl+d")
+                    self.assertIn("Delete ACCOUNT", visible(app.screen))
+                    await pilot.press("y")
+
+                file = load(self.root, "network/wifi")
+                self.assertEqual(file.entries["NEW"]["description"], "Login")
+                self.assertNotIn("ACCOUNT", file.entries)
+                recovered[case] = self.decrypt() == {"KEEP": self.other, "NEW": self.secret}
+        return recovered
+
+    @observes({"old_entry_removed": True, "other_value_kept": True})
+    async def test_partial_delete_retries_only_the_missing_entry(self):
+        from adapters.files import load
+
+        self.describe("KEEP", "ACCOUNT")
+        self.encrypt({"KEEP": self.other, "ACCOUNT": self.secret})
+        async with run_screen(self.root) as (app, pilot):
+            await pilot.press("down", "t", "ctrl+d")
+            with self.fail_template_replacement():
+                await pilot.press("y")
+            notice = str(app.screen.query_one("#message").content)
+            self.assertIn("Value deleted", notice)
+            self.assertIn("ACCOUNT", notice)
+            self.assertIn("Ctrl+D", notice)
+            self.assertIn("missing", visible(app.screen))
+            self.assertTrue(self.decrypt() == {"KEEP": self.other})
+
+            await pilot.press("t", "ctrl+d")
+            self.assertIn("Delete ACCOUNT", visible(app.screen))
+            await pilot.press("y")
+            return {
+                "old_entry_removed": list(load(self.root, "network/wifi").entries) == ["KEEP"],
+                "other_value_kept": self.decrypt() == {"KEEP": self.other},
+            }
+
+    @observes({"existing_template": True, "no_template": True})
+    async def test_unlisted_deletion_leaves_template_alone(self):
+        untouched = {}
+        for case in ("no_template", "existing_template"):
+            if case == "existing_template":
+                self.describe("KEEP")
+                before = self.template.stat()
+            self.encrypt({"KEEP": self.other, "ACCOUNT": self.secret})
+            async with run_screen(self.root) as (app, pilot):
+                await pilot.press("down", "t", "ctrl+d")
+                self.assertIn("Delete ACCOUNT", visible(app.screen))
+                await pilot.press("y")
+                notice = str(app.screen.query_one("#message").content)
+                path = self.encrypted.relative_to(self.root)
+                self.assertEqual(notice, f"Deleted ACCOUNT. Commit and push {path}.")
+                self.assertTrue(self.decrypt() == {"KEEP": self.other})
+                if case == "existing_template":
+                    after = self.template.stat()
+                    untouched[case] = before.st_ino == after.st_ino and before.st_mtime_ns == after.st_mtime_ns
+                else:
+                    untouched[case] = not self.template.exists()
+        return untouched
 
     @observes({"rename": True, "delete": True})
     async def test_rename_and_delete_list_both_files_to_commit(self):

@@ -388,7 +388,7 @@ exec "{real}" "$@"
             self.assertIn(part, str(caught.exception))
         return {"copy_prepared": copy.called, "originals_intact": self.originals() == before}
 
-    @observes({"comment": True, "number": True, "timestamp": True})
+    @observes({"comment": True, "number": True, "zero": True, "false": True, "timestamp": True})
     def test_non_text_files_allow_show_and_description_only(self):
         from adapters.files import load
         from execution.save import delete_entry, read_value, save_template_entry, set_value
@@ -398,6 +398,8 @@ exec "{real}" "$@"
         for kind, extra in (
             ("comment", "# Private note"),
             ("number", "OTHER: 12.0"),
+            ("zero", "OTHER: 0"),
+            ("false", "OTHER: false"),
             ("timestamp", "OTHER: 2026-03-01T10:00:00Z"),
         ):
             self.describe("USER")
