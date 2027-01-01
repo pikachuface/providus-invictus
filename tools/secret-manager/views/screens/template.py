@@ -78,7 +78,7 @@ class Template(Screen):
         try:
             message = save_template_entry(self.file, name, fields, self.previous)
         except PartialSave as error:
-            self.dismiss((name, str(error)))
+            self.dismiss((name, error))
         except ReloadRequired as error:
             self.dismiss((self.previous, error))
         except SecretError as error:

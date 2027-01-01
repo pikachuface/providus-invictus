@@ -76,7 +76,7 @@ class Browser(Screen):
         )
 
     def on_mount(self):
-        # Registering a watcher calls it immediately, so either list must be ready to go first.
+        # watch() calls its callback at once, so set the values the callbacks read first.
         self.file = self.expanded = self.shown = self.shown_value = None
         self.hint = ""
 
@@ -84,7 +84,7 @@ class Browser(Screen):
         self.watch(self.file_list, "highlighted", self.open_file)
         self.watch(self.entry_list, "highlighted", self.clear_feedback)
         self.reload()
-        # A scrollbar changes the available width even when the terminal stays the same size.
+        # The list gets its new width after the screen's resize event, so watch the list.
         self.watch(self.entry_list, "virtual_size", self.resize_columns)
 
     def resize_columns(self):
@@ -126,7 +126,7 @@ class Browser(Screen):
             message = f"{file_name} is gone. Select another file or press n to create one."
             self.hint = message
         elif isinstance(message, ReloadRequired) and (self.file is None or self.file.readable_warning):
-            return
+            message = f"Nothing was saved. {self.hint}"
         elif isinstance(entry, str) and self.file and self.selected_entry is None:
             message = (
                 f"{file_name} changed on disk and was loaded again. Nothing was saved. "

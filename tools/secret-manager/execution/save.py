@@ -15,7 +15,7 @@ class ReloadRequired(SecretError):
     """Discard the snapshot and show both files as they are now."""
 
 
-class PartialSave(ReloadRequired):
+class PartialSave(SecretError):
     """The encrypted file was replaced, but the template was not."""
 
 

@@ -524,20 +524,27 @@ class BrowserTests(Trial):
                 "replacement_saved": self.decrypt() == {"ACCOUNT": self.other},
             }
 
-    @observes({"broken_template": True, "readable_secret": True})
+    @observes({
+        "broken_template": True,
+        "broken_template_save_refused": True,
+        "readable_secret": True,
+        "readable_secret_save_refused": True,
+    })
     async def test_reload_shows_the_file_problem_instead_of_suggesting_a_retry(self):
         self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
         async with run_screen(self.root) as (app, pilot):
+            await pilot.press("e", *"new")
             self.template.write_text("secrets: {ACCOUNT: {typo: Login}}")
-            await pilot.press("s")
+            await pilot.press("enter")
             broken = str(app.screen.query_one("#message").content)
 
         self.describe("ACCOUNT")
         async with run_screen(self.root) as (app, pilot):
+            await pilot.press("e", *"new")
             with self.encrypted.open("a") as output:
                 output.write("PLAIN: typed-by-hand\n")
-            await pilot.press("s")
+            await pilot.press("enter")
             warning = str(app.screen.query_one("#message").content)
             self.assertNotIn("typed-by-hand", warning)
 
@@ -545,7 +552,9 @@ class BrowserTests(Trial):
             self.assertIn("Saved ACCOUNT", visible(app.screen))
         return {
             "broken_template": "typo" in broken and "Try again" not in broken,
+            "broken_template_save_refused": broken.startswith("Nothing was saved. "),
             "readable_secret": "PLAIN is readable" in warning and "Try again" not in warning,
+            "readable_secret_save_refused": warning.startswith("Nothing was saved. "),
         }
 
     @observes(["show", "edit", "save", "random", "template", "delete", "file removed"])

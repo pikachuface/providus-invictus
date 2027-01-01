@@ -79,11 +79,13 @@ class TemplateTests(Trial):
                 ),
             }
 
-    def fail_template_replacement(self):
+    def fail_template_replacement(self, *, break_template=False):
         replace = os.replace
 
         def fail_template(source, target):
             if target == self.template:
+                if break_template:
+                    self.template.write_text("secrets: [")
                 raise PermissionError()
             replace(source, target)
 
@@ -191,6 +193,17 @@ class TemplateTests(Trial):
     @observes({"old_entry_removed": True, "other_value_kept": True})
     async def test_partial_delete_retries_only_the_missing_entry(self):
         from adapters.files import load
+
+        self.describe("KEEP", "ACCOUNT")
+        self.encrypt({"KEEP": self.other, "ACCOUNT": self.secret})
+        async with run_screen(self.root) as (app, pilot):
+            await pilot.press("down", "t", "ctrl+d")
+            with self.fail_template_replacement(break_template=True):
+                await pilot.press("y")
+            notice = str(app.screen.query_one("#message").content)
+            self.assertTrue(self.decrypt() == {"KEEP": self.other}, "Only ACCOUNT should be deleted")
+            self.assertIn("Value deleted", notice)
+            self.assertNotIn("Nothing was saved", notice)
 
         self.describe("KEEP", "ACCOUNT")
         self.encrypt({"KEEP": self.other, "ACCOUNT": self.secret})
