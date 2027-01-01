@@ -119,8 +119,9 @@ secrets:
 - Every entry is required by the component that uses the file.
 - A name must work as an environment variable. One dot selects
   a value inside a group, as in `wan_ip_configuration.gateway`.
-- Names ending in `_unencrypted` and the name `sops` are refused.
-  SOPS stores the first in clear text and keeps its own data in the second.
+- Names and groups ending in `_unencrypted` and the name `sops` are
+  refused. SOPS stores the first in clear text and keeps its own data
+  in the second.
 - Unknown fields and duplicate names are errors. The tool shows
   file, entry and field, and the other files still work.
 - Templates are public to everyone who can read the repository. Git
@@ -128,11 +129,10 @@ secrets:
 - The first save may normalise indentation. Comments stay, except
   those beside an entry you delete.
 
-**Files another command writes.** `./bin/backup rotate` replaces
-`backup/restic` and checks it against its own state. Changing that
-password by hand would lock the owner out of every older backup.
-Its template therefore says `managed_by: ./bin/backup rotate`.
-The tool shows such a file and refuses to change its values.
+**`backup/restic` is read-only here**, with or without a template.
+`./bin/backup rotate` replaces that file and checks it against its
+own state. Changing the password by hand would lock the owner out of
+every older backup. The tool shows the file and names that command.
 
 ## Commands
 
@@ -194,37 +194,52 @@ Ask before replacing an existing value.
 
 **Installing Textual.** `tools/secret-manager/` holds `pyproject.toml` and
 `uv.lock`. The launcher runs `uv sync --locked` into `.cache/` and
-starts that Python directly. `uv` joins the tools in `.config/mise.toml`. With `uv run`, the command started by
-`run` would inherit the tool’s own Python on its `PATH`.
+starts that Python directly. With `uv run`, the command started by
+`run` would inherit the tool’s own Python on its `PATH`. `uv` joins
+the tools in `.config/mise.toml`.
 Textual draws the screens. `ruamel.yaml` keeps comments in templates.
 
 ## Save without losing anything
 
-Setting, renaming and deleting share **one routine**. SOPS reported
-success for a value it stored in clear text, cut a file short when
-a write failed and lost entries when two programs saved at once.
-So the tool never lets SOPS touch the real file.
+Setting, renaming and deleting share **one routine**. In trials SOPS
+reported success for a value it stored in clear text, cut a file
+short when a write failed and lost entries when two programs saved
+at once. So SOPS never touches the real file here.
 
 1. Take a lock, so that two copies of the tool can’t save together.
 2. Stop if the encrypted file or the template changed since it was
    opened. Keep the other change and say so.
-3. Decrypt the current values in memory and work out the expected result.
-4. Let SOPS change a private copy beside the original, always with
-   this checkout’s `.sops.yaml`.
-5. Check the copy. Every value is encrypted, and decrypting it gives
-   exactly the expected result. This also proves that the owner’s key
-   can read it.
-6. Replace the original in one step, then the template.
+3. Decrypt the current values in memory. Refuse a new name that is
+   taken, a value where a group is and a group where a value is.
+   Then work out the complete expected content.
+4. Pass that content to `sops encrypt` through standard input, with
+   this checkout’s `.sops.yaml`, and read the result into memory.
+5. Check that every value is encrypted. Only an empty one may stay
+   readable.
+6. Write the encrypted result beside the original, decrypt it and
+   compare it with the expected content. Prepare the new template
+   the same way and read it back.
+7. Repeat step 2, then replace the encrypted file and after it the
+   template, each in one step.
 
-If anything fails, the original stays and the copy goes. A new file
-follows the same steps and never replaces one that appeared meanwhile.
+A change to the template alone leaves the encrypted file as it is.
 
-A rename changes both names in the same copy. If the computer stops
-before the template follows, the value is safe under its new name
-and shown as `no template`.
+**If it fails before step 7**, both originals stay and the copies go.
+A new file never replaces one that appeared meanwhile.
 
-An editor or `sops edit` doesn’t know the lock. Step 2 catches what
-they saved earlier, but not in the same instant.
+**If only the first replacement works**, say which one and load both
+files again. After a rename the value is safe under its new name and
+shown as `no template`. After a deletion the entry is `missing`.
+
+Delete asks first. It names the entry and says that its value goes too.
+
+Encrypting everything again means Git shows all entries of a file as
+changed. In return there is one way to save, and the file always
+follows the current `.sops.yaml`.
+
+An editor or `sops edit` doesn’t know the lock. Its change is lost if
+it saves between step 7’s check and the replacement. After a power
+failure, check the file before you commit it.
 
 ## Keep values private
 
@@ -264,14 +279,18 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | Value shown | Move, edit, open the template, crash | Hidden, and not in the output after a crash |
 | `TEXTUAL_LOG` set | Enter a value | No log |
 | Existing value | Random, decline | Value unchanged |
-| Entry with a value | Rename, delete | Only this entry changes. Others decrypt to the same values |
-| Same | SOPS fails or is killed halfway, or the disk is full | Original unchanged, no copy left behind |
+| Entry with a value | Rename, delete and confirm | Only this entry changes. Others decrypt to the same values |
+| Same | Delete and decline, or rename to a name that’s taken | Nothing changes |
+| A group | Save a value under the group’s name, or the other way round | Refused |
+| File with an empty entry | Set another entry | Saved, the empty one stays `empty` |
+| Any change | SOPS fails or is killed halfway, or the disk is full | Both originals unchanged, no copy left behind |
+| Rename, delete | The template can’t be replaced | Reports it and shows the state on disk |
 | Two copies of the tool | Save at the same time | Both entries saved, or one refused |
 | File changed in an editor meanwhile | Save | Refused, the other change survives |
 | `SOPS_AGE_RECIPIENTS` set to another key | Save | Encrypted for the key in `.sops.yaml` |
-| Name ending in `_unencrypted` | Save | Refused, nothing written |
+| Name or group ending in `_unencrypted` | Save | Refused, nothing written |
 | Value with several lines, existing or pasted | Edit | Refused as a whole |
-| `backup/restic` | Edit, random, rename, delete | Refused, names `./bin/backup rotate` |
+| `backup/restic`, with and without a template | Edit, random, rename, delete | Refused, names `./bin/backup rotate` |
 | Template with comments | Edit another entry | Comments and order unchanged |
 | Typo in a field name | Open | File, entry and field named. Other files still work |
 | Any of the above | Search the checkout, home and temporary folders | No value in clear text |
