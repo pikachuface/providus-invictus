@@ -36,7 +36,7 @@ Use **Up** and **Down** to select a row.
 | `no template` | Press **t** to describe this unlisted entry. |
 
 After **e**, type one line and press **Enter**. Or press **g** to generate and save a password.
-Commit and push the files shown after each save. Git then shows every entry as changed.
+Commit and push the files shown after each save. In the diff, every entry looks changed.
 That’s expected, because SOPS encrypts the whole file again. Press **q** to quit.
 
 ## Change a value

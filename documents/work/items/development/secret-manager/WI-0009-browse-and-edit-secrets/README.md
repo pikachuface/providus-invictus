@@ -52,7 +52,7 @@ with uv. “Yeah sounds good, lets get to it.”
 
 ## What was checked
 
-On 1 January 2027 the coordinator checked revision `8a22497f` on Linux.
+On 1 January 2027 the coordinator checked revision `3982a237` on Linux.
 The [secret manager tests][tests] used made-up values, real SOPS
 and throwaway age keys in temporary checkouts.
 
