@@ -4,6 +4,11 @@
       "inputs": [
         "bin/backup"
       ]
+    },
+    "test_service.py": {
+      "inputs": [
+        "bin/service"
+      ]
     }
   }
 }

@@ -68,9 +68,8 @@ use `proxmox` or `home-auto`. Addresses can stay cached for five
 minutes. [Policy](access.md#route-between-vlans) decides who can
 connect.
 
-The UniFi controller runs on the workstation only while configuring
-the AP. A new AP looks for it as `unifi`. Add that name together
-with the firewall rule it needs.
+The AP needs `unifi` even after adoption. We propose adding it
+for the workstation with the [firewall rule](recovery.md#recover-the-access-point).
 
 RouterOS answers only IPv4 and reverse lookups from an A record.
 It would send other queries like IPv6 lookups to the internet.

@@ -401,10 +401,8 @@ These are possible follow-up experiments.
    considering any local restore from a private backup.
    Keep private data out of CI.
 
-**Access point setup is deferred.** The owner wants to run
-Docker images locally for tasks like this and hasn’t decided
-whether to use the workstation directly or a dedicated KVM
-guest for tools.
+**Access point setup continues in [WI-0004][controller].**
+The UniFi controller runs in Docker directly on the workstation.
 
 [first-boot]: https://github.com/pikachuface/magnum-opus-archive/pull/57
 [console]: #console-login-and-interface-identification
@@ -448,4 +446,5 @@ guest for tools.
 [design]: router-os.md#why-check-traffic-this-way
 [traffic]: ../../../../../../tools/lab/README.md#check-traffic
 [network]: ../../network/WI-0004-rebuild-the-home-network/README.md
+[controller]: ../../network/WI-0004-rebuild-the-home-network/recovery.md#recover-the-access-point
 [policy]: ../../network/WI-0004-rebuild-the-home-network/access.md

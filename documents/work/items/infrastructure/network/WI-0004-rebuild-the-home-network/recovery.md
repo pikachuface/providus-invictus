@@ -125,18 +125,42 @@ passed, and `open-tofu` restored into another folder matched
 the original.
 **Replacing a key on Backblaze itself is still untested.**
 
+On 31 December 2026 the owner chose [one session][workstation]
+instead of separate `start` and `stop` commands. Closing the
+session triggers the backup.
+
 Future commands will upload the state folders they change even
-if they fail halfway through.
+if they fail halfway through. The coordinator made one exception
+for services that never became ready. Skipping the upload keeps
+incomplete data from becoming the latest backup.
 
 **Proposal.** Give Velero a separate bucket and key for Kubernetes
 applications so the cluster can’t access workstation backups.
 
 ## Recover the access point
 
-Normal UniFi edits should require only starting UniFi Network on
-the Linux workstation in Trusted. An adopted AP should retain its
-[existing configuration][unifi] while the workstation is off or
-running Windows. Allow the AP to contact local RADIUS independently.
+On 30 December 2026 the owner chose **UniFi Network 10.6** in
+Docker directly on the [Linux workstation][workstation]. The old
+controller managed this UAP-AC-Lite. Reusing its data avoids
+a reset.
+
+We ruled out [UniFi OS Server][unifi], Ubiquiti’s replacement
+for the standalone controller. On Linux it needs Podman, 2 GB
+of RAM and 10 GB of free disk space. We couldn’t confirm that
+its version of UniFi Network supports this AP.
+
+[Cloud UniFi][support] reports that UniFi Network 10.6 is the
+last standalone release. How long it will receive security fixes
+is unclear. Run it only while making changes to limit exposure.
+
+**Blocked on the new network.** The AP can’t report to
+`http://unifi:8080/inform` until we add the [DNS name][name]
+and allow TCP 8080 and UDP 3478 from the AP on Management to
+the workstation on Trusted. No test involved the real AP.
+
+An adopted AP should retain its [existing configuration][unifi]
+while the workstation is off or running Windows. Allow the AP to
+contact local RADIUS independently.
 
 **Proposed first adoption or factory recovery.** Keep the AP on
 port 2. Temporarily accept untagged traffic on an isolated setup
@@ -152,9 +176,8 @@ exception for controller traffic. Verify ordinary clients cannot
 use it to reach Trusted.
 
 No manual YAML edits should be necessary. Starting the controller
-alone must never enable untagged access. Defer the exact activation,
-cleanup on interruption and management of the UniFi environment
-until the UniFi work. Verify the real AP configuration first.
+alone must never enable untagged access. Activation and cleanup
+after interruption remain open. Verify the real AP configuration first.
 
 ## Protect administrative access
 
@@ -253,5 +276,8 @@ servers.
 [adoption]: https://help.ui.com/hc/en-us/articles/204909754-Remote-Adoption-Layer-3
 [unifi-ports]: https://help.ui.com/hc/en-us/articles/218506997-Required-Ports-Reference
 [unifi]: https://help.ui.com/hc/en-us/articles/34210126298775-Self-Hosting-UniFi
+[workstation]: ../../../../../../infrastructure/personal-workstation/README.md
+[name]: services.md#resolve-private-and-public-names
+[support]: https://help.cloudunifi.com/standalone-unifi/network-10-6-last-release/
 [safe]: https://manual.mikrotik.com/docs/getting-started/configuration-management/
 [upgrade]: https://manual.mikrotik.com/docs/getting-started/installation-and-upgrade/upgrade/

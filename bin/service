@@ -1,0 +1,102 @@
+#!/bin/sh
+set -eu
+umask 077
+export LC_ALL=C
+CDPATH= cd -- "$(dirname -- "$0")/.."
+
+services_dir=infrastructure/personal-workstation/services
+service=${1-}
+
+usage() {
+    echo "Usage: ./bin/service NAME" >&2
+    echo "Services: $(ls "$services_dir")" >&2
+    exit 2
+}
+
+# Each service name must also be a folder name accepted by bin/backup.
+case $service in
+    ''|-*|*[!a-z0-9-]*) usage ;;
+esac
+
+# Override any Compose project inherited from the terminal.
+export COMPOSE_FILE="$services_dir/$service/compose.yaml"
+export COMPOSE_PROJECT_NAME="$service"
+[ "$#" = 1 ] && [ -f "$COMPOSE_FILE" ] || usage
+
+SERVICE_DATA=$PWD/.local/state/$service
+if [ ! -d "$SERVICE_DATA" ]; then
+    echo "This checkout has no data for $service.
+Restore the latest backup: ./bin/backup download $service
+Only to start empty without your earlier settings: mkdir -p .local/state/$service" >&2
+    exit 1
+fi
+
+# Checkouts share the Compose project. Keep the lock until the upload ends.
+exec 9>> "${XDG_RUNTIME_DIR:?}/service-$service.lock"
+if ! flock --nonblock 9; then
+    echo "$service is open or still saving, here or in another checkout.
+Finish that session or wait for it to end." >&2
+    exit 1
+fi
+
+SERVICE_USER=$(id -u)
+SERVICE_GROUP=$(id -g)
+export SERVICE_DATA SERVICE_USER SERVICE_GROUP
+
+# Docker would create missing bind mounts as root, preventing the owner from backing them up.
+compose_services=$(docker compose config --services)
+for compose_service in $compose_services; do
+    data_folder=$SERVICE_DATA/$compose_service
+    if [ -L "$data_folder" ]; then
+        echo "Use a folder at $data_folder because backup saves only the link, not its contents." >&2
+        exit 1
+    fi
+    mkdir -p -- "$data_folder"
+done
+
+finish() {
+    trap '' INT TERM HUP
+    trap - EXIT
+
+    # Compose listens to Ctrl+C even when this shell ignores it.
+    # Separate sessions protect both shutdown and upload from further interrupts.
+    if ! setsid --wait docker compose down; then
+        echo "$service may still be running. No backup was made.
+Check that Docker is running, then run ./bin/service $service again." >&2
+        exit 1
+    fi
+
+    # A partial start must never replace the latest restore point.
+    if [ "$ready" = no ]; then
+        echo "$service did not become ready. No backup was made." >&2
+        exit 1
+    fi
+
+    if ! setsid --wait ./bin/backup upload "$service"; then
+        echo "The backup failed. Your changes are still in .local/state/$service.
+Fix the problem above, then run: ./bin/backup upload $service" >&2
+        exit 1
+    fi
+    exit "$1"
+}
+
+ready=no
+trap 'finish "$?"' EXIT
+trap 'finish 0' INT TERM HUP
+
+# Without --detach, Ctrl+C during startup left containers running for more than a minute.
+if ! docker compose up --detach --wait; then
+    docker compose logs --tail 20 >&2
+    exit 1
+fi
+
+ready=yes
+sed -n 's/^x-ready-message: //p' "$COMPOSE_FILE"
+echo 'Press Ctrl+C to stop the service and save its data.'
+
+# The shell can interrupt its own wait immediately. A foreground Compose command delays traps.
+# Close the lock in the monitor so another session can take over if this script is killed.
+docker compose wait $compose_services >/dev/null 9>&- &
+wait "$!" || :
+echo "$service stopped unexpectedly or Docker lost contact with it." >&2
+exit 1
