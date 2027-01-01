@@ -15,6 +15,7 @@ class TemplateTests(Trial):
             orphan = "no template" in visible(app.screen)
             await pilot.press("t")
             public = "not encrypted" in visible(app.screen)
+            self.assertIn("Esc discard and go back", visible(app.screen))
             self.assertEqual(app.focused.value, "ACCOUNT")
 
             await pilot.press("tab", *"Login", "ctrl+s")
@@ -56,7 +57,7 @@ class TemplateTests(Trial):
         "decline_kept_value": True,
         "only_selected_deleted": True,
     })
-    async def test_delete_while_typing(self):
+    async def test_delete_asks_first_and_removes_only_that_entry(self):
         self.describe("ACCOUNT", "KEEP")
         self.encrypt({"ACCOUNT": self.secret, "KEEP": self.other})
         async with run_screen(self.root) as (app, pilot):
@@ -160,16 +161,19 @@ class TemplateTests(Trial):
                     await pilot.press("ctrl+s")
 
                 notice = str(app.screen.query_one("#message").content)
-                self.assertIn("moved to NEW", notice)
-                self.assertIn("Press t", notice)
-                self.assertIn("no template", visible(app.screen))
-                self.assertTrue(self.decrypt() == {"KEEP": self.other, "NEW": self.secret})
+                self.assertIn("moved to NEW", notice, case)
+                self.assertIn("Press t", notice, case)
+                self.assertIn("no template", visible(app.screen), case)
+                self.assertTrue(
+                    self.decrypt() == {"KEEP": self.other, "NEW": self.secret},
+                    f"{case} must preserve KEEP and move ACCOUNT to NEW",
+                )
                 if case != "listed":
-                    self.assertNotIn("ACCOUNT", notice)
-                    self.assertNotIn("Ctrl+D", notice)
+                    self.assertNotIn("ACCOUNT", notice, case)
+                    self.assertNotIn("Ctrl+D", notice, case)
 
                 await pilot.press("t")
-                self.assertEqual(app.focused.value, "NEW")
+                self.assertEqual(app.focused.value, "NEW", case)
                 await pilot.press("tab", *"Login", "ctrl+s")
                 if case == "listed":
                     self.assertIn("ACCOUNT", notice)

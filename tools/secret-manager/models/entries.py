@@ -81,7 +81,7 @@ def random_password(length):
 
 def require_single_line(value):
     if not isinstance(value, str) or "\0" in value or value.splitlines() not in ([], [value]):
-        raise SecretError("Only single-line text values can be edited.")
+        raise SecretError("Only one line of text can be shown or edited here. Use sops edit.")
     return value
 
 

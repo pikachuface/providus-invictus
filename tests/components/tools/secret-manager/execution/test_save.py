@@ -42,7 +42,7 @@ class SaveTests(Trial):
         "delete_kept_siblings": True,
         "blank_state": "empty",
     })
-    def test_rename_delete_and_set(self):
+    def test_changing_one_entry_keeps_the_others(self):
         from adapters.files import load
         from execution.save import delete_entry, save_template_entry, set_value
 
@@ -124,7 +124,7 @@ secrets:
         return {"originals_intact": self.originals() == before}
 
     @observes(["error", "killed", "full"])
-    def test_preparation_failure(self):
+    def test_failed_save_leaves_both_files_unchanged(self):
         from adapters.files import load
         from execution.save import delete_entry
         from models.entries import SecretError
@@ -148,16 +148,16 @@ fi
 exec "{real}" "$@"
 """)
             stub.chmod(0o700)
-            with self.assertRaises(SecretError) as caught:
+            with self.assertRaises(SecretError, msg=f"Deletion succeeded despite SOPS failure ({reason})") as caught:
                 delete_entry(file, "USER")
             self.assertNotIn(self.other, str(caught.exception))
-            self.assertEqual(before, self.originals())
+            self.assertEqual(before, self.originals(), f"Files changed after SOPS failed ({reason})")
             failures.append(reason)
 
         stub.unlink()
         with patch("os.fsync", side_effect=OSError(28, "disk full")), self.assertRaises(SecretError):
             delete_entry(file, "USER")
-        self.assertEqual(before, self.originals())
+        self.assertEqual(before, self.originals(), "Files changed when the disk filled up")
         self.assertEqual(self.decrypt(), {"USER": self.secret, "OTHER": self.other})
         return failures + ["full"]
 
@@ -195,13 +195,13 @@ exec "{real}" "$@"
         self.describe("USER")
         file = load(self.root, "network/wifi")
         self.encrypt({"USER": self.other})
-        with self.assertRaises(SecretError):
+        with self.assertRaises(SecretError, msg="Save ignored a newly created encrypted file"):
             set_value(file, "USER", self.secret)
         value = self.decrypt() == {"USER": self.other}
 
         file = load(self.root, file.name)
         self.describe("EDITOR")
-        with self.assertRaises(SecretError):
+        with self.assertRaises(SecretError, msg="Save ignored a template edit made before saving"):
             set_value(file, "USER", self.secret)
         template = "EDITOR" in self.template.read_text()
 
@@ -212,7 +212,9 @@ exec "{real}" "$@"
             write(descriptor)
             self.describe("LATER")
 
-        with patch("os.fsync", edit_during_save), self.assertRaises(SecretError):
+        with patch("os.fsync", edit_during_save), self.assertRaises(
+            SecretError, msg="Save ignored a template edit made while writing the copy"
+        ):
             set_value(file, "USER", self.secret)
         self.assertEqual(self.decrypt(), {"USER": self.other})
         return {
@@ -285,13 +287,13 @@ exec "{real}" "$@"
         # A misconfigured rule can leave a well-formed file with a readable value.
         config = self.root / ".sops.yaml"
         config.write_text(config.read_text() + "    unencrypted_suffix: USER\n")
-        with self.assertRaises(SecretError):
+        with self.assertRaises(SecretError, msg="Save accepted readable USER from SOPS"):
             set_value(file, "USER", self.other)
         clear = self.originals() == before
 
         # A successful command can also return an old, still decryptable document.
         with patch("execution.save.encrypt", return_value=self.encrypted.read_bytes()):
-            with self.assertRaises(SecretError):
+            with self.assertRaises(SecretError, msg="Save accepted the old value of USER"):
                 set_value(file, "USER", self.other)
         return {
             "plaintext_refused": clear,
@@ -360,7 +362,7 @@ exec "{real}" "$@"
         file = load(self.root, "network/wifi")
         before = self.originals()
 
-        with self.assertRaises(SecretError):
+        with self.assertRaises(SecretError, msg="Save allowed a value to replace the empty wan group"):
             set_value(file, "wan", self.other)
         return {
             "files_unchanged": self.originals() == before,

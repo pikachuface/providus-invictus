@@ -44,7 +44,10 @@ class Template(Screen):
             yield Static("Details")
             yield TextArea(fields.get("details", ""))
         yield Static(id="error", markup=False)
-        yield Static("Ctrl+S save    Ctrl+N new entry    Ctrl+D delete    Esc back", classes="keys")
+        yield Static(
+            "Ctrl+S save    Ctrl+N new entry    Ctrl+D delete    Esc discard and go back",
+            classes="keys",
+        )
 
     @on(Input.Changed)
     @on(TextArea.Changed)
@@ -77,7 +80,7 @@ class Template(Screen):
         except PartialSave as error:
             self.dismiss((name, str(error)))
         except ReloadRequired as error:
-            self.dismiss((self.previous, str(error)))
+            self.dismiss((self.previous, error))
         except SecretError as error:
             self.query_one("#error", Static).update(str(error))
         else:
@@ -95,6 +98,6 @@ class Template(Screen):
             try:
                 message = delete_entry(file, entry)
             except SecretError as error:
-                self.dismiss((entry, str(error)))
+                self.dismiss((entry, error))
             else:
                 self.dismiss((FIRST_ROW, message))

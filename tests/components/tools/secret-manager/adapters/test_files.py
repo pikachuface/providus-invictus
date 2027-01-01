@@ -9,21 +9,21 @@ class FileTests(Trial):
         self.describe("FIRST", "SECOND")
         return load(self.root, "network/wifi").states
 
-    @observes({"descrption": True, "USER": True, "description": True})
+    @observes({"misspelled_field": True, "repeated_entry": True, "repeated_field": True})
     def test_template_errors(self):
         from adapters.files import load
         from models.entries import SecretError
 
         errors = {}
-        for fields, field in (
-            ("  USER: {descrption: account}", "descrption"),
-            ("  USER: {description: one}\n  USER: {description: two}", "USER"),
-            ("  USER:\n    description: one\n    description: two", "description"),
+        for case, fields, field in (
+            ("misspelled_field", "  USER: {descrption: account}", "descrption"),
+            ("repeated_entry", "  USER: {description: one}\n  USER: {description: two}", "USER"),
+            ("repeated_field", "  USER:\n    description: one\n    description: two", "description"),
         ):
             self.template.write_text("secrets:\n" + fields + "\n")
-            with self.assertRaises(SecretError) as caught:
+            with self.assertRaises(SecretError, msg=case) as caught:
                 load(self.root, "network/wifi")
-            errors[field] = all(word in str(caught.exception) for word in ("network/wifi", "USER", field))
+            errors[case] = all(word in str(caught.exception) for word in ("network/wifi", "USER", field))
         return errors
 
     @observes(["network/wifi"])
@@ -34,7 +34,7 @@ class FileTests(Trial):
         self.describe("USER")
         self.encrypt({"USER": self.secret})
         for name in ("", ".", "../other", "/tmp/file", "network//wifi", "backup/../network/wifi"):
-            with self.assertRaises(SecretError):
+            with self.assertRaises(SecretError, msg=f"Accepted invalid file name {name!r}"):
                 load(self.root, name)
 
         names = list(discover(self.root))
@@ -42,7 +42,8 @@ class FileTests(Trial):
                      self.encrypted.parent, self.files, self.files.parent):
             moved = path.rename(self.home / "outside")
             path.symlink_to(moved)
-            with self.assertRaises(SecretError):
+            message = f"Followed a symbolic link at {path.relative_to(self.root)}"
+            with self.assertRaises(SecretError, msg=message):
                 load(self.root, "network/wifi")
             path.unlink()
             moved.rename(path)

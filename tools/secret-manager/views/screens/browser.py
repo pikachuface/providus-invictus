@@ -18,6 +18,8 @@ from views.screens.template import FIRST_ROW, Template
 
 
 def select(option_list, requested):
+    # A name must match exactly or the next key could edit a different row.
+    # FIRST_ROW starts a fresh list. None leaves it unselected.
     if isinstance(requested, str):
         try:
             requested = option_list.get_option_index(requested)
@@ -50,7 +52,8 @@ class Browser(Screen):
     # Textual finds on_ methods by name. When a screen calls dismiss(result),
     # Textual passes that result to the callback supplied to push_screen.
     AUTO_FOCUS = "#entries"
-    # Use bindings like the list's arrow keys. on_key runs before a pending Down binding.
+    # These bindings wait for an earlier arrow key to move the selection.
+    # Handling them in on_key could act on the old row.
     ENTRY_KEYS = ("e", "g", "s", "t")
     BINDINGS = [(key, f"entry('{key}')", "") for key in ENTRY_KEYS]
 
@@ -73,6 +76,10 @@ class Browser(Screen):
         )
 
     def on_mount(self):
+        # Registering a watcher calls it immediately, so either list must be ready to go first.
+        self.file = self.expanded = self.shown = self.shown_value = None
+        self.hint = ""
+
         # A queued OptionHighlighted message can arrive after the next key.
         self.watch(self.file_list, "highlighted", self.open_file)
         self.watch(self.entry_list, "highlighted", self.clear_feedback)
@@ -95,7 +102,7 @@ class Browser(Screen):
         label = Content(description).truncate(self.description_width, ellipsis=True, pad=True)
         return f"{prefix}{name:{self.name_width}} {label.plain} {state}"
 
-    def reload(self, selected=FIRST_ROW, entry=FIRST_ROW, message=""):
+    def reload(self, file_name=FIRST_ROW, entry=FIRST_ROW, message=""):
         self.catalog = {}
         options = []
         for name in discover(self.app.root):
@@ -112,19 +119,21 @@ class Browser(Screen):
             options.append(Option(f"{mark} {name}", id=name))
 
         self.file_list.set_options(options)
-        select(self.file_list, selected)
+        select(self.file_list, file_name)
         select(self.entry_list, entry)
-        if isinstance(selected, str) and self.file_list.highlighted is None:
+        if isinstance(file_name, str) and self.file_list.highlighted is None:
             self.file_list.focus()
-            message = f"{selected} is gone. Select another file or press n to create one."
+            message = f"{file_name} is gone. Select another file or press n to create one."
             self.hint = message
+        elif isinstance(message, ReloadRequired) and (self.file is None or self.file.readable_warning):
+            return
         elif isinstance(entry, str) and self.file and self.selected_entry is None:
             message = (
-                f"{selected} changed on disk and was loaded again. Nothing was saved. "
+                f"{file_name} changed on disk and was loaded again. Nothing was saved. "
                 f"{entry} is gone. Select an entry or press t to add one."
             )
         if message:
-            self.message.update(message)
+            self.message.update(str(message))
 
     def open_file(self):
         self.expanded = self.shown = self.shown_value = None
@@ -216,12 +225,15 @@ class Browser(Screen):
             self.app.push_screen(Prompt("Search files, names and descriptions", "search"), self.search)
 
     def action_entry(self, key):
+        # Keep the question and its answer on the same row even if the selection moves.
         file, entry = self.file, self.selected_entry
         if file is None or (entry is None and key != "t"):
             return
         was_shown = self.shown
         self.clear_feedback()
         try:
+            if key != "s":
+                require_writable(file)
             if key == "t":
                 self.open_template_form(file, entry)
             elif key == "e":
@@ -231,7 +243,7 @@ class Browser(Screen):
             elif key == "s" and not was_shown:
                 self.show_value(file, entry)
         except ReloadRequired as error:
-            self.reload(file.name, entry, str(error))
+            self.reload(file.name, entry, error)
         except SecretError as error:
             self.message.update(str(error))
 
@@ -245,19 +257,17 @@ class Browser(Screen):
         self.redraw(entry)
 
     def open_template_form(self, file, entry):
-        require_writable(file)
         self.app.push_screen(Template(file, entry), partial(self.after_template, file))
 
     def ask_new_value(self, file, entry):
-        require_writable(file)
         question = f"New value for {entry} in {file.name}"
+        # Catch a changed file, a missing key or a multiline value before asking for input.
         if read_value(file, entry):
             question += " · Replaces the current value"
         prompt = Prompt(question, "save", password=True)
         self.app.push_screen(prompt, partial(self.after_value, file, entry))
 
     def ask_random_password(self, file, entry):
-        require_writable(file)
         if file.states[entry] in ("missing", "empty"):
             self.change_value(file, entry, set_random)
         else:
@@ -284,7 +294,7 @@ class Browser(Screen):
         try:
             message = operation(file, entry, *args)
         except SecretError as error:
-            message = str(error)
+            message = error
         self.reload(file.name, entry, message)
 
     def new_file(self, name):
@@ -293,7 +303,7 @@ class Browser(Screen):
         try:
             message = create(self.app.root, name)
         except ReloadRequired as error:
-            self.reload(name, message=str(error))
+            self.reload(name, message=error)
         except SecretError as error:
             self.message.update(str(error))
         else:

@@ -255,6 +255,45 @@ class BrowserTests(Trial):
                 "broken_file_selected": "typo" in visible(app.screen),
             }
 
+    @observes({"open": True, "closed": True})
+    async def test_row_stays_visible_when_details_make_the_list_scroll(self):
+        self.template.write_text("""secrets:
+  REPOSITORY:
+    description: Backup location for the workstation archives
+    details: |
+      Choose the storage bucket.
+      Copy its address.
+      Add the region.
+      Include the path.
+      Check the account.
+      Confirm the bucket.
+  USER: {description: Login}
+  PASSWORD: {description: Passphrase}
+  REGION: {description: Location}
+""")
+        async with run_screen(self.root) as (app, pilot):
+            await pilot.resize_terminal(80, 14)
+            entries = app.screen.query_one("#entries")
+            self.assertEqual(entries.max_scroll_y, 0, "The closed list should fit")
+
+            # render_lines uses the displayed rows. Rendering each line anew can hide a blank row.
+            def rows():
+                return "\n".join(line.text for line in entries.render_lines(entries.size.region))
+
+            self.assertIn("REPOSITORY", rows())
+
+            await pilot.press("enter")
+            self.assertGreater(entries.max_scroll_y, 0, "Opening REPOSITORY should require scrolling")
+            opened = rows()
+
+            await pilot.press("enter")
+            closed = rows()
+            self.assertNotIn("Choose the storage bucket.", closed, "Details stayed open")
+            return {
+                "open": "REPOSITORY" in opened and "Backup location for the workstation archives" in opened,
+                "closed": "REPOSITORY" in closed,
+            }
+
     @observes({"description": True, "details": True})
     async def test_wrapped_description_and_details_keep_their_indent(self):
         self.template.write_text(f"""secrets:
@@ -276,7 +315,7 @@ class BrowserTests(Trial):
         "details": True,
         "length": True,
     })
-    async def test_details_search_and_bad_file(self):
+    async def test_search_jumps_to_a_match_and_enter_opens_it(self):
         name = "TF_VAR_home_automation_password"
         self.template.write_text(f"""secrets:
   ACCOUNT:
@@ -374,13 +413,16 @@ class BrowserTests(Trial):
         async with run_screen(self.root) as (app, pilot):
             from textual.events import Paste
 
+            warning = "Only one line of text can be shown or edited here. Use sops edit."
+            await pilot.press("s")
+            self.assertIn(warning, visible(app.screen))
             await pilot.press("e")
-            existing = "single-line" in visible(app.screen)
+            existing = warning in visible(app.screen)
 
             await pilot.press("down", "e")
             app.focused.post_message(Paste(self.secret + "\r\nsecond"))
             await pilot.pause()
-            pasted = "single-line" in visible(app.screen)
+            pasted = warning in visible(app.screen)
             await pilot.press("enter")
         return {
             "existing_refused": existing,
@@ -399,6 +441,8 @@ class BrowserTests(Trial):
         async with run_screen(self.root) as (app, pilot):
             await pilot.press("e", "g", "t")
             read_only = "./bin/backup rotate" in visible(app.screen)
+            await pilot.press("s")
+            self.assertTrue(self.other in visible(app.screen), "Read-only files should still allow show")
 
             await pilot.press("left", "down", "right", "s")
             shown = self.secret in visible(app.screen)
@@ -479,6 +523,30 @@ class BrowserTests(Trial):
                 "empty_unchanged": unchanged,
                 "replacement_saved": self.decrypt() == {"ACCOUNT": self.other},
             }
+
+    @observes({"broken_template": True, "readable_secret": True})
+    async def test_reload_shows_the_file_problem_instead_of_suggesting_a_retry(self):
+        self.describe("ACCOUNT")
+        self.encrypt({"ACCOUNT": self.secret})
+        async with run_screen(self.root) as (app, pilot):
+            self.template.write_text("secrets: {ACCOUNT: {typo: Login}}")
+            await pilot.press("s")
+            broken = str(app.screen.query_one("#message").content)
+
+        self.describe("ACCOUNT")
+        async with run_screen(self.root) as (app, pilot):
+            with self.encrypted.open("a") as output:
+                output.write("PLAIN: typed-by-hand\n")
+            await pilot.press("s")
+            warning = str(app.screen.query_one("#message").content)
+            self.assertNotIn("typed-by-hand", warning)
+
+            await pilot.press("t", "tab", *"Login", "ctrl+s")
+            self.assertIn("Saved ACCOUNT", visible(app.screen))
+        return {
+            "broken_template": "typo" in broken and "Try again" not in broken,
+            "readable_secret": "PLAIN is readable" in warning and "Try again" not in warning,
+        }
 
     @observes(["show", "edit", "save", "random", "template", "delete", "file removed"])
     async def test_changed_files_reload_immediately(self):
@@ -580,24 +648,24 @@ class BrowserTests(Trial):
 
             self.describe("ACCOUNT")
             await pilot.press("/", *"old", "enter")
-            self.assertEqual(files.highlighted_option.id, "network/wifi")
-            self.assertIsNone(entries.highlighted)
+            self.assertEqual(files.highlighted_option.id, "network/wifi", "Search lost the original file")
+            self.assertIsNone(entries.highlighted, "Search selected another entry after OLD disappeared")
             entry_gone = "OLD is gone" in str(message.content)
 
             self.template.unlink()
             await pilot.press("/", *"account", "enter")
-            self.assertIsNone(files.highlighted)
-            self.assertIsNone(entries.highlighted)
+            self.assertIsNone(files.highlighted, "Search switched files after network/wifi disappeared")
+            self.assertIsNone(entries.highlighted, "Search selected ACCOUNT in the wrong file")
             file_gone = "network/wifi is gone" in str(message.content)
 
             await pilot.press("/", *"account", "enter")
-            self.assertEqual(files.highlighted_option.id, "network/work")
-            self.assertEqual(entries.highlighted_option.id, "ACCOUNT")
+            self.assertEqual(files.highlighted_option.id, "network/work", "New search missed the remaining file")
+            self.assertEqual(entries.highlighted_option.id, "ACCOUNT", "New search missed ACCOUNT")
 
             other.unlink()
             await pilot.press("/", *"work", "enter")
-            self.assertIsNone(files.highlighted)
-            self.assertIsNone(entries.highlighted)
+            self.assertIsNone(files.highlighted, "Search kept a selection after the last file disappeared")
+            self.assertIsNone(entries.highlighted, "Search kept an entry after the last file disappeared")
             last_file_gone = "network/work is gone" in str(message.content)
             await pilot.press("n")
             self.assertIn("Enter create", visible(app.screen))

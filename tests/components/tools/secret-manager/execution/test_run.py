@@ -29,13 +29,13 @@ class RunTests(Trial):
         program = self.home / "observe"
         program.write_text("""#!/bin/sh
 set -eu
-[ "$PATH" = /unused ]
-[ "$PWD" = "$HOME" ]
-[ -z "${EXTRA+x}" ]
-[ -z "${UV_PROJECT_ENVIRONMENT+x}" ]
-[ "$OTHER" = kept ]
-IFS= read -r expected
-[ "$ACCOUNT" = "$expected" ]
+[ "${PATH-}" = /unused ] || exit 11
+[ "$PWD" = "$HOME" ] || exit 12
+[ -z "${EXTRA+x}" ] || exit 13
+[ -z "${UV_PROJECT_ENVIRONMENT+x}" ] || exit 14
+[ "${OTHER-}" = kept ] || exit 15
+IFS= read -r expected || exit 16
+[ "${ACCOUNT-}" = "$expected" ] || exit 17
 printf '%s\\0' "$@"
 """)
         program.chmod(0o700)
@@ -53,15 +53,15 @@ printf '%s\\0' "$@"
         }
 
     @observes(["BLANK", "MISSING"])
-    def test_missing_and_empty(self):
+    def test_missing_or_empty_value_stops_the_command(self):
         self.describe("MISSING", "BLANK")
         self.encrypt({"BLANK": ""})
         env = {**os.environ, "MISSING": "inherited", "BLANK": "inherited"}
 
         result = self.command("touch", "started", env=env)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.home / "started").exists())
-        self.assertIn("./bin/secrets", result.stderr)
+        self.assertNotEqual(result.returncode, 0, "run succeeded with missing and empty entries")
+        self.assertFalse((self.home / "started").exists(), "The command used inherited values")
+        self.assertIn("./bin/secrets", result.stderr, "The error should say how to enter the values")
         return [name for name in ("BLANK", "MISSING") if name in result.stderr]
 
     @observes({"new": True, "last_entry_deleted": True})
@@ -96,23 +96,27 @@ printf '%s\\0' "$@"
             "command_blocked": not (self.home / "started").exists(),
         }
 
-    @observes(["template", "group", "group"])
+    @observes({"no_template": True, "listed_group": True, "unlisted_group": True})
     def test_no_template_or_group(self):
         self.encrypt({"wan": {"gateway": self.secret}})
-        reasons = []
-        for names in ((), ("wan.gateway",), ("USER",)):
+        reasons = {}
+        for case, names, reason in (
+            ("no_template", (), "template"),
+            ("listed_group", ("wan.gateway",), "group"),
+            ("unlisted_group", ("USER",), "group"),
+        ):
             if names:
                 self.describe(*names)
             result = self.command("touch", "started")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse((self.home / "started").exists())
+            self.assertNotEqual(result.returncode, 0, f"run succeeded for {case}")
+            self.assertFalse((self.home / "started").exists(), f"Command started for {case}")
             if not names:
-                self.assertIn("./bin/secrets", result.stderr)
-            reasons.extend(word for word in ("template", "group") if word in result.stderr.lower())
+                self.assertIn("./bin/secrets", result.stderr, "Missing template needs a repair hint")
+            reasons[case] = reason in result.stderr.lower()
         return reasons
 
     @observes({"exit": 7, "same_process": True, "SIGPIPE": True, "SIGXFSZ": True})
-    def test_terminal_process_and_signals(self):
+    def test_command_behaves_as_if_started_directly(self):
         self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
         script = 'test -t 0 && test -t 1 && test -t 2 || exit 1; echo "answer?"; read a; echo "$$ $a"; exit 7'
@@ -138,7 +142,7 @@ printf '%s\\0' "$@"
         for label, value in (("zero", 0), ("false", False)):
             self.encrypt({"ACCOUNT": value})
             result = self.command("true")
-            self.assertNotEqual(result.returncode, 0)
+            self.assertNotEqual(result.returncode, 0, f"run accepted {label} as a text value")
             wrong_type[label] = "ACCOUNT" in result.stderr and "text" in result.stderr
         return wrong_type
 
