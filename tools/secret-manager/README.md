@@ -36,8 +36,8 @@ Use **Up** and **Down** to select a row.
 | `no template` | Press **t** to describe this unlisted entry. |
 
 After **e**, type one line and press **Enter**. Or press **g** to generate and save a password.
-Commit and push the files shown after each save. Press **q** to quit.
-Git shows every entry as changed because SOPS encrypts the whole file again.
+Commit and push the files shown after each save. Git then shows every entry as changed.
+That’s expected, because SOPS encrypts the whole file again. Press **q** to quit.
 
 ## Change a value
 
@@ -50,7 +50,7 @@ Commit and push the files shown. Changing the file alone won’t update the serv
 ## Look up a secret
 
 Press **/**, enter part of a file name, entry name or description and press **Enter**.
-At the first match, **Enter** expands the details and **s** shows the value.
+The tool jumps to the first match. There, **Enter** opens the details and **s** shows the value.
 Press **s** again or move away to hide it.
 
 ## Pass secrets to a command
@@ -67,8 +67,8 @@ needs them after `--`.
 
 ### For example
 
-To list [backup snapshots](../../infrastructure/backup/README.md#check-stopped), start in a shell
-without `RESTIC_…` or `AWS_…` variables of your own.
+To list your backup snapshots, start in a shell without `RESTIC_…` or `AWS_…` variables
+of your own.
 
 ```sh
 ./bin/secrets run backup/restic -- restic snapshots
@@ -94,7 +94,7 @@ Commit and push the files shown.
 ## What stays private
 
 You can browse names and see what’s missing without decrypting anything. The tool keeps
-decrypted values in memory. A terminal recording can capture a value you reveal, and the
+decrypted values only in memory and never writes them to a file. A terminal recording can capture a value you reveal, and the
 command you run can print or save any value it receives.
 
 ## If something goes wrong
@@ -110,11 +110,12 @@ command you run can print or save any value it receives.
   the file named by `SOPS_AGE_KEY_FILE`. Check for hand edits or a merge conflict too.
 - **File changed on disk** — The tool loaded it again. Nothing was saved. Check and retry.
   If your file or entry is gone, nothing is selected until you choose again.
-- **Power failure** — Check the file before committing.
+- **Power failure during a save** — Press **s** on each value you saved before you commit.
 - **Comment or non-text value** — With a comment or a number in the encrypted file,
-  you can show text values but can’t change them here. Use `sops edit` with the file’s path.
+  you can show text values but can’t change them here. Use
+  `sops edit secrets/infrastructure/network/wifi.enc.yaml` with the path of your file.
 - **`backup/restic` is read-only** — Use [`./bin/backup rotate`](../../infrastructure/backup/README.md#replace-the-key)
   to replace the storage key. Changing the repository password by hand could lock you out of
   old backups.
-- **`run` reports groups** — `run` can’t pass grouped values such as
+- **`run` says the file contains groups** — `run` can’t pass grouped values such as
   `wan_ip_configuration.gateway` in `network/isp`. You can still edit them here.
