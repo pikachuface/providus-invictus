@@ -101,6 +101,11 @@ class Browser(Screen):
                 index = self.file_list.get_option_index(selected) if selected in self.catalog else 0
                 self.file_list.highlighted = index
         self.open_file(entry)
+        if entry is not None and self.file and self.selected_entry is None:
+            message = (
+                f"{selected} changed on disk and was loaded again. Nothing was saved. "
+                f"{entry} is gone. Select an entry or press t to add one."
+            )
         if message:
             self.message.update(message)
 
@@ -118,8 +123,10 @@ class Browser(Screen):
             self.resize_columns()
             with self.entry_list.prevent(OptionList.OptionHighlighted):
                 self.entry_list.add_options(Option(self.row(name), id=name) for name in self.file.states)
-                index = self.entry_list.get_option_index(selected) if selected in self.file.states else 0
-                self.entry_list.highlighted = index
+                if selected is None:
+                    self.entry_list.highlighted = 0
+                elif selected in self.file.states:
+                    self.entry_list.highlighted = self.entry_list.get_option_index(selected)
             self.hint = self.file.template.get("description", "")
             if self.file.readable_warning:
                 self.hint = self.file.readable_warning
@@ -184,6 +191,8 @@ class Browser(Screen):
 
     def on_key(self, event):
         key = event.key
+        if key in ("e", "g", "s", "enter") and self.selected_entry is None:
+            return
         was_shown = self.shown
         self.hide()
         self.message.update(self.hint)
@@ -200,11 +209,11 @@ class Browser(Screen):
                 self.app.push_screen(Prompt("Search files, names and descriptions", "search"), self.search)
             elif self.file and key == "t":
                 self.open_template_form()
-            elif self.selected_entry and key == "e":
+            elif key == "e":
                 self.ask_new_value()
-            elif self.selected_entry and key == "g":
+            elif key == "g":
                 self.ask_random_password()
-            elif self.selected_entry and key == "s" and not was_shown:
+            elif key == "s" and not was_shown:
                 self.show_value()
         except ReloadRequired as error:
             self.reload(self.file.name, self.selected_entry, str(error))

@@ -15,6 +15,10 @@ class ReloadRequired(SecretError):
     """Discard the snapshot and show both files as they are now."""
 
 
+class PartialSave(ReloadRequired):
+    """The encrypted file was replaced, but the template was not."""
+
+
 def require_writable(file):
     if file.read_only:
         raise SecretError("backup/restic is read-only. Use ./bin/backup rotate.")
@@ -81,7 +85,7 @@ def save(file, name, *, template=None, change_values=None, partial_message=None,
                     move_into_place(template_copy, file.template_path, file.template_bytes)
                 except OSError:
                     if change_values:
-                        raise ReloadRequired(partial_message) from None
+                        raise PartialSave(partial_message) from None
                     raise
                 changed.append(str(template_path))
     except OSError:

@@ -37,7 +37,7 @@ class SecretFile:
             if state == "not encrypted":
                 return (
                     f"{self.name} · {name} is readable in the file. Don't commit it. "
-                    "If you added that line by hand, remove it and enter the value with e. "
+                    "If you added that line by hand, remove it, then add it again with t and e. "
                     "Otherwise restore an earlier version of the file. Replace the secret if you pushed it."
                 )
         return ""

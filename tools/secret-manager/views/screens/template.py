@@ -4,7 +4,7 @@ from textual.containers import Horizontal
 from textual.screen import Screen
 from textual.widgets import Input, Static, TextArea
 
-from execution.save import ReloadRequired, delete_entry, save_template_entry
+from execution.save import PartialSave, ReloadRequired, delete_entry, save_template_entry
 from models.entries import SecretError
 from views.screens.dialogs import Confirm
 
@@ -68,8 +68,10 @@ class Template(Screen):
             fields["details"] = details
         try:
             message = save_template_entry(self.file, name, fields, self.previous)
-        except ReloadRequired as error:
+        except PartialSave as error:
             self.dismiss((name, str(error)))
+        except ReloadRequired as error:
+            self.dismiss((self.previous, str(error)))
         except SecretError as error:
             self.query_one("#error", Static).update(str(error))
         else:

@@ -24,28 +24,51 @@ class BrowserTests(Trial):
 
     @observes({"failure_first": True, "same_advice": True, "both_values_accessible": True})
     async def test_handwritten_line_can_be_removed_and_value_entered_again(self):
-        self.describe("ACCOUNT", "PLAIN")
+        self.describe("ACCOUNT")
         self.encrypt({"ACCOUNT": self.secret})
         line = "PLAIN: typed-by-hand\n"
         with self.encrypted.open("a") as output:
             output.write(line)
 
         async with run_screen(self.root) as (app, pilot):
-            warning = str(app.screen.query_one("#message").content)
+            browser = app.screen
+            entries = browser.query_one("#entries")
+            message = browser.query_one("#message")
+            await pilot.press("down")
+            self.assertEqual(entries.highlighted_option.id, "PLAIN")
+            warning = str(message.content)
             self.assertIn("PLAIN is readable", warning)
             self.assertIn("by hand", warning)
-            self.assertIn("remove it", warning)
-            self.assertIn("with e", warning)
+            self.assertIn("remove it, then add it again with t and e", warning)
             self.assertNotIn("SOPS", warning)
+
             await pilot.press("s")
-            failure = str(app.screen.query_one("#message").content)
+            failure = str(message.content)
             self.assertNotIn("typed-by-hand", failure)
             self.assertNotIn(self.secret, failure)
             self.assertNotIn("SOPS_AGE_KEY_FILE", failure)
 
-        self.encrypted.write_text(self.encrypted.read_text().removesuffix(line))
-        async with run_screen(self.root) as (app, pilot):
-            await pilot.press("down", "e", *self.other, "enter")
+            self.encrypted.write_text(self.encrypted.read_text().removesuffix(line))
+            await pilot.press("e")
+            self.assertIsNone(entries.highlighted, "Reload selected ACCOUNT after PLAIN disappeared")
+            notice = str(message.content)
+            self.assertIn("PLAIN is gone", notice)
+            self.assertNotIn("Try again", notice)
+
+            for key in ("e", "g", "s", "enter"):
+                await pilot.press(key)
+                self.assertIs(app.screen, browser, key)
+                self.assertIsNone(entries.highlighted, key)
+                self.assertEqual(str(message.content), notice, key)
+                self.assertNotIn(self.secret, visible(browser), key)
+                self.assertNotIn("▾ ACCOUNT", visible(browser), key)
+
+            await pilot.press("t")
+            self.assertEqual(app.screen.query_one("#name").value, "")
+            self.assertEqual(app.screen.query_one("#description").value, "")
+            await pilot.press(*"PLAIN", "tab", *"Login", "ctrl+s")
+            self.assertEqual(entries.highlighted_option.id, "PLAIN")
+            await pilot.press("e", *self.other, "enter")
 
         return {
             "failure_first": failure.startswith("SOPS could not decrypt"),
@@ -390,7 +413,7 @@ class BrowserTests(Trial):
                 ("edit", (), ("e",)),
                 ("save", ("e", "x"), ("enter",)),
                 ("random", ("g",), ("y",)),
-                ("template", ("t", "N"), ("ctrl+s",)),
+                ("template", ("t", *"EXTERNAL_TEMPLATE"), ("ctrl+s",)),
                 ("delete", ("t", "ctrl+d"), ("y",)),
             ):
                 if start:
@@ -399,6 +422,7 @@ class BrowserTests(Trial):
                 self.describe("ACCOUNT", added)
                 await pilot.press(*finish)
                 self.assertIs(app.screen, browser, action)
+                self.assertEqual(browser.query_one("#entries").highlighted_option.id, "ACCOUNT", action)
                 text = visible(browser)
                 self.assertIn(added, text, action)
                 self.assertNotIn(self.secret, text)
