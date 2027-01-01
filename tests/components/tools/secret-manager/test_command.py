@@ -1,0 +1,99 @@
+import os
+import shutil
+import subprocess
+
+from .fixtures.terminal import read_until, terminal
+from .fixtures.trial import Trial, observes
+
+
+class CommandTests(Trial):
+    @observes([True, True, True, True])
+    def test_terminal_and_dependencies(self):
+        self.describe("ACCOUNT")
+        self.encrypt({"ACCOUNT": self.secret})
+
+        def error(*args, path):
+            result = subprocess.run([self.launcher, *args], env={**os.environ, "PATH": path},
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            return result.stderr.lower()
+
+        command = ["run", "network/wifi", "--", "true"]
+        path = os.environ["PATH"]
+        (self.home / "uv").symlink_to(shutil.which("uv"))
+        no_sops = str(self.home)
+        terminal = error(path=path)
+        uv = error(path="/nonexistent")
+        sops = error(*command, path=no_sops)
+        self.key.unlink()
+        key = error(*command, path=path)
+        return ["terminal" in terminal, "uv" in uv, "sops" in sops, "sops_age_key_file" in key]
+
+    @observes([True, True, True])
+    def test_crash_after_show(self):
+        self.describe("ACCOUNT")
+        self.encrypt({"ACCOUNT": self.secret})
+        main = self.root / "tools/secret-manager/__main__.py"
+        main.write_text("""
+import os
+from views.screens.browser import Browser
+original = Browser.on_key
+
+def crash():
+    value = os.environ["TRIAL"]
+    os.write(2, b"CRASH-MARKER")
+    raise RuntimeError(value)
+
+def show_then_crash(self, event):
+    original(self, event)
+    if event.key == "s":
+        self.set_timer(0.3, crash)
+
+Browser.on_key = show_then_crash
+""" + main.read_text())
+        env = {**os.environ, "TRIAL": self.secret}
+        with terminal([self.launcher], env=env) as (process, master):
+            read_until(master, b"ACCOUNT")
+            os.write(master, b"s")
+            screen, tail = read_until(master).split(b"CRASH-MARKER", 1)
+            self.assertIn(self.secret.encode(), screen)
+        return [process.returncode != 0, self.secret.encode() not in tail,
+                b"RuntimeError" in tail and b"__main__.py" in tail]
+
+    @observes([True, True, True])
+    def test_crash_after_terminal_closes(self):
+        main = self.root / "tools/secret-manager/__main__.py"
+        main.write_text("""
+import os
+from views.screens.browser import Secrets
+original = Secrets.run
+
+def fail_after_close(self):
+    self.call_after_refresh(self.exit)
+    original(self)
+    raise RuntimeError(os.environ["TRIAL"])
+
+Secrets.run = fail_after_close
+""" + main.read_text())
+        env = {**os.environ, "TRIAL": self.secret}
+        with terminal([self.launcher], env=env) as (process, master):
+            output = read_until(master)
+        return [process.returncode != 0, self.secret.encode() not in output,
+                b"RuntimeError" in output and b"__main__.py" in output]
+
+    @observes([True, True])
+    def test_driver_panic_is_private(self):
+        main = self.root / "tools/secret-manager/__main__.py"
+        main.write_text("""
+import os
+from views.screens.browser import Secrets
+
+def fail(self):
+    self.call_after_refresh(self.panic, os.environ["TRIAL"])
+
+Secrets.on_mount = fail
+""" + main.read_text())
+        env = {**os.environ, "TRIAL": self.secret}
+        with terminal([self.launcher], env=env) as (process, master):
+            output = read_until(master)
+        return [process.returncode != 0, self.secret.encode() not in output]

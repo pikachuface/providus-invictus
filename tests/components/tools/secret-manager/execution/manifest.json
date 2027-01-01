@@ -1,0 +1,18 @@
+{
+  "files": {
+    "test_run.py": {
+      "inputs": [
+        "bin/secrets",
+        "tools/secret-manager/pyproject.toml",
+        "tools/secret-manager/uv.lock"
+      ]
+    },
+    "test_save.py": {
+      "inputs": [
+        "bin/secrets",
+        "tools/secret-manager/pyproject.toml",
+        "tools/secret-manager/uv.lock"
+      ]
+    }
+  }
+}

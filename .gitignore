@@ -20,6 +20,7 @@ secrets.yaml
 /secrets/infrastructure/**
 !/secrets/infrastructure/**/
 !/secrets/infrastructure/**/*.enc.yaml
+!/secrets/infrastructure/**/.templates/*.yaml
 
 # OpenTofu
 .terraform/

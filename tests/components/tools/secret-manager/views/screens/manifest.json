@@ -1,0 +1,18 @@
+{
+  "files": {
+    "test_browser.py": {
+      "inputs": [
+        "bin/secrets",
+        "tools/secret-manager/pyproject.toml",
+        "tools/secret-manager/uv.lock"
+      ]
+    },
+    "test_template.py": {
+      "inputs": [
+        "bin/secrets",
+        "tools/secret-manager/pyproject.toml",
+        "tools/secret-manager/uv.lock"
+      ]
+    }
+  }
+}
