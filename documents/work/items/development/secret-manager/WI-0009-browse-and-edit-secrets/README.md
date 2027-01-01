@@ -52,18 +52,18 @@ with uv. “Yeah sounds good, lets get to it.”
 
 ## What was checked
 
-On 1 January 2027 the coordinator checked revision `45ff87be` on Linux.
+On 1 January 2027 the coordinator checked revision `02c3f2ca` on Linux.
 The [secret manager tests][tests] used made-up values, real SOPS
 and throwaway age keys in temporary checkouts.
 
 | Command | Result |
 | --- | --- |
-| `./bin/run-tests` | 385 component tests passed, including 71 for the secret manager |
+| `./bin/run-tests` | 390 component tests passed, including 76 for the secret manager |
 | `./bin/run-tests --self-test` | 379 runner tests passed |
 | `./bin/run-tests --verify` | 26 manifests verified |
 
 Neither test run had failures, errors or skips. The tests caught
-all twelve mistakes the developer planted in a disposable copy.
+all 13 mistakes the developer planted in a disposable copy.
 The coordinator also used the tool in a real terminal with
 made-up secrets at 80 and 120 columns.
 
@@ -125,6 +125,11 @@ no state of its own.
 
 **Browsing needs no age key.** SOPS leaves names and empty values
 readable, enough to show the [entry states][states].
+
+**An answer belongs to its question.** A key press takes the file and
+entry once and passes both to the question, the save and the reload.
+Looking up the selection again could change another secret, because
+Textual may still be switching files when the next key arrives.
 
 **Random passwords** use Python’s `secrets` module. The [template][form]
 can override the default length.
@@ -221,6 +226,7 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | Two copies of the tool | Save at the same time | Both entries saved, or one refused |
 | File changed in an editor meanwhile | Show, edit or save | Reloaded with a message. The other change survives |
 | Selected file or entry removed meanwhile | Edit again | Nothing is selected, no other value changes |
+| Two files with an entry of the same name | Switch files and edit at once | Only the value named in the question changes |
 | `SOPS_AGE_RECIPIENTS` set to another key | Save | Encrypted for the key in `.sops.yaml` |
 | Name or group ending in `_unencrypted` | Save | Refused, nothing written |
 | Value with several lines, existing or pasted | Edit | Refused as a whole |
