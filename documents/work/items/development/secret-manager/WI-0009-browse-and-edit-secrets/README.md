@@ -52,19 +52,20 @@ with uv. “Yeah sounds good, lets get to it.”
 
 ## What was checked
 
-On 1 January 2027 the developer ran the following checks on Linux.
+On 1 January 2027 the coordinator checked revision `fbff009` on Linux.
 The [secret manager tests][tests] used made-up values, real SOPS
 and throwaway age keys in temporary checkouts.
 
 | Command | Result |
 | --- | --- |
-| `./bin/run-tests` | 359 passed, including 45 for the secret manager |
+| `./bin/run-tests` | 375 component tests passed, including 61 for the secret manager |
 | `./bin/run-tests --self-test` | 379 runner tests passed |
 | `./bin/run-tests --verify` | 26 manifests verified |
 
-Neither test run had failures, errors or skips. The coordinator
-also used the tool in a real terminal with made-up secrets at
-80 and 120 columns.
+Neither test run had failures, errors or skips. The tests caught
+all five mistakes the developer planted in a disposable copy.
+The coordinator also used the tool in a real terminal with
+made-up secrets at 80 and 120 columns.
 
 ## Templates
 
@@ -100,7 +101,7 @@ in the folder you called it from, without a shell in between.
 It keeps its terminal, signals and exit status.
 
 File names are relative to `secrets/infrastructure/` and can’t lead
-outside it. Links are refused.
+outside it. Symbolic links are refused.
 
 The code follows [Python repository tools](../../../../../knowledge/conventions/python-tools.md).
 
@@ -111,29 +112,19 @@ The code follows [Python repository tools](../../../../../knowledge/conventions/
 | `execution/` | The save routine and `run` |
 | `views/screens/` | Textual screens |
 
-The command is `bin/secrets`, the folder is `secret-manager`.
-`.gitignore` skips every folder called `secrets` outside
-`secrets/infrastructure/`, and that guard should stay. Python’s own
-`secrets` module would clash with the name too. Git makes an
-exception for `secrets/infrastructure/**/.templates/*.yaml`.
+The launcher is `bin/secrets`, but the code can’t live in
+`tools/secrets/`. The ignore rules protect folders called
+`secrets`, and Python already has a `secrets` module. We chose
+`tools/secret-manager/` to keep that protection and avoid the
+name clash. Git makes an exception for public templates under
+`secrets/infrastructure/**/.templates/*.yaml`.
 
 **One source per fact.** The template says which entries exist and
 what they mean. The encrypted file holds the values. The tool keeps
 no state of its own.
 
-**States without decrypting.** SOPS leaves names and empty values
-readable. The screens read each state from the encrypted file, so
-browsing needs no age key.
-
-| In the encrypted file | Shown as |
-| --- | --- |
-| Nothing | `missing` |
-| `""` | `empty` |
-| `ENC[…]` | `••••••` |
-| Anything else | `not encrypted` |
-
-An entry that only the encrypted file has is shown as `no template`.
-The [form][form] keeps the name when you add a description.
+**Browsing needs no age key.** SOPS leaves names and empty values
+readable, enough to show the [entry states][states].
 
 **Random passwords** use Python’s `secrets` module. The [template][form]
 can override the default length.
@@ -146,42 +137,40 @@ Textual draws the screens. `ruamel.yaml` keeps comments in templates.
 
 ## Save without losing anything
 
-Setting, renaming and deleting share **one routine**. In trials SOPS
-reported success for a value it stored in clear text, cut a file
-short when a write failed and lost entries when two programs saved
-at once. So SOPS never touches the real file here.
+**Every save that changes a value encrypts the whole file again.**
+Git shows every entry as changed. In return, the current
+`.sops.yaml` decides who can read every entry. A template-only
+edit leaves the encrypted file alone.
 
-1. Take a lock, so that two copies of the tool can’t save together.
-2. Stop if the encrypted file or the template changed since it was
-   opened. Reload both files and report that the edit wasn’t saved.
-3. Decrypt the current values in memory. Refuse a new name that is
-   taken, a value where a group is and a group where a value is.
-   Then work out the complete expected content.
-4. Pass that content to `sops encrypt` through standard input, with
-   this checkout’s `.sops.yaml`, and read the result into memory.
-5. Check that every value is encrypted. Only an empty one may stay
-   readable.
-6. Write the encrypted result beside the original, decrypt it and
-   compare it with the expected content. Prepare the new template
-   the same way and read it back.
-7. Repeat step 2, then replace the encrypted file and after it the
-   template, each in one step.
+Setting, renaming and deleting use [one save routine][save].
 
-A change to the template alone leaves the encrypted file as it is.
+1. Reject a name that’s taken or a clash between a group and a
+   value. Prepare any template change in memory.
+2. Lock the checkout so two copies of the tool can’t save together.
+   If either file changed since opening, reload both and stop.
+3. Before changing values, check the SOPS type tags. Refuse the
+   whole edit if there’s a comment or a non-text value. Converting
+   the file through JSON can drop comments or change types.
+4. Decrypt in memory, apply the change and send the complete result
+   to `sops encrypt` through standard input.
+5. Before writing anything, stop if the entry names differ or a
+   nonempty value still equals its plaintext. In a trial, a
+   readable value shaped like `ENC[…]` passed the display check.
+6. Write the encrypted copy beside the original, decrypt it and
+   compare it with the expected result. If the template changed,
+   write its copy and read it back too.
+7. Check both originals again. If unchanged, replace the encrypted
+   file first, then the template. Each replacement is atomic.
 
-**If it fails before step 7**, both originals stay and the copies go.
-A new file never replaces one that appeared meanwhile.
+**If preparation fails**, both originals survive. A new file never
+replaces one that appeared meanwhile.
 
 **If only the first replacement works**, say which one and load both
 files again. After a rename the value is safe under its new name and
 shown as `no template`. After a deletion the entry is `missing`.
 
-The [larger Git diff][diff] is the trade-off for one way to save
-that always follows the current `.sops.yaml`.
-
 An editor or `sops edit` doesn’t know the lock. Its change is lost if
-it saves between step 7’s check and the replacement. After a power
-failure, check the file before you commit it.
+it saves between step 7’s check and the replacement.
 
 ## Keep values private
 
@@ -259,12 +248,14 @@ result. A missing tool, a skipped check or no result fails the run.
 
 | Option | Why not |
 | --- | --- |
+| `sops set --value-stdin` (first design, `e206fea`) | A failed write truncated the file. Four concurrent saves reported success, but only one or two new entries survived. Even on a copy, `sops set` kept the old recipients and left a value readable under the file’s old rules. |
 | [SecretSpec](https://secretspec.dev) 0.22.0 | Worked with our files. `run` hides every value in the output with no way to turn it off, so programs lose their terminal. `check` creates missing passwords without asking and empty values count as found. |
 | [sops-tui](https://github.com/brpaz/sops-tui) | Opens whole files in an editor, knows no templates and can decrypt a file in place. |
 | `sops exec-env` inside `run` | Takes the command as one shell string and passes entries the template doesn’t know. |
 
 [guide]: ../../../../../../tools/secret-manager/README.md
-[diff]: ../../../../../../tools/secret-manager/README.md#fill-in-a-missing-secret
+[states]: ../../../../../../tools/secret-manager/README.md#fill-in-a-missing-secret
+[save]: ../../../../../../tools/secret-manager/execution/save.py
 [form]: ../../../../../../tools/secret-manager/README.md#describe-an-entry-or-add-a-file
 [run]: ../../../../../../tools/secret-manager/README.md#pass-secrets-to-a-command
 [privacy]: ../../../../../../tools/secret-manager/README.md#what-stays-private

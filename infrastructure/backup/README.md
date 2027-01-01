@@ -78,9 +78,6 @@ after that test passes. The upload and `restic check` must pass
 before the second plan. Commit, push and merge promptly. Other
 checkouts use the revoked key until they pull the change.
 
-You can [look up entries](../../tools/secret-manager/README.md#look-up-a-secret)
-in `backup/restic` with `./bin/secrets`, which opens this file read-only.
-
 ## When `rotate` stops
 
 Look for `[FAILED]` or `Stopped at:`. Commit and push the encrypted
@@ -155,23 +152,24 @@ Fix the first failure and run `./bin/backup check` again.
 
 - **Arguments** — Check names, links and extra arguments.
 - **Required programs** — Install the missing tool.
-- **Decrypt secrets** — Check the SOPS file below and your age key.
+- **Decrypt secrets** — Check `secrets/infrastructure/backup/restic.enc.yaml`
+  and your age key.
 - **Contact storage** — Check the restic repository address and
   bucket access. If no answer comes within 25 seconds, retry online.
-- **Password** — Check the restic password in the SOPS file.
+- **Password** — [Look up `RESTIC_PASSWORD`](../../tools/secret-manager/README.md#look-up-a-secret)
+  in `backup/restic` with `./bin/secrets`, which opens this file read-only.
 - **Backups for all folders** — Upload any folder missing a backup.
 - **Repository locked** — Wait for the other command to finish.
 - **Read all saved data** — Keep your local files. Read
   [restic’s troubleshooting guide][repair] before any repair.
   `restic find --pack ID` shows which versions a damaged pack affects.
 
-Use SOPS to run restic by hand, for example to list snapshots.
+To list snapshots by hand, [set up the secret manager](../../tools/secret-manager/README.md#fill-in-a-missing-secret).
 Start in a shell without `RESTIC_…` or `AWS_…` variables of your
 own. They can hide snapshots or receive the storage key.
 
 ```sh
-sops exec-env secrets/infrastructure/backup/restic.enc.yaml \
-    'restic snapshots'
+./bin/secrets run backup/restic -- restic snapshots
 ```
 
 [Set up mise]: https://mise.jdx.dev/getting-started.html

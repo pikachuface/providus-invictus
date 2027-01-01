@@ -1,7 +1,6 @@
 # Browse and edit secrets in the terminal
 
-Use [`./bin/secrets`](../../bin/secrets) to see what’s missing, save a value or pass a file’s
-secrets to a command.
+Use [`./bin/secrets`](../../bin/secrets) to find, edit or pass secrets to a command.
 
 <details open>
 <summary><strong>Contents</strong></summary>
@@ -22,38 +21,46 @@ Have your age key ready. You need Python 3.13 or later, `uv` and `sops` on your 
 With [mise](../../.config/mise.toml) active, run `mise install python uv sops` once.
 The first start needs internet access to download the Python packages.
 
-1. Run `./bin/secrets` in a terminal at the repository root.
-2. Press **Left** to choose a file and **Right** to choose an entry. Use **Up** and **Down**
-   in either list. Select a row marked `missing` or `empty`.
-3. Press **e**, enter the value on one line and press **Enter** to save. Or press **g** to
-   generate and save a password. The row now shows `••••••`.
+Run `./bin/secrets` at the repository root. Press **Left** for files or **Right** for entries.
+Use **Up** and **Down** to select a row.
 
-Press **q** to quit. **Commit and push the changed files yourself.** Look under
-[`secrets/infrastructure/`](../../secrets/infrastructure/) for the `*.enc.yaml` file and
-any template you changed in `.templates/`. When you save a value, SOPS encrypts the whole
-file again, so Git shows every entry as changed.
+| Mark or state | What to do |
+| --- | --- |
+| ✓ | All required values look encrypted. Nothing to fill in. |
+| ✗ | Check for missing values or add a template entry with **t**. |
+| ! | Select the file to see the error. |
+| `missing` | The file lacks this entry. Press **e** to add its value. |
+| `empty` | The entry exists. Press **e** to fill it in. |
+| `••••••` | The value is hidden. Press **s** to see it. |
+| `not encrypted` | [Repair the readable entry](#if-something-goes-wrong) before committing. |
+| `no template` | Press **t** to describe this unlisted entry. |
+
+After **e**, type one line and press **Enter**. Or press **g** to generate and save a password.
+Commit and push the files shown after each save. Press **q** to quit.
+Git shows every entry as changed because SOPS encrypts the whole file again.
 
 ## Change a value
 
 Select the entry and press **e**. The field starts blank. Type the full replacement
 and press **Enter**. Pressing **Enter** on a blank field or **Esc** changes nothing.
-With **g**, confirm with **y** to replace an existing password.
-Changing the file alone won’t update the service that uses it.
+**g** replaces the value with a generated password after you confirm with **y**.
+
+Commit and push the files shown. Changing the file alone won’t update the service.
 
 ## Look up a secret
 
-Press **/**, type part of a file name, entry name or short description and press **Enter**.
-The first match is selected. **Enter** expands the description and details.
-Press **s** to show the value. Press **s** again or move away to hide it.
+Press **/**, enter part of a file name, entry name or description and press **Enter**.
+At the first match, **Enter** expands the details and **s** shows the value.
+Press **s** again or move away to hide it.
 
 ## Pass secrets to a command
 
-In `./bin/secrets run FILE -- COMMAND`, replace `FILE` with the name from the left column.
+In `./bin/secrets run FILE -- COMMAND`, use the file name from the left column.
 Put the command and its arguments after `--`.
 
-The command inherits your environment. Each template entry sets a variable for that command.
-An extra entry in the encrypted file produces a warning and is skipped. If any required value
-is missing or empty, the command won’t start, even if your shell already has that variable.
+The command inherits your environment plus the template entries. `run` warns about extra
+entries and skips them. A missing or empty value stops the command from starting, even
+if your shell already has that variable.
 
 ### For example
 
@@ -68,17 +75,18 @@ without `RESTIC_…` or `AWS_…` variables of your own.
 
 **Templates are public.** Put only names and explanations here. Use **e** for secret values.
 
-- **Existing entry** — Select it and press **t**. This also works for `no template`.
+- **Existing entry** — Select it and press **t**.
 - **Another entry** — Press **t**, then **Ctrl+N** for a blank form.
 - **New file** — Press **n**, enter a name such as `network/wifi` and press **Enter**.
   This creates the template. Press **t** to add the first entry. The first value you save
   creates the encrypted file.
 
-Fill in **Name** and **Description**. Use an environment variable name such as `API_TOKEN`.
-**Details** can explain where to find it. **Random length** sets how many letters and digits
-**g** generates (20 by default). Press **Ctrl+S** to save or **Esc** to go back.
+Use **Tab** to move between fields. Fill in **Name** (such as `API_TOKEN`) and **Description**.
+**Details** can explain where to find the value. **Random length** sets how many letters
+and digits **g** generates (20 by default). **Ctrl+S** saves. **Esc** discards your edits.
 
 Renaming an entry moves its value. **Ctrl+D** asks before deleting **both the entry and its value**.
+Commit and push the files shown.
 
 ## What stays private
 
@@ -88,14 +96,19 @@ command you run can print or save any value it receives.
 
 ## If something goes wrong
 
-- **No key** — Restore your age key to `~/.config/sops/age/keys.txt` or set
-  `SOPS_AGE_KEY_FILE` to its path. Check that the key matches [`.sops.yaml`](../../.sops.yaml).
-- **File changed on disk** — The tool reloaded the file and discarded your unsaved edit.
-  Check the latest entries before trying your change again.
+- **`not encrypted`** — Anyone with the file can read that secret. SOPS refuses the whole
+  file. **If you pushed it, replace the secret at its source.** In an editor, remove the
+  added line from the `.enc.yaml` file or restore the original encrypted line if overwritten.
+  Reopen `./bin/secrets`. [Add the entry](#describe-an-entry-or-add-a-file) with **t** if
+  needed, then save the value with **e**.
+- **SOPS could not decrypt it** — Check your age key in `~/.config/sops/age/keys.txt` or
+  the file named by `SOPS_AGE_KEY_FILE`. Check for hand edits or a merge conflict too.
+- **File changed on disk** — The tool loaded it again. Nothing was saved. Check and retry.
+- **Power failure** — Check the file before committing.
+- **Comment or non-text value** — With a comment or a number in the encrypted file,
+  you can show text values but can’t change them here. Use `sops edit` with the file’s path.
 - **`backup/restic` is read-only** — Use [`./bin/backup rotate`](../../infrastructure/backup/README.md#replace-the-key)
   to replace the storage key. Changing the repository password by hand could lock you out of
   old backups.
-- **`run` reports groups** — A ✓ means every template entry looks encrypted.
-  In `network/isp`, `gateway` belongs to the `wan_ip_configuration` group.
-  You can edit `wan_ip_configuration.gateway` here. For `run`, choose a file with
-  a template and no groups.
+- **`run` reports groups** — `run` can’t pass grouped values such as
+  `wan_ip_configuration.gateway` in `network/isp`. You can still edit them here.
