@@ -109,6 +109,7 @@ command you run can print or save any value it receives.
 - **SOPS could not decrypt it** — Check your age key in `~/.config/sops/age/keys.txt` or
   the file named by `SOPS_AGE_KEY_FILE`. Check for hand edits or a merge conflict too.
 - **File changed on disk** — The tool loaded it again. Nothing was saved. Check and retry.
+  If your file or entry is gone, nothing is selected until you choose again.
 - **Power failure** — Check the file before committing.
 - **Comment or non-text value** — With a comment or a number in the encrypted file,
   you can show text values but can’t change them here. Use `sops edit` with the file’s path.
