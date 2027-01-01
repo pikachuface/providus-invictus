@@ -9,6 +9,7 @@
 - [Organise work, knowledge and records (WI-0006)][layout]
 - [Rehearse infrastructure provisioning locally (WI-0007)][lab]
 - [Organise component tests and scenarios (WI-0008)][suites]
+- [Browse and edit secrets in the terminal (WI-0009)][secrets]
 
 ## Open drafts
 
@@ -29,6 +30,8 @@
   items/infrastructure/provisioning/WI-0007-rehearse-infrastructure-provisioning-locally/README.md
 [suites]:
   items/development/test-runner/WI-0008-organise-component-tests-and-scenarios/README.md
+[secrets]:
+  items/development/secret-manager/WI-0009-browse-and-edit-secrets/README.md
 [bytecode]:
   items/development/test-runner/WI-0002-run-infrastructure-tests/proposals/python-bytecode.md
 [completion]:
