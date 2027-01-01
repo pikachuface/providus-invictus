@@ -52,18 +52,18 @@ with uv. “Yeah sounds good, lets get to it.”
 
 ## What was checked
 
-On 1 January 2027 the coordinator checked revision `5a05695a` on Linux.
+On 1 January 2027 the coordinator checked revision `9dd6aed3` on Linux.
 The [secret manager tests][tests] used made-up values, real SOPS
 and throwaway age keys in temporary checkouts.
 
 | Command | Result |
 | --- | --- |
-| `./bin/run-tests` | 379 component tests passed, including 65 for the secret manager |
+| `./bin/run-tests` | 383 component tests passed, including 69 for the secret manager |
 | `./bin/run-tests --self-test` | 379 runner tests passed |
 | `./bin/run-tests --verify` | 26 manifests verified |
 
 Neither test run had failures, errors or skips. The tests caught
-all eight mistakes the developer planted in a disposable copy.
+all ten mistakes the developer planted in a disposable copy.
 The coordinator also used the tool in a real terminal with
 made-up secrets at 80 and 120 columns.
 

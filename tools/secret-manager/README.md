@@ -99,11 +99,13 @@ command you run can print or save any value it receives.
 
 ## If something goes wrong
 
-- **`not encrypted`** — Anyone with the file can read that secret. SOPS refuses the whole
-  file. **If you pushed it, replace the secret at its source.** In an editor, remove the
-  added line from the `.enc.yaml` file or restore the original encrypted line if overwritten.
-  Reopen `./bin/secrets`. [Add the entry](#describe-an-entry-or-add-a-file) with **t** if
-  needed, then save the value with **e**.
+- **`not encrypted`** — Anyone with the file can read that secret. Don’t commit the file.
+  **If you pushed it, replace the secret at its source.**
+  - **You typed the line in by hand** — Remove it from the `.enc.yaml` file and reopen
+    `./bin/secrets`. [Add the entry](#describe-an-entry-or-add-a-file) with **t** if needed,
+    then save the value with **e**.
+  - **Anything else** — Restore an earlier version of the file. Removing a line that SOPS
+    wrote makes the whole file unreadable.
 - **SOPS could not decrypt it** — Check your age key in `~/.config/sops/age/keys.txt` or
   the file named by `SOPS_AGE_KEY_FILE`. Check for hand edits or a merge conflict too.
 - **File changed on disk** — The tool loaded it again. Nothing was saved. Check and retry.
