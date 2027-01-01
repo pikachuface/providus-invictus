@@ -7,13 +7,16 @@ status: in-progress
 See which secrets a component needs, fill them in and pass them
 to a command without ever saving them unencrypted.
 
+**Still open** — The owner’s first use of the [terminal tool][guide]
+with the real age key will be to create `wifi.enc.yaml` for the
+[UniFi setup](../../../infrastructure/network/WI-0004-rebuild-the-home-network/README.md).
+
 <details open>
 <summary><strong>Contents</strong></summary>
 
 - [What the owner asked for](#what-the-owner-asked-for)
-- [Screens](#screens)
+- [What was checked](#what-was-checked)
 - [Templates](#templates)
-- [Commands](#commands)
 - [Design](#design)
 - [Save without losing anything](#save-without-losing-anything)
 - [Keep values private](#keep-values-private)
@@ -43,76 +46,31 @@ All on 1 January 2027, word for word.
 > and then Details which would be opned and you could see exactly what it
 > does (normaly hidden not sure how it would fit otherwise)
 
-The owner then approved the screens below, the template format,
+The owner approved the browser, the template form and file format,
 deleting a value together with its entry and installing Textual
-with uv: “Yeah sounds good, lets get to it.”
+with uv. “Yeah sounds good, lets get to it.”
 
-The [UniFi setup](../../../infrastructure/network/WI-0004-rebuild-the-home-network/README.md)
-waits for this tool. Creating its `wifi.enc.yaml` is the first real use.
+## What was checked
 
-## Screens
+On 1 January 2027 the developer ran the following checks on Linux.
+The [secret manager tests][tests] used made-up values, real SOPS
+and throwaway age keys in temporary checkouts.
 
-Values stay hidden. **Enter** opens the details of an entry.
+| Command | Result |
+| --- | --- |
+| `./bin/run-tests` | 359 passed, including 45 for the secret manager |
+| `./bin/run-tests --self-test` | 379 runner tests passed |
+| `./bin/run-tests --verify` | 26 manifests verified |
 
-```text
- Secrets
- ─────────────────┬────────────────────────────────────────────────────────
- ▸ network/wifi ✗ │   Name                      Description        Value
-   network/isp  ✓ │   UNIFI_USERNAME            UniFi account      ••••••
-   backup/restic✓ │   UNIFI_PASSWORD            UniFi account      ••••••
-                  │ ▾ TF_VAR_personal_password  fg-net password    missing
-                  │     Everyone at home joins fg-net with it.
-                  │     OpenTofu sets it in UniFi. After a change,
-                  │     every device has to join again.
-                  │     Random password: 20 characters
-                  │   TF_VAR_guests_password    Guest password     empty
- ─────────────────┴────────────────────────────────────────────────────────
- Enter details   e edit   g random   s show   t template   / search   q quit
-```
-
-**n** adds a new file. It asks for a name such as `network/wifi` and
-creates an empty template.
-
-**t** opens the template entry. The screen reminds you that
-templates aren’t encrypted.
-
-```text
- Template entry · network/wifi
- ──────────────────────────────────────────────────────────────────────────
- Name            TF_VAR_personal_password
- Description     fg-net password
- Random length   20
- Details         Everyone at home joins fg-net with it.
-                 OpenTofu sets it in UniFi. After a change,
-                 every device has to join again.
- ──────────────────────────────────────────────────────────────────────────
- Ctrl+S save    Ctrl+N new entry    Ctrl+D delete    Esc back
-```
+Neither test run had failures, errors or skips. The coordinator
+also used the tool in a real terminal with made-up secrets at
+80 and 120 columns.
 
 ## Templates
 
-Each folder with encrypted files has its own `.templates/`.
-
-```text
-secrets/infrastructure/network/
-├── .templates/
-│   ├── isp.yaml
-│   └── wifi.yaml
-├── isp.enc.yaml
-└── wifi.enc.yaml
-```
-
-```yaml
-description: Wi-Fi passwords and the UniFi account
-secrets:
-  TF_VAR_personal_password:
-    description: fg-net password
-    details: |
-      Everyone at home joins fg-net with it.
-      OpenTofu sets it in UniFi. After a change,
-      every device has to join again.
-    random_length: 20
-```
+The [template form][form] edits one entry at a time.
+The [ISP template][isp] shows a group and the [restic template][restic]
+shows individual entries.
 
 - An entry needs a `description`. Its `details` and `random_length`
   are optional, and so is the `description` of the file.
@@ -124,39 +82,27 @@ secrets:
   in the second.
 - Unknown fields and duplicate names are errors. The tool shows
   file, entry and field, and the other files still work.
-- Templates are public to everyone who can read the repository. Git
-  doesn’t check them.
 - The first save may normalise indentation. Comments stay, except
   those beside an entry you delete.
 
-**`backup/restic` is read-only here**, with or without a template.
-`./bin/backup rotate` replaces that file and checks it against its
-own state. Changing the password by hand would lock the owner out of
-every older backup. The tool shows the file and names that command.
+The [read-only rule for `backup/restic`][problems] applies even
+without a template. Only `./bin/backup rotate` checks the replacement
+against the backup tool’s own state.
 
-## Commands
+## Design
 
-| Command | Result |
-| --- | --- |
-| `./bin/secrets` | Open the screens |
-| `./bin/secrets run network/wifi -- COMMAND` | Start the command with these secrets as environment variables |
+The [browser][guide] keeps the short description in the list
+and expands the details on demand so the other entries stay visible.
 
-`run` names every missing or empty entry and exits without starting
-the command. An inherited variable never fills a gap. It passes the
-entries listed in the template. If the encrypted file holds others,
-it names them in a warning. A file with groups can’t be passed on,
-and `run` says so. The same goes for a file without a template.
-
-The command replaces the tool’s process in the folder you called it
-from, without a shell in between. It keeps its terminal, signals and
-exit status and otherwise sees your usual environment.
+[Passing secrets to a command][run] uses the template as the list
+of required variables. The command replaces the tool’s process
+in the folder you called it from, without a shell in between.
+It keeps its terminal, signals and exit status.
 
 File names are relative to `secrets/infrastructure/` and can’t lead
 outside it. Links are refused.
 
-## Design
-
-Follow [Python repository tools](../../../../../knowledge/conventions/python-tools.md).
+The code follows [Python repository tools](../../../../../knowledge/conventions/python-tools.md).
 
 | Path under `tools/secret-manager/` | Responsibility |
 | --- | --- |
@@ -168,8 +114,8 @@ Follow [Python repository tools](../../../../../knowledge/conventions/python-too
 The command is `bin/secrets`, the folder is `secret-manager`.
 `.gitignore` skips every folder called `secrets` outside
 `secrets/infrastructure/`, and that guard should stay. Python’s own
-`secrets` module would clash with the name too. Git needs one new
-exception, for `secrets/infrastructure/**/.templates/*.yaml`.
+`secrets` module would clash with the name too. Git makes an
+exception for `secrets/infrastructure/**/.templates/*.yaml`.
 
 **One source per fact.** The template says which entries exist and
 what they mean. The encrypted file holds the values. The tool keeps
@@ -187,16 +133,15 @@ browsing needs no age key.
 | Anything else | `not encrypted` |
 
 An entry that only the encrypted file has is shown as `no template`.
-**t** then opens the form with its name filled in.
+The [form][form] keeps the name when you add a description.
 
-**Random passwords** use letters and digits from Python’s `secrets`.
-Ask before replacing an existing value.
+**Random passwords** use Python’s `secrets` module. The [template][form]
+can override the default length.
 
 **Installing Textual.** `tools/secret-manager/` holds `pyproject.toml` and
 `uv.lock`. The launcher runs `uv sync --locked` into `.cache/` and
 starts that Python directly. With `uv run`, the command started by
-`run` would inherit the tool’s own Python on its `PATH`. `uv` joins
-the tools in `.config/mise.toml`.
+`run` would inherit the tool’s own Python on its `PATH`. [mise][mise] supplies `uv`.
 Textual draws the screens. `ruamel.yaml` keeps comments in templates.
 
 ## Save without losing anything
@@ -208,7 +153,7 @@ at once. So SOPS never touches the real file here.
 
 1. Take a lock, so that two copies of the tool can’t save together.
 2. Stop if the encrypted file or the template changed since it was
-   opened. Keep the other change and say so.
+   opened. Reload both files and report that the edit wasn’t saved.
 3. Decrypt the current values in memory. Refuse a new name that is
    taken, a value where a group is and a group where a value is.
    Then work out the complete expected content.
@@ -231,11 +176,8 @@ A new file never replaces one that appeared meanwhile.
 files again. After a rename the value is safe under its new name and
 shown as `no template`. After a deletion the entry is `missing`.
 
-Delete asks first. It names the entry and says that its value goes too.
-
-Encrypting everything again means Git shows all entries of a file as
-changed. In return there is one way to save, and the file always
-follows the current `.sops.yaml`.
+The [larger Git diff][diff] is the trade-off for one way to save
+that always follows the current `.sops.yaml`.
 
 An editor or `sops edit` doesn’t know the lock. Its change is lost if
 it saves between step 7’s check and the replacement. After a power
@@ -246,7 +188,7 @@ failure, check the file before you commit it.
 - Pass values to SOPS through standard input, never as arguments.
 - Remove inherited `SOPS_*` settings except the ones that locate the
   age key. `SOPS_AGE_RECIPIENTS` would override who can read the file.
-- Decrypt only to show, save or pass on a value. Keep it in memory.
+- Decrypt only to show, edit, save or pass on a value. Keep it in memory.
 - Hide a shown value when the selection moves, another screen opens
   or the entry changes.
 - **A crash must not print a value.** Textual prints local variables
@@ -257,10 +199,9 @@ failure, check the file before you commit it.
 - Open the screens only in a terminal. Textual draws on standard
   error, which could be redirected to a file.
 - Show names, descriptions and values as plain text, never as markup.
-- No command prints a value. Errors name the file and entry only.
+- Keep values out of the tool’s messages, including errors.
 
-The tool can’t protect a value from a recorded terminal or from the
-command that receives it.
+See [what stays private][privacy] for the limits.
 
 ## Outcomes to verify
 
@@ -278,6 +219,7 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | Command that exits with 7, or asks a question | `run` in a terminal | Same exit status, sees a terminal and the answer |
 | Value shown | Move, edit, open the template, crash | Hidden, and not in the output after a crash |
 | `TEXTUAL_LOG` set | Enter a value | No log |
+| Existing value | Edit, press Enter with the field blank | Value unchanged |
 | Existing value | Random, decline | Value unchanged |
 | Entry with a value | Rename, delete and confirm | Only this entry changes. Others decrypt to the same values |
 | Same | Delete and decline, or rename to a name that’s taken | Nothing changes |
@@ -286,7 +228,7 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | Any change | SOPS fails or is killed halfway, or the disk is full | Both originals unchanged, no copy left behind |
 | Rename, delete | The template can’t be replaced | Reports it and shows the state on disk |
 | Two copies of the tool | Save at the same time | Both entries saved, or one refused |
-| File changed in an editor meanwhile | Save | Refused, the other change survives |
+| File changed in an editor meanwhile | Show, edit or save | Reloaded with a message. The other change survives |
 | `SOPS_AGE_RECIPIENTS` set to another key | Save | Encrypted for the key in `.sops.yaml` |
 | Name or group ending in `_unencrypted` | Save | Refused, nothing written |
 | Value with several lines, existing or pasted | Edit | Refused as a whole |
@@ -295,9 +237,10 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | Typo in a field name | Open | File, entry and field named. Other files still work |
 | Any of the above | Search the checkout, home and temporary folders | No value in clear text |
 
-Run all of it with `./bin/run-tests`. Its Python has no Textual, so
-the tests start the tool’s own Python. Each of them must report what
-it observed. A missing tool, a skipped check or no result fails the run.
+Run the suite with `./bin/run-tests`. The runner’s Python handles
+the model tests. Checks that need the tool’s own Python start it
+separately and compare the reported observation with the expected
+result. A missing tool, a skipped check or no result fails the run.
 
 ## Left out
 
@@ -319,3 +262,14 @@ it observed. A missing tool, a skipped check or no result fails the run.
 | [SecretSpec](https://secretspec.dev) 0.22.0 | Worked with our files. `run` hides every value in the output with no way to turn it off, so programs lose their terminal. `check` creates missing passwords without asking and empty values count as found. |
 | [sops-tui](https://github.com/brpaz/sops-tui) | Opens whole files in an editor, knows no templates and can decrypt a file in place. |
 | `sops exec-env` inside `run` | Takes the command as one shell string and passes entries the template doesn’t know. |
+
+[guide]: ../../../../../../tools/secret-manager/README.md
+[diff]: ../../../../../../tools/secret-manager/README.md#fill-in-a-missing-secret
+[form]: ../../../../../../tools/secret-manager/README.md#describe-an-entry-or-add-a-file
+[run]: ../../../../../../tools/secret-manager/README.md#pass-secrets-to-a-command
+[privacy]: ../../../../../../tools/secret-manager/README.md#what-stays-private
+[problems]: ../../../../../../tools/secret-manager/README.md#if-something-goes-wrong
+[isp]: ../../../../../../secrets/infrastructure/network/.templates/isp.yaml
+[restic]: ../../../../../../secrets/infrastructure/backup/.templates/restic.yaml
+[tests]: ../../../../../../tests/components/tools/secret-manager/
+[mise]: ../../../../../../.config/mise.toml

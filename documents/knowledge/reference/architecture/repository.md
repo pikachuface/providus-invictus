@@ -98,7 +98,10 @@ Follow the [SOPS encryption rules][sops] and keep decryption
 keys outside Git. Ordinary settings stay with the component.
 
 Mirror the component’s path only where it needs secrets.
-The ISP file is `secrets/infrastructure/network/isp.enc.yaml`.
+Under `secrets/infrastructure/network/`, `isp.enc.yaml` holds the
+values and [`.templates/isp.yaml`][isp-template] holds the public
+descriptions. The [secret manager][manager] compares the two to
+show what’s missing.
 Check the [ignore rules][ignore] before adding another location.
 
 ## Development tools
@@ -112,6 +115,7 @@ From the repository root, use the launchers in [`bin/`][bin].
 | --- | --- |
 | `./bin/backup` | [Back up and restore `.local/state/`][backup] |
 | `./bin/run-tests` | [Run local tests][guide] |
+| `./bin/secrets` | [Browse and edit secrets in the terminal][manager-guide] |
 | `./bin/service` | [Workstation services][workstation] |
 | `./bin/trace` | [Trace a reviewed change][trace] |
 
@@ -129,7 +133,8 @@ the same [runner][runner]. See [Run local tests][guide] for
 directory selection and report locations.
 
 - [Component tests][components] mirror the code they check.
-  The default run covers backup, services, Trace and the lab.
+  The default run covers backup, the secret manager, services,
+  Trace and the lab.
 - [Runner self-tests][self] follow the same layout. Run them
   separately with `--self-test` so you can check the runner
   even when a component fails to import.
@@ -146,6 +151,9 @@ with the router configuration and run separately.
 [workstation]: ../../../../infrastructure/personal-workstation/README.md
 [storage]: ../../../../infrastructure/backup/open-tofu/
 [secrets]: ../../../../secrets/
+[isp-template]: ../../../../secrets/infrastructure/network/.templates/isp.yaml
+[manager]: ../../../../tools/secret-manager/
+[manager-guide]: ../../../../tools/secret-manager/README.md
 [tools]: ../../../../.config/mise.toml
 [profile]: ../../../../.config/arcanum.toml
 [bin]: ../../../../bin/

@@ -78,6 +78,9 @@ after that test passes. The upload and `restic check` must pass
 before the second plan. Commit, push and merge promptly. Other
 checkouts use the revoked key until they pull the change.
 
+You can [look up entries](../../tools/secret-manager/README.md#look-up-a-secret)
+in `backup/restic` with `./bin/secrets`, which opens this file read-only.
+
 ## When `rotate` stops
 
 Look for `[FAILED]` or `Stopped at:`. Commit and push the encrypted
