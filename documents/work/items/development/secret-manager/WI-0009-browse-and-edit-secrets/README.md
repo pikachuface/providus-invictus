@@ -52,18 +52,18 @@ with uv. “Yeah sounds good, lets get to it.”
 
 ## What was checked
 
-On 1 January 2027 the coordinator checked revision `fbff009` on Linux.
+On 1 January 2027 the coordinator checked revision `5a05695a` on Linux.
 The [secret manager tests][tests] used made-up values, real SOPS
 and throwaway age keys in temporary checkouts.
 
 | Command | Result |
 | --- | --- |
-| `./bin/run-tests` | 375 component tests passed, including 61 for the secret manager |
+| `./bin/run-tests` | 379 component tests passed, including 65 for the secret manager |
 | `./bin/run-tests --self-test` | 379 runner tests passed |
 | `./bin/run-tests --verify` | 26 manifests verified |
 
 Neither test run had failures, errors or skips. The tests caught
-all five mistakes the developer planted in a disposable copy.
+all eight mistakes the developer planted in a disposable copy.
 The coordinator also used the tool in a real terminal with
 made-up secrets at 80 and 120 columns.
 
@@ -148,9 +148,10 @@ Setting, renaming and deleting use [one save routine][save].
    value. Prepare any template change in memory.
 2. Lock the checkout so two copies of the tool can’t save together.
    If either file changed since opening, reload both and stop.
-3. Before changing values, check the SOPS type tags. Refuse the
-   whole edit if there’s a comment or a non-text value. Converting
-   the file through JSON can drop comments or change types.
+3. Before changing values, refuse the whole edit if the file has a
+   comment or a non-text value. Converting the file through JSON can
+   drop comments or change types. SOPS tags the types, but not a
+   comment someone typed in later, so any `#` counts as a comment.
 4. Decrypt in memory, apply the change and send the complete result
    to `sops encrypt` through standard input.
 5. Before writing anything, stop if the entry names differ or a
@@ -205,6 +206,7 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | No age key | Open | All states shown. Showing a value reports the missing key |
 | Value with quotes, `$`, `%`, `ü`, spaces at the end | Set, then `run` | The command receives exactly these characters |
 | One entry missing, one empty, both set in the caller’s environment | `run` | Both named, the command never starts |
+| Template without entries | `run` | The command never starts |
 | Command that exits with 7, or asks a question | `run` in a terminal | Same exit status, sees a terminal and the answer |
 | Value shown | Move, edit, open the template, crash | Hidden, and not in the output after a crash |
 | `TEXTUAL_LOG` set | Enter a value | No log |
@@ -223,6 +225,7 @@ a temporary checkout. Never decrypt the files in `secrets/`.
 | Value with several lines, existing or pasted | Edit | Refused as a whole |
 | `backup/restic`, with and without a template | Edit, random, rename, delete | Refused, names `./bin/backup rotate` |
 | Template with comments | Edit another entry | Comments and order unchanged |
+| Encrypted file with a comment or a number | Set a value | Refused, nothing written |
 | Typo in a field name | Open | File, entry and field named. Other files still work |
 | Any of the above | Search the checkout, home and temporary folders | No value in clear text |
 

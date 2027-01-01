@@ -60,7 +60,10 @@ Put the command and its arguments after `--`.
 
 The command inherits your environment plus the template entries. `run` warns about extra
 entries and skips them. A missing or empty value stops the command from starting, even
-if your shell already has that variable.
+if your shell already has that variable. So does a template without entries.
+
+Every program the command starts can read these secrets too, so put only the program that
+needs them after `--`.
 
 ### For example
 
