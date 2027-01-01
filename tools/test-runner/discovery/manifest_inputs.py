@@ -39,7 +39,8 @@ def input_file(name):
     is_provider_lock = name == PROVIDER_LOCK
     for part in path.parts:
         hidden = part.startswith(".") and not is_provider_lock
-        if hidden or part.casefold() == "secrets":
+        # Only the public launcher bin/secrets may use this otherwise private name.
+        if hidden or (part.casefold() == "secrets" and name != "bin/secrets"):
             message = "hidden and private paths are excluded"
             raise PrivateInput(message)
 

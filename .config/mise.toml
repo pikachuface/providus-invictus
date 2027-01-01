@@ -2,6 +2,7 @@
 
 # Runtime
 python = "3.13.16"
+uv     = "0.11.26"
 
 # Infrastructure
 opentofu = "1.13.11"

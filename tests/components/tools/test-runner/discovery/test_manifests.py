@@ -236,6 +236,26 @@ class ManifestTests(unittest.TestCase):
         self.declare(self.component, {"inputs": [str(provider_lock)]})
         self.assertIn(self.manifest, self.components().errors)
 
+    def test_only_the_secrets_launcher_is_public(self):
+        launcher = Path("bin/secrets")
+        self.write(launcher)
+        self.declare(self.component, {"inputs": [str(launcher)]})
+
+        result = self.components()
+        self.assertEqual({}, result.errors)
+        self.assertIn(launcher, result.targets[0].inputs)
+
+        for name in ("bin/Secrets", "tools/bin/secrets", "secrets/bin/secrets"):
+            with self.subTest(name=name):
+                self.write(Path(name))
+                self.declare(self.component, {"inputs": [name]})
+                self.assertIn(self.manifest, self.components().errors)
+
+        launcher.unlink()
+        launcher.symlink_to(self.component.absolute())
+        self.declare(self.component, {"inputs": [str(launcher)]})
+        self.assertIn(self.manifest, self.components().errors)
+
     def test_unsafe_inputs_are_not_accepted(self):
         source = Path("tools/map.py")
         self.write(source)
