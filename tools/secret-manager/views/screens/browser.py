@@ -26,15 +26,11 @@ class Secrets(App):
 
     def _handle_exception(self, error):
         # Textual normally renders tracebacks with locals after the screen closes.
-        self._exception = error  # Let run_test re-raise the failure.
-        self._exception_event.set()
-        self._return_code = 1
-        super().panic(Text(location(error)))
+        self.exit(return_code=1, message=Text(location(error)))
 
     def panic(self, *renderables):
         # The input driver can send its own traceback directly to panic.
-        self._return_code = 1
-        super().panic(Text("Terminal driver failure in Textual."))
+        self.exit(return_code=1, message=Text("Terminal driver failure in Textual."))
 
     def get_default_screen(self):
         return Browser()

@@ -123,6 +123,9 @@ def flatten(values):
                 result[f"{name}.{field}"] = item
         else:
             result[name] = value
+    for name, value in result.items():
+        if isinstance(value, list):
+            raise SecretError(f"{name} is a list. Lists are not supported. Use sops edit.")
     return result
 
 

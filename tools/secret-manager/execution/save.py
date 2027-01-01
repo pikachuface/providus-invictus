@@ -32,7 +32,8 @@ def require_unchanged(file):
 
 def prepare_values(file, change_values, copies):
     # SOPS leaves type tags readable. A JSON round trip can lose comments or change types.
-    if re.search(rb",type:(?!str\])", file.encrypted_bytes or b""):
+    # Encrypted values and SOPS metadata never contain #, and names with # are unsupported.
+    if re.search(rb"#|,type:(?!str\])", file.encrypted_bytes or b""):
         raise SecretError(
             f"{file.name} · This file has a comment or a non-text value that could be lost. "
             "Change it with sops edit."

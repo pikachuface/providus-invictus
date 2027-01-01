@@ -496,3 +496,27 @@ exec "{real}" "$@"
             "one_writer_saved": len(saved) == 1,
             "all_acknowledged_edits_kept": self.decrypt() == expected,
         }
+
+    @observes({"inline": True, "before": True, "after": True})
+    def test_comments_added_after_encryption_prevent_value_changes(self):
+        from adapters.files import load
+        from execution.save import set_value
+        from models.entries import SecretError
+
+        self.describe("ACCOUNT", "OTHER")
+        self.encrypt({"ACCOUNT": self.secret, "OTHER": self.other})
+        document = self.encrypted.read_text()
+        preserved = {}
+        for placement, edited in (
+            ("inline", document.replace("\n", "  # keep this\n", 1)),
+            ("before", "# keep this\n" + document),
+            ("after", document + "\n# keep this\n"),
+        ):
+            self.encrypted.write_text(edited)
+            file = load(self.root, "network/wifi")
+            before = self.originals()
+
+            with self.assertRaisesRegex(SecretError, "sops edit", msg=placement):
+                set_value(file, "OTHER", self.secret)
+            preserved[placement] = self.originals() == before and "# keep this" in self.encrypted.read_text()
+        return preserved

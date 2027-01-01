@@ -1,19 +1,17 @@
 import os
 from unittest.mock import patch
 
-from ...fixtures.screen import visible
+from ...fixtures.screen import run_screen, visible
 from ...fixtures.trial import Trial, observes
 
 
 class TemplateTests(Trial):
     @observes({"no_template": True, "public_warning": True, "described": True})
     async def test_describe_existing(self):
-        from command import application
         from adapters.files import load
 
         self.encrypt({"ACCOUNT": self.secret})
-        app = application(self.root)
-        async with app.run_test(size=(80, 24)) as pilot:
+        async with run_screen(self.root) as (app, pilot):
             orphan = "no template" in visible(app.screen)
             await pilot.press("t")
             public = "not encrypted" in visible(app.screen)
@@ -33,11 +31,9 @@ class TemplateTests(Trial):
 
     @observes({"empty_template": True, "entry_listed": True, "missing": True})
     async def test_new_file_and_entry(self):
-        from command import application
         from adapters.files import load
 
-        app = application(self.root)
-        async with app.run_test(size=(80, 24)) as pilot:
+        async with run_screen(self.root) as (app, pilot):
             await pilot.press("n")
             self.assertIn("Enter create", visible(app.screen))
             await pilot.press(*"network/wifi", "enter")
@@ -61,12 +57,9 @@ class TemplateTests(Trial):
         "only_selected_deleted": True,
     })
     async def test_delete_while_typing(self):
-        from command import application
-
         self.describe("ACCOUNT", "KEEP")
         self.encrypt({"ACCOUNT": self.secret, "KEEP": self.other})
-        app = application(self.root)
-        async with app.run_test(size=(80, 24)) as pilot:
+        async with run_screen(self.root) as (app, pilot):
             await pilot.press("t", "ctrl+d")
             question = visible(app.screen)
             await pilot.press("n")
@@ -87,8 +80,6 @@ class TemplateTests(Trial):
 
     @observes(["no template", "missing"])
     async def test_partial_save_reloads_both_files(self):
-        from command import application
-
         replace = os.replace
 
         def fail_template(source, target):
@@ -100,8 +91,7 @@ class TemplateTests(Trial):
         for action, state in ((("N", "E", "W", "ctrl+s"), "no template"), (("ctrl+d", "y"), "missing")):
             self.describe("ACCOUNT", "KEEP")
             self.encrypt({"ACCOUNT": self.secret, "KEEP": self.other})
-            app = application(self.root)
-            async with app.run_test(size=(80, 24)) as pilot:
+            async with run_screen(self.root) as (app, pilot):
                 await pilot.press("t")
                 with patch("os.replace", fail_template):
                     await pilot.press(*action)
@@ -122,13 +112,10 @@ class TemplateTests(Trial):
 
     @observes({"rename": True, "delete": True})
     async def test_rename_and_delete_list_both_files_to_commit(self):
-        from command import application
-
         self.describe("ACCOUNT", "KEEP")
         self.encrypt({"ACCOUNT": self.secret, "KEEP": self.other})
         paths = [str(path.relative_to(self.root)) for path in (self.template, self.encrypted)]
-        app = application(self.root)
-        async with app.run_test(size=(80, 24)) as pilot:
+        async with run_screen(self.root) as (app, pilot):
             await pilot.press("t", *"NEW", "ctrl+s")
             renamed = visible(app.screen)
             await pilot.press("t", "ctrl+d", "y")
@@ -140,11 +127,8 @@ class TemplateTests(Trial):
 
     @observes({"asks_for_name": True, "stale_error_gone": True})
     async def test_typing_a_name_clears_the_previous_error(self):
-        from command import application
-
         self.describe("ACCOUNT")
-        app = application(self.root)
-        async with app.run_test(size=(80, 24)) as pilot:
+        async with run_screen(self.root) as (app, pilot):
             await pilot.press("t", "ctrl+n", "ctrl+s")
             asks = "API_TOKEN" in visible(app.screen)
             await pilot.press("A")

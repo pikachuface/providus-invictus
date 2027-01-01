@@ -66,3 +66,22 @@ class FileTests(Trial):
             "line": "line 2" in str(malformed.exception),
             "valid_example": "letters" in str(invalid.exception) and "network/wifi" in str(invalid.exception),
         }
+
+    @observes({"entry": True, "group_member": True})
+    def test_lists_are_refused_before_display(self):
+        from adapters.files import load
+        from models.entries import SecretError
+
+        self.describe("ACCOUNT")
+        refused = {}
+        for location, values in (
+            ("entry", {"ACCOUNT": [self.secret, self.other]}),
+            ("group_member", {"wan": {"addresses": [self.secret]}}),
+        ):
+            self.encrypt(values)
+            with self.assertRaises(SecretError, msg=location) as caught:
+                load(self.root, "network/wifi")
+            message = str(caught.exception)
+            self.assertNotIn("readable", message)
+            refused[location] = "network/wifi" in message and "list" in message.lower()
+        return refused

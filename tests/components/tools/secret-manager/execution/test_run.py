@@ -64,6 +64,26 @@ printf '%s\\0' "$@"
         self.assertIn("./bin/secrets", result.stderr)
         return [name for name in ("BLANK", "MISSING") if name in result.stderr]
 
+    @observes({"new": True, "last_entry_deleted": True})
+    def test_empty_template_never_starts_command(self):
+        from adapters.files import load
+        from execution.save import create, delete_entry
+
+        env = {**os.environ, "ACCOUNT": self.secret}
+        create(self.root, "network/wifi")
+
+        def refused():
+            result = self.command("touch", "started", env=env)
+            self.assertFalse((self.home / "started").exists(), "Command started with an empty template")
+            self.assertNotEqual(result.returncode, 0)
+            return "network/wifi" in result.stderr and "no entries yet" in result.stderr
+
+        new = refused()
+        self.describe("ACCOUNT")
+        self.encrypt({"ACCOUNT": self.secret})
+        delete_entry(load(self.root, "network/wifi"), "ACCOUNT")
+        return {"new": new, "last_entry_deleted": refused()}
+
     @observes({"failed": True, "named_blank": True, "command_blocked": True})
     def test_empty_alone_blocks_command(self):
         self.describe("BLANK")

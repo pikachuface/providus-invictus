@@ -13,6 +13,8 @@ def replace_process_with(root, name, command):
     file = load(root, name)
     if file.template_bytes is None:
         raise SecretError(f"No template for {name}. Check the name in ./bin/secrets.")
+    if not file.entries:
+        raise SecretError(f"The template for {name} has no entries yet. Add one with ./bin/secrets.")
     if file.groups or any("." in entry for entry in file.entries):
         raise SecretError(f"{name} contains groups and cannot be passed to a command.")
     extras = file.states.keys() - file.entries.keys()
